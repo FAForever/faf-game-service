@@ -8,6 +8,9 @@ public record OutboundGameMessage<T extends GameMessage.Server>(
         @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "command")
         T message
 ) {
+    public static <T extends GameMessage.Server> OutboundGameMessage<GameMessage.Server> forAll(T message) {
+        return new OutboundGameMessage<>(new OutboundTarget.All(), message);
+    }
 
     public static <T extends GameMessage.Server> OutboundGameMessage<GameMessage.Server> forPlayer(int playerId, T message) {
         return new OutboundGameMessage<>(new OutboundTarget.Player(playerId), message);

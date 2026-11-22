@@ -33,6 +33,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -248,13 +249,25 @@ public class PlayerTracker {
             return;
         }
 
+        Set<GameInfo> visibleToAll = new HashSet<>();
+        Set<GameInfoWithFilter> visibleToSome = new HashSet<>();
+
+        frozenDirtyGames.values().forEach(gameInfoWithFilter -> {
+            if (gameInfoWithFilter.filter() == PlayerGameFilter.VISIBLE_TO_ALL) {
+                visibleToAll.add(gameInfoWithFilter.gameInfo());
+            } else if (gameInfoWithFilter.filter() != PlayerGameFilter.VISIBLE_TO_NONE) {
+                visibleToSome.add(gameInfoWithFilter);
+            }
+        });
+
+        outboundEmitter.send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(visibleToAll)));
+
         playerIdMap.values().forEach(player -> {
-            Set<GameInfo> visibleGames = dirtyGames.values()
-                                                   .stream()
-                                                   .filter(game -> game.filter()
-                                                                       .isVisible(player.getId(), player::getRating))
-                                                   .map(GameInfoWithFilter::gameInfo)
-                                                   .collect(Collectors.toSet());
+            Set<GameInfo> visibleGames = visibleToSome.stream()
+                                                      .filter(game -> game.filter()
+                                                                          .isVisible(player.getId(), player::getRating))
+                                                      .map(GameInfoWithFilter::gameInfo)
+                                                      .collect(Collectors.toSet());
             GameMessage.GameInfoList filteredGameInfoMessage = new GameMessage.GameInfoList(visibleGames);
             if (filteredGameInfoMessage.games().isEmpty()) {
                 return;

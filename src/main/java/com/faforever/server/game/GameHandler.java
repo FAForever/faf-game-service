@@ -43,7 +43,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -52,7 +51,6 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.function.Function;
 
 @Slf4j
 @Dependent
@@ -89,8 +87,8 @@ class GameHandler {
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @ConfigProperty(name = "faf.max-message-queue-size", defaultValue = "0") int maxMessageQueueSize,
-                ScheduledExecutorService scheduledExecutorService,
-                GameSettings gameSettings, GameHandlerRepository gameHandlerRepository) {
+                ScheduledExecutorService scheduledExecutorService, GameSettings gameSettings,
+                GameHandlerRepository gameHandlerRepository) {
         this.gameTracker = gameTracker;
         this.playerTracker = playerTracker;
         this.gpgEmitter = gpgEmitter;
@@ -173,10 +171,8 @@ class GameHandler {
         FAFMap map = gameSettings.getMap();
         GameInfo gameInfo = new GameInfo(gameId, gameSettings.getGameTitle(), details.host().name(), details.gameType(),
                                          gameSettings.getNumSlots(), numActivePlayers, visibility,
-                                         details.password() != null,
-                                         gameStatus, details.featuredMod(), details.leaderboard(),
-                                         gameSettings.getSimMods(),
-                                         map.mapName(), hostedAt,
+                                         details.password() != null, gameStatus, details.featuredMod(),
+                                         details.leaderboard(), gameSettings.getSimMods(), map.mapName(), hostedAt,
                                          launchedAt == null ? null : launchedAt.getEpochSecond(), details.leaderboard(),
                                          ratingRange.min(), ratingRange.max(), ratingRange.enforce(), teams, teamIds);
         return new GameInfoWithFilter(gameInfo, playerGameFilter);
@@ -221,7 +217,8 @@ class GameHandler {
 
         long sessionId = launchDetails.sessionId();
         GamePlayer player = launchDetails.player();
-        playerIdMap.put(player.id(), new PlayerDetails(player.id(), player.name(), sessionId, PlayerGameState.CONNECTING));
+        playerIdMap.put(player.id(),
+                        new PlayerDetails(player.id(), player.name(), sessionId, PlayerGameState.CONNECTING));
 
         lobbyEmitter.send(OutboundGameMessage.forSession(sessionId, gameLaunchResponse));
     }
@@ -248,7 +245,9 @@ class GameHandler {
     }
 
     boolean isVisibleToPlayer(GamePlayer player) {
-        return playerGameFilter.isVisible(player.id(), leaderboard -> gameHandlerRepository.loadPlayerRating(player.id(), leaderboard));
+        return playerGameFilter.isVisible(player.id(),
+                                          leaderboard -> gameHandlerRepository.loadPlayerRating(player.id(),
+                                                                                                leaderboard));
     }
 
 
@@ -407,27 +406,25 @@ class GameHandler {
         }
     }
 
-    private boolean isVisible(int viewingPlayerId, Function<String, Optional<LeaderboardRating>> playerRatingFunction) {
+    private PlayerGameFilter createFilter() {
         if (details == null) {
-            return false;
+            return PlayerGameFilter.VISIBLE_TO_NONE;
+        }
+        Visibility visibility = details.visibility();
+        RatingRange ratingRange = details.ratingRange();
+        String leaderboard = details.leaderboard();
+
+        if (!ratingRange.shouldEnforce() &&
+            visibility instanceof Visibility.Public(Collection<Integer> foeIds) &&
+            foeIds.isEmpty()) {
+            return PlayerGameFilter.VISIBLE_TO_ALL;
         }
 
-        if (playerIdMap.containsKey(viewingPlayerId)) {
-            return true;
-        }
-
-        if (!details.visibility().isVisibleTo(viewingPlayerId)) {
-            return false;
-        }
-
-        if (!details.ratingRange().enforce()) {
-            return true;
-        }
-
-        double rating = playerRatingFunction.apply(details.leaderboard())
-                                            .map(LeaderboardRating::displayedRating)
-                                            .orElse(0d);
-        return details.ratingRange().inRange(rating);
+        return (playerId, ratingFunction) -> playerIdMap.containsKey(playerId) ||
+                                             (visibility.isVisibleTo(playerId) &&
+                                              ratingRange.inRange(ratingFunction.apply(leaderboard)
+                                                                                .map(LeaderboardRating::displayedRating)
+                                                                                .orElse(0d)));
     }
 
     private void removePlayer(int playerId) {
@@ -470,7 +467,7 @@ class GameHandler {
                 OutboundGPGMessage.forSession(sessionId, new GPGMessage.HostGame(gameSettings.getMap().mapName())));
         hostedAt = Instant.now();
         state = State.LOBBY;
-        playerGameFilter = this::isVisible;
+        playerGameFilter = createFilter();
     }
 
     private void endIfFinished() {
@@ -494,8 +491,7 @@ class GameHandler {
     private void closeGame() {
         state = State.ENDED;
 
-        playerIdMap.values()
-                   .forEach(playerDetails -> gameTracker.removeConnectionToGame(playerDetails.getId(), this));
+        playerIdMap.values().forEach(playerDetails -> gameTracker.removeConnectionToGame(playerDetails.getId(), this));
         gameTracker.removeGame(this);
         gpgMessageExecutor.shutdown();
         GameInfoWithFilter gameInfoWithFilter = createGameInfo();

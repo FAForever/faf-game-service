@@ -40,7 +40,7 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetup {
         public sealed interface Value {}
 
         public enum Known implements Value {
-            DEMORALIZATION, DOMINATION, ERADICATION, SANDBOX
+            DEMORALIZATION, DOMINATION, ERADICATION, SANDBOX, DECAPITATION
         }
 
         static Victory of(String value) {

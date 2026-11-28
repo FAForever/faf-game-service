@@ -4,12 +4,13 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 
 import java.time.Clock;
+import java.time.InstantSource;
 
 @ApplicationScoped
-class ClockProducer {
+class InstantProducer {
 
     @Produces
-    Clock clock() {
+    InstantSource instantSource() {
         return Clock.systemUTC();
     }
 

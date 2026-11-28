@@ -10,6 +10,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
+import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -17,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -35,21 +38,18 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@NullMarked
 @QuarkusComponentTest
 class PlayerTrackerTest {
 
     private static final int PLAYER_ID = 1;
     private static final long SESSION_ID = 0;
     private static final String PLAYER_NAME = "test";
-    private static final String CLAN_TAG = "TEST";
-    private static final String AVATAR_URL = "temp";
-    private static final String AVATAR_DESCRIPTION = "temporary";
     private static final String LEADERBOARD = "leaderboard";
     private static final int LEADERBOARD_MEAN = 1000;
     private static final int LEADERBOARD_DEVIATION = 100;
     private static final String IP_ADDRESS = "127.0.0.1";
     private static final Instant INSTANT = Instant.now();
-    private static final String COUNTRY = "USA";
 
     @Inject
     PlayerTracker playerTracker;
@@ -77,9 +77,11 @@ class PlayerTrackerTest {
                                                                            new PlayerSessionState.State.New(
                                                                                    secondsToExpiry)));
 
+            PlayerTracker.SessionDetails sessionDetails = playerTracker.getSessionMap().get(SESSION_ID);
+            assertNotNull(sessionDetails);
             assertEquals(INSTANT.plus(secondsToExpiry),
-                         playerTracker.getSessionMap().get(SESSION_ID).getExpirationTime());
-            assertEquals(PLAYER_ID, playerTracker.getSessionMap().get(SESSION_ID).getPlayerId());
+                         sessionDetails.getExpirationTime());
+            assertEquals(PLAYER_ID, sessionDetails.getPlayerId());
             assertTrue(player.hasSession(SESSION_ID));
         }
 
@@ -165,20 +167,26 @@ class PlayerTrackerTest {
                                                                                    secondsToExpiry)));
 
             Instant expirationTime = INSTANT.plus(secondsToExpiry);
-            assertEquals(expirationTime, playerTracker.getSessionMap().get(SESSION_ID).getExpirationTime());
-            assertEquals(expirationTime, playerTracker.getSessionMap().get(newSessionId).getExpirationTime());
-            assertEquals(PLAYER_ID, playerTracker.getSessionMap().get(SESSION_ID).getPlayerId());
-            assertEquals(PLAYER_ID, playerTracker.getSessionMap().get(newSessionId).getPlayerId());
+            PlayerTracker.SessionDetails sessionDetails = playerTracker.getSessionMap().get(SESSION_ID);
+            PlayerTracker.SessionDetails newSessionDetailsBefore = playerTracker.getSessionMap().get(newSessionId);
+            assertNotNull(sessionDetails);
+            assertNotNull(newSessionDetailsBefore);
+            assertEquals(expirationTime, sessionDetails.getExpirationTime());
+            assertEquals(expirationTime, newSessionDetailsBefore.getExpirationTime());
+            assertEquals(PLAYER_ID, sessionDetails.getPlayerId());
+            assertEquals(PLAYER_ID, newSessionDetailsBefore.getPlayerId());
             assertTrue(player.hasSession(SESSION_ID));
             assertTrue(player.hasSession(newSessionId));
 
             playerTracker.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS, new PlayerSessionState.State.Gone()));
 
-            assertEquals(expirationTime, playerTracker.getSessionMap().get(newSessionId).getExpirationTime());
+            PlayerTracker.SessionDetails newSessionDetailsAfter = playerTracker.getSessionMap().get(newSessionId);
+            assertNotNull(newSessionDetailsAfter);
+            assertEquals(expirationTime, newSessionDetailsAfter.getExpirationTime());
             assertFalse(playerTracker.getSessionMap().containsKey(SESSION_ID));
             assertFalse(playerTracker.getSessionMap().containsKey(SESSION_ID));
-            assertEquals(PLAYER_ID, playerTracker.getSessionMap().get(newSessionId).getPlayerId());
+            assertEquals(PLAYER_ID, newSessionDetailsAfter.getPlayerId());
             assertTrue(player.hasSession(newSessionId));
             assertFalse(player.hasSession(SESSION_ID));
         }
@@ -228,9 +236,9 @@ class PlayerTrackerTest {
     @ApplicationScoped
     static class TestMeterRegistry extends SimpleMeterRegistry {}
 
-    static class ClockProducer {
+    static class InstantProducer {
         @Produces
-        Clock clock() {
+        InstantSource instantSource() {
             return Clock.fixed(INSTANT, ZoneOffset.UTC);
         }
     }

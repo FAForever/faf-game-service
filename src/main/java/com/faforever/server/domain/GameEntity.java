@@ -2,22 +2,26 @@ package com.faforever.server.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
+import org.jspecify.annotations.Nullable;
 
 import java.time.OffsetDateTime;
 
 @Getter
-@Setter
 @Entity
 @Table(name = "game_stats")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class GameEntity extends AbstractEntity {
+@SuppressWarnings("NullAway.Init")
+public class GameEntity {
+
+    @Id
+    private @Nullable Integer id;
 
     @Column(name = "gameName")
     private String title;
@@ -26,18 +30,33 @@ public class GameEntity extends AbstractEntity {
     private OffsetDateTime startDateTime;
 
     @Column(name = "endTime")
-    private OffsetDateTime endDateTime;
+    private @Nullable OffsetDateTime endDateTime;
 
-    @ManyToOne
-    @JoinColumn(name = "gameMod")
-    private FeaturedModEntity featuredMod;
+    @Column(name = "gameMod")
+    private int featuredModId;
 
-    @ManyToOne
-    @JoinColumn(name = "host")
-    private PlayerEntity host;
+    @Column(name = "host")
+    private int hostId;
 
     @ManyToOne
     @JoinColumn(name = "mapId")
-    private MapVersionEntity mapVersion;
+    private @Nullable MapVersionEntity mapVersion;
 
+    @Column(name = "validity")
+    private GameValidity validity;
+
+    @Column(name = "gameType")
+    private GameVictory victory;
+
+    public GameEntity(int id, String title, OffsetDateTime startDateTime, int featuredModId, int hostId,
+                      @Nullable MapVersionEntity mapVersion, GameValidity validity, GameVictory victory) {
+        this.id = id;
+        this.title = title;
+        this.startDateTime = startDateTime;
+        this.featuredModId = featuredModId;
+        this.hostId = hostId;
+        this.mapVersion = mapVersion;
+        this.validity = validity;
+        this.victory = victory;
+    }
 }

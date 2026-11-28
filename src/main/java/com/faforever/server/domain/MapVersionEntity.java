@@ -11,15 +11,11 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Getter
-@Setter
 @Entity
 @Table(name = "map_version")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@SuppressWarnings("NullAway.Init")
 public class MapVersionEntity extends AbstractEntity {
-
-    @ManyToOne
-    @JoinColumn(name = "map_id")
-    private MapEntity map;
 
     @Column(name = "folder_name")
     private String mapFolderName;

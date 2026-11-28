@@ -32,6 +32,7 @@ import org.slf4j.MDC;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.InstantSource;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Map;
@@ -50,7 +51,7 @@ public class PlayerTracker {
 
     private final Emitter<Map<String, String>> playerConnectionsRequestEmitter;
 
-    private final Clock clock;
+    private final InstantSource instantSource;
 
     private final PlayerTrackerRepository playerTrackerRepository;
 
@@ -66,11 +67,11 @@ public class PlayerTracker {
     PlayerTracker(GameTracker gameTracker,
                   @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
                   @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
-                  Clock clock, PlayerTrackerRepository playerTrackerRepository, MeterRegistry meterRegistry) {
+                  InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository, MeterRegistry meterRegistry) {
         this.gameTracker = gameTracker;
         this.outboundEmitter = outboundEmitter;
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
-        this.clock = clock;
+        this.instantSource = instantSource;
         this.playerTrackerRepository = playerTrackerRepository;
         this.playerIdMap = meterRegistry.gaugeMapSize("faf.players", Tags.of("state", "online"),
                                                       new ConcurrentHashMap<>());
@@ -79,7 +80,7 @@ public class PlayerTracker {
         Gauge.builder("faf.sessions", () -> sessionMap.values()
                                                       .stream()
                                                       .map(SessionDetails::getExpirationTime)
-                                                      .filter(instant -> instant.isAfter(clock.instant()))
+                                                      .filter(instant -> instant.isAfter(instantSource.instant()))
                                                       .count()).tag("state", "expired").register(meterRegistry);
     }
 
@@ -124,13 +125,13 @@ public class PlayerTracker {
     private Player registerPlayerSession(long sessionId, int playerId, Duration secondsToExpiry) {
         LOG.debug("Registering session");
         SessionDetails sessionDetails = sessionMap.computeIfAbsent(sessionId, _ -> new SessionDetails(playerId,
-                                                                                                      clock.instant()
-                                                                                                           .plus(secondsToExpiry)));
+                                                                                                      instantSource.instant()
+                                                                                                                   .plus(secondsToExpiry)));
         if (sessionDetails.getPlayerId() != playerId) {
             throw new IllegalStateException(
                     "Session already has an existing player of id %d".formatted(sessionDetails.getPlayerId()));
         }
-        sessionDetails.setExpirationTime(clock.instant().plus(secondsToExpiry));
+        sessionDetails.setExpirationTime(instantSource.instant().plus(secondsToExpiry));
 
         return playerIdMap.compute(playerId, (id, player) -> {
             if (player == null) {
@@ -175,7 +176,7 @@ public class PlayerTracker {
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @Timed(value = "faf.player.session.remove", histogram = true)
     void removeExpiredSessions() {
-        Instant evaluationTime = clock.instant();
+        Instant evaluationTime = instantSource.instant();
 
         Set<Long> expiredSessionIds = sessionMap.entrySet()
                                                 .stream()
@@ -208,7 +209,7 @@ public class PlayerTracker {
     @Timed(value = "faf.player.leaderboard.update", histogram = true)
     void updatePlayerLeaderboardRatings() {
         Instant currentRatingUpdateTime = lastRatingUpdateTime;
-        lastRatingUpdateTime = clock.instant();
+        lastRatingUpdateTime = instantSource.instant();
         Set<Integer> playerIds = Set.copyOf(playerIdMap.keySet());
         if (playerIds.isEmpty()) {
             LOG.debug("No players connected");

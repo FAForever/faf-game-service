@@ -11,9 +11,9 @@ import lombok.Setter;
 
 @Entity
 @Table(name = "flyway_schema_history")
-@Setter
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@SuppressWarnings("NullAway.Init")
 public class SchemaVersionEntity {
 
     @Id

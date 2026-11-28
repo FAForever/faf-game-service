@@ -6,14 +6,19 @@ import jakarta.persistence.Id;
 import jakarta.persistence.MappedSuperclass;
 import lombok.Getter;
 import lombok.Setter;
+import org.jspecify.annotations.Nullable;
 
 @MappedSuperclass
-@Getter
-@Setter
 abstract class AbstractEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Integer id;
+    private @Nullable Integer id;
 
+    protected void setId(int id) {
+        if (this.id == null) {
+            throw new IllegalStateException("Id already set");
+        }
+        this.id = id;
+    }
 }

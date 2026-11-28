@@ -11,18 +11,17 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 @Getter
-@Setter
 @Entity
 @Table(name = "leaderboard_rating")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@SuppressWarnings("NullAway.Init")
 public class LeaderboardRatingEntity extends TimeTrackedEntity {
 
     @Column(name = "login_id")
     private int playerId;
 
-    @ManyToOne
-    @JoinColumn(name = "leaderboard_id")
-    private LeaderboardEntity leaderboard;
+    @Column(name = "leaderboard_id")
+    private int leaderboardId;
 
     @Column(name = "mean")
     private Double mean;

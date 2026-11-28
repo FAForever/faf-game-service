@@ -16,6 +16,8 @@ import io.quarkus.jackson.runtime.JsonMapperProducer;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.inject.Inject;
 import org.json.JSONException;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
@@ -36,6 +38,7 @@ import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 
+@NullMarked
 @QuarkusComponentTest({JsonMapperProducer.class, JacksonCustomizer.class})
 class MessageSerializationTest {
 
@@ -1064,7 +1067,7 @@ class MessageSerializationTest {
                                                             """);
 
         assertThat(message, instanceOf(GPGMessage.JsonStats.class));
-        List<JsonStatsPayload.ArmyStats> stats = ((GPGMessage.JsonStats) message).payload().stats();
+        List<JsonStatsPayload.@Nullable ArmyStats> stats = ((GPGMessage.JsonStats) message).payload().stats();
         assertThat(stats.size(), is(3));
         assertThat(stats.getFirst().faction(), is(Faction.SERAPHIM));
         assertThat(stats.getFirst().defeated(), is(-1.0));

@@ -6,9 +6,9 @@ import org.jspecify.annotations.Nullable;
 public record GameDetails(
         Visibility visibility,
         @Nullable String password,
-        String leaderboard,
+        Leaderboard leaderboard,
         GameType gameType,
-        String featuredMod,
+        FeaturedMod featuredMod,
         GamePlayer host,
         RatingRange ratingRange
 ) {}

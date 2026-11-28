@@ -1,6 +1,11 @@
 package com.faforever.server.game;
 
-import com.faforever.server.game.dto.FAFMap;
+import com.faforever.server.domain.GameEntity;
+import com.faforever.server.domain.GamePlayerStatsEntity;
+import com.faforever.server.domain.GameValidity;
+import com.faforever.server.domain.GameVictory;
+import com.faforever.server.domain.MapVersionEntity;
+import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.SimMod;
 import com.faforever.server.game.dto.SlotHolder;
 import com.faforever.server.message.client.GPGMessage;
@@ -13,10 +18,12 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
@@ -27,7 +34,9 @@ import java.util.stream.IntStream;
 @RequiredArgsConstructor
 class GameSettings {
 
-    private final GameOptionsRepository gameOptionsRepository;
+    private static final int FFA_TEAM = 1;
+
+    private final GameSettingsRepository gameSettingsRepository;
 
     private final Map<Integer, SlotHolder> slotHolderMap = new ConcurrentHashMap<>();
     private final Map<SlotHolder.Occupied, SlotProperties> slotHolderProperties = new ConcurrentHashMap<>();
@@ -36,7 +45,7 @@ class GameSettings {
     @Getter
     private String gameTitle = "";
     @Getter
-    private FAFMap map = new FAFMap.Vault(558, "scmp_007", true);
+    private String mapFolderName = "scmp_007";
     private GameOption.AIReplacement.Value aiReplacement = GameOption.TrueFalse.FALSE;
     private GameOption.RestrictedCategories.Value restrictionsEnabled = GameOption.TrueFalse.FALSE;
     private GameOption.CheatsEnabled.Value cheatsEnabled = GameOption.TrueFalse.FALSE;
@@ -66,7 +75,7 @@ class GameSettings {
             case GPGMessage.GameMods.Uids(Collection<String> uids) -> setSimMods(uids);
             case GPGMessage.GameMods.Activated(int count) -> {
                 if (count == 0) {
-                clearSimMods();
+                    clearSimMods();
                 }
             }
         }
@@ -127,7 +136,7 @@ class GameSettings {
     }
 
     private void setSimMods(Collection<String> simMods) {
-        this.simMods = simMods.stream().map(gameOptionsRepository::findSimModOrUnknown).collect(Collectors.toSet());
+        this.simMods = simMods.stream().map(gameSettingsRepository::findSimModOrUnknown).collect(Collectors.toSet());
     }
 
     private void clearSimMods() {
@@ -160,14 +169,10 @@ class GameSettings {
             return;
         }
 
-        if (mapName.startsWith(FAFMap.Neroxis.PREFIX)) {
-            map = new FAFMap.Neroxis(mapName);
-        } else {
-            map = gameOptionsRepository.findMapOrUnknown(mapName);
-        }
+        mapFolderName = mapName;
     }
 
-    void setGameTitle(String gameTitle) {
+    void setTitle(String gameTitle) {
         if (launched) {
             LOG.warn("Cannot change title after launch");
             return;
@@ -184,7 +189,124 @@ class GameSettings {
         return simMods.stream().collect(Collectors.toMap(SimMod::uid, SimMod::name));
     }
 
-    void markLaunched() {
+    void markLaunched(int gameId, GameDetails gameDetails) {
         launched = true;
+        MapVersionEntity mapVersion = gameSettingsRepository.findMap(mapFolderName).orElse(null);
+        GameValidity validity = switch (gameDetails.gameType()) {
+            case CUSTOM -> checkPreLaunchValidity();
+            case COOP -> GameValidity.COOP_NOT_RANKED;
+            case TUTORIAL -> GameValidity.UNEVEN_TEAMS_NOT_RANKED;
+            case MATCHMAKER, TOURNAMENT -> GameValidity.VALID;
+        };
+        GameVictory victory = switch (this.victory) {
+            case GameOption.Victory.Known.DEMORALIZATION -> GameVictory.DEMORALIZATION;
+            case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
+            case GameOption.Victory.Known.DECAPITATION -> GameVictory.DECAPITATION;
+            case GameOption.Victory.Known.SANDBOX -> GameVictory.SANDBOX;
+            case GameOption.Victory.Known.ERADICATION -> GameVictory.ERADICATION;
+            case GameOption.Unknown(String unknown) -> {
+                LOG.warn("Unknown victory set {}. Saving as sandbox instead", unknown);
+                yield GameVictory.SANDBOX;
+            }
+        };
+
+        GameEntity game = gameSettingsRepository.save(
+                new GameEntity(gameId, gameTitle, OffsetDateTime.now(), gameDetails.featuredMod().id(),
+                               gameDetails.host().id(), mapVersion, validity, victory));
+        Set<GamePlayerStatsEntity> gamePlayerStats = slotHolderMap.values().stream()
+                                           .filter(SlotHolder.Player.class::isInstance)
+                                           .map(SlotHolder.Player.class::cast)
+                                           .map(slotPlayer -> {
+                                               SlotProperties slotProperties = slotHolderProperties.get(slotPlayer);
+                                               if (slotProperties == null) {
+                                                   return null;
+                                               }
+                                               return new GamePlayerStatsEntity(game, slotPlayer.playerId(), false,
+                                                                                slotProperties.getFactionIndex(), slotProperties.getColorIndex(),
+                                                                                slotProperties.getTeamIndex(),
+                                                                                slotProperties.getSlot(), 0, 0, 0);
+                                           }).filter(Objects::nonNull)
+                                           .collect(Collectors.toSet());
+        gameSettingsRepository.insertPlayerStats(gamePlayerStats);
+
+    }
+
+    private GameValidity checkPreLaunchValidity() {
+        if (!simMods.stream().allMatch(SimMod::ranked)) {
+            return GameValidity.BAD_MOD;
+        }
+
+        if (slotHolderMap.values().stream().anyMatch(slotHolder -> slotHolder instanceof SlotHolder.AI)) {
+            return GameValidity.HAS_AI_PLAYERS;
+        }
+
+        Map<Integer, Long> teamSizeMap = slotHolderMap.values()
+                                                      .stream()
+                                                      .filter(SlotHolder.Occupied.class::isInstance)
+                                                      .map(SlotHolder.Occupied.class::cast)
+                                                      .map(slotHolderProperties::get)
+                                                      .filter(Objects::nonNull)
+                                                      .collect(Collectors.groupingBy(
+                                                              SlotProperties::getTeamIndex, Collectors.counting()));
+        if (teamSizeMap.size() > 2) {
+            return GameValidity.MULTI_TEAM;
+        }
+
+        if (Set.copyOf(teamSizeMap.values()).size() != 1) {
+            return GameValidity.UNEVEN_TEAMS_NOT_RANKED;
+        }
+
+        long numPlayers = teamSizeMap.values().stream().mapToLong(Long::longValue).sum();
+        if (numPlayers < 2) {
+            return GameValidity.SINGLE_PLAYER;
+        }
+
+        if (numPlayers > 2 && teamSizeMap.containsKey(FFA_TEAM)) {
+            return GameValidity.FFA_NOT_RANKED;
+        }
+
+        if (aiReplacement != GameOption.TrueFalse.FALSE) {
+            return GameValidity.HAS_AI_PLAYERS;
+        }
+
+        if (fogOfWar != GameOption.FogOfWar.Known.EXPLORED) {
+            return GameValidity.NO_FOG_OF_WAR;
+        }
+
+        if (cheatsEnabled != GameOption.TrueFalse.FALSE) {
+            return GameValidity.CHEATS_ENABLED;
+        }
+
+        if (prebuildUnits != GameOption.TrueFalse.FALSE) {
+            return GameValidity.PREBUILT_ENABLED;
+        }
+
+        if (noRush != 0) {
+            return GameValidity.NORUSH_ENABLED;
+        }
+
+        if (restrictionsEnabled != GameOption.TrueFalse.FALSE) {
+            return GameValidity.BAD_UNIT_RESTRICTIONS;
+        }
+
+        if (teamLock != GameOption.TeamLock.Known.LOCKED) {
+            return GameValidity.UNLOCKED_TEAMS;
+        }
+
+        if (unranked != GameOption.TrueFalse.FALSE) {
+            return GameValidity.HOST_SET_UNRANKED;
+        }
+
+        if (victory != GameOption.Victory.Known.DECAPITATION && victory != GameOption.Victory.Known.DEMORALIZATION) {
+            return GameValidity.WRONG_VICTORY_CONDITION;
+        }
+
+        if (!mapFolderName.startsWith("neroxis_map_generator") &&
+            !gameSettingsRepository.findMap(mapFolderName).map(MapVersionEntity::isRanked).orElse(false)) {
+            return GameValidity.BAD_MAP;
+        }
+
+
+        return GameValidity.VALID;
     }
 }

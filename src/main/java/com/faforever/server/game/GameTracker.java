@@ -63,6 +63,16 @@ public class GameTracker {
         gameHandler.accept(message);
     }
 
+    public void onSessionGone(long sessionId, int playerId) {
+        GameHandler gameHandler = playerGameHandlerMap.get(playerId);
+        if (gameHandler == null) {
+            LOG.debug("Disconnected player not in game");
+            return;
+        }
+
+        gameHandler.markPlayerDisconnected(sessionId, playerId);
+    }
+
     public Collection<GameInfoWithFilter> getActiveGames() {
         return gameIdMap.values()
                         .stream()

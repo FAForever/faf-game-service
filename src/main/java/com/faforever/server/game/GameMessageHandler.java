@@ -77,9 +77,12 @@ public class GameMessageHandler {
         };
 
 
+        String featuredModTechnicalName = hostMessage.featuredMod() == null ? "faf" : featuredMod;
+
+
         gameTracker.hostGame(sessionId, title, mapName,
                              new GameDetails(visibility, hostMessage.password(), "global", GameType.CUSTOM,
-                                             hostMessage.featuredMod() == null ? "faf" : featuredMod, host,
+                                             featuredModTechnicalName, host,
                                              new RatingRange(enforceRatingRange, ratingMin, ratingMax)));
     }
 

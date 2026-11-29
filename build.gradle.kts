@@ -24,6 +24,7 @@ dependencies {
     errorprone(libs.errorprone.core)
 
     implementation(enforcedPlatform(libs.quarkus.bom))
+    annotationProcessor(enforcedPlatform(libs.quarkus.bom))
     implementation(libs.quarkus.container.image.docker)
     implementation(libs.quarkus.messaging.rabbitmq)
     implementation(libs.quarkus.config.yaml)

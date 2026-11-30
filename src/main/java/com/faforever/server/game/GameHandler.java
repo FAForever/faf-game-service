@@ -3,6 +3,7 @@ package com.faforever.server.game;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.LaunchDetails;
+import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.RatingRange;
 import com.faforever.server.game.dto.Visibility;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
@@ -11,6 +12,7 @@ import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameStatus;
+import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.LobbyMode;
@@ -178,10 +180,10 @@ class GameHandler {
         };
         GameInfo gameInfo = new GameInfo(gameId, gameSettings.getGameTitle(), details.host().name(), details.gameType(),
                                          gameSettings.getNumSlots(), numActivePlayers, visibility,
-                                         details.password() != null, gameStatus, details.featuredMod(),
-                                         details.leaderboard(), gameSettings.getSimMods(),
+                                         details.password() != null, gameStatus, details.featuredMod().technicalName(),
+                                         details.leaderboard().technicalName(), gameSettings.getSimMods(),
                                          gameSettings.getMapFolderName(), hostedAt,
-                                         launchedAt == null ? null : launchedAt.getEpochSecond(), details.leaderboard(),
+                                         launchedAt == null ? null : launchedAt.getEpochSecond(), details.leaderboard().technicalName(),
                                          ratingRange.min(), ratingRange.max(), ratingRange.enforce(), teams, teamIds);
         return new GameInfoWithFilter(gameInfo, playerGameFilter);
     }
@@ -204,16 +206,13 @@ class GameHandler {
 
         LOG.debug("Sending launch response with details {}", launchDetails);
 
-        LobbyMode lobbyMode = switch (details.gameType()) {
-            case COOP, CUSTOM, TUTORIAL -> LobbyMode.DEFAULT_LOBBY;
-            case MATCHMAKER, TOURNAMENT -> LobbyMode.AUTO_LOBBY;
-        };
+        LobbyMode lobbyMode = details.gameType() instanceof GameType.Requested ? LobbyMode.DEFAULT_LOBBY : LobbyMode.AUTO_LOBBY;
         GameMessage.GameLaunchResponse gameLaunchResponse = new GameMessage.GameLaunchResponse(gameId,
                                                                                                gameSettings.getGameTitle(),
-                                                                                               details.featuredMod(),
+                                                                                               details.featuredMod().technicalName(),
                                                                                                lobbyMode,
                                                                                                details.gameType(),
-                                                                                               details.leaderboard(),
+                                                                                               details.leaderboard().technicalName(),
                                                                                                gameSettings.getMapFolderName(),
                                                                                                launchDetails.mapPosition(),
                                                                                                launchDetails.expectedPlayers(),
@@ -269,10 +268,7 @@ class GameHandler {
     }
 
     boolean isJoinable() {
-        return details != null && switch (details.gameType()) {
-            case COOP, CUSTOM -> true;
-            default -> false;
-        } && state == State.LOBBY;
+        return state == State.LOBBY && details != null && details.gameType() instanceof GameType.Hosted;
     }
 
     boolean passwordMatches(@Nullable String password) {
@@ -282,7 +278,7 @@ class GameHandler {
     boolean isVisibleToPlayer(GamePlayer player) {
         return playerGameFilter.isVisible(player.id(),
                                           leaderboard -> gameHandlerRepository.loadPlayerRating(player.id(),
-                                                                                                leaderboard));
+                                                                                                leaderboard.id()));
     }
 
 
@@ -447,7 +443,7 @@ class GameHandler {
         }
         Visibility visibility = details.visibility();
         RatingRange ratingRange = details.ratingRange();
-        String leaderboard = details.leaderboard();
+        Leaderboard leaderboard = details.leaderboard();
 
         if (!ratingRange.shouldEnforce() &&
             visibility instanceof Visibility.Public(Collection<Integer> foeIds) &&

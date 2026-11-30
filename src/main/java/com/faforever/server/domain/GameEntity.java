@@ -2,6 +2,8 @@ package com.faforever.server.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
@@ -46,6 +48,7 @@ public class GameEntity {
     private GameValidity validity;
 
     @Column(name = "gameType")
+    @Enumerated(EnumType.STRING)
     private GameVictory victory;
 
     public GameEntity(int id, String title, OffsetDateTime startDateTime, int featuredModId, int hostId,

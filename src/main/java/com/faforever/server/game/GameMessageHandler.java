@@ -1,8 +1,10 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
+import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
+import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.RatingRange;
 import com.faforever.server.game.dto.Visibility;
 import com.faforever.server.message.client.GameMessage;
@@ -22,8 +24,7 @@ public class GameMessageHandler {
 
     private final GameMessageHandlerRepository gameMessageHandlerRepository;
 
-    GameMessageHandler(GameTracker gameTracker,
-                       GameMessageHandlerRepository gameMessageHandlerRepository) {
+    GameMessageHandler(GameTracker gameTracker, GameMessageHandlerRepository gameMessageHandlerRepository) {
         this.gameTracker = gameTracker;
         this.gameMessageHandlerRepository = gameMessageHandlerRepository;
     }
@@ -55,9 +56,13 @@ public class GameMessageHandler {
             throw new IllegalStateException("Unknown player id");
         }
 
-        String featuredMod = hostMessage.featuredMod();
+        String featuredModTechnicalName = hostMessage.featuredMod();
+        if (featuredModTechnicalName == null) {
+            featuredModTechnicalName = "faf";
+        }
+        FeaturedMod featuredMod = gameMessageHandlerRepository.loadFeaturedMod(featuredModTechnicalName);
         if (featuredMod == null) {
-            featuredMod = "faf";
+            throw new IllegalStateException("Unknown featured mod %s".formatted(featuredModTechnicalName));
         }
 
         String mapName = hostMessage.mapName();
@@ -77,12 +82,14 @@ public class GameMessageHandler {
         };
 
 
-        String featuredModTechnicalName = hostMessage.featuredMod() == null ? "faf" : featuredMod;
-
+        Leaderboard leaderboard = gameMessageHandlerRepository.loadLeaderboard("global");
+        if (leaderboard == null) {
+            throw new IllegalStateException("Unknown leaderboard global");
+        }
 
         gameTracker.hostGame(sessionId, title, mapName,
-                             new GameDetails(visibility, hostMessage.password(), "global", GameType.CUSTOM,
-                                             featuredModTechnicalName, host,
+                             new GameDetails(visibility, hostMessage.password(), leaderboard, GameType.Hosted.CUSTOM,
+                                             featuredMod, host,
                                              new RatingRange(enforceRatingRange, ratingMin, ratingMax)));
     }
 

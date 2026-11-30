@@ -1,22 +1,25 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.LeaderboardRatingEntity;
+import com.faforever.server.domain._LeaderboardRatingEntity;
 import com.faforever.server.player.dto.LeaderboardRating;
+import jakarta.data.repository.By;
+import jakarta.data.repository.Find;
 import jakarta.data.repository.Query;
 import jakarta.data.repository.Repository;
+import jakarta.data.repository.Select;
 import jakarta.transaction.Transactional;
 
-import java.util.List;
 import java.util.Optional;
 
 @Repository
 @Transactional
 interface GameHandlerRepository {
 
-    @Query("""
-           select new LeaderboardRating(lr.leaderboard.technicalName, lr.mean, lr.deviation)
-           from LeaderboardRatingEntity lr
-           where lr.playerId = :playerId and lr.leaderboard.technicalName = :leaderboard
-           """)
-    Optional<LeaderboardRating> loadPlayerRating(int playerId, String leaderboard);
+    @Find(LeaderboardRatingEntity.class)
+    @Select("leaderboardId")
+    @Select("mean")
+    @Select("deviation")
+    Optional<LeaderboardRating> loadPlayerRating(@By(_LeaderboardRatingEntity.PLAYER_ID) int playerId, @By(_LeaderboardRatingEntity.LEADERBOARD_ID) int leaderboardId);
 
 }

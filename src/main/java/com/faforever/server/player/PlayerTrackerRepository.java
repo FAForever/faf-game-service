@@ -1,9 +1,14 @@
 package com.faforever.server.player;
 
+import com.faforever.server.domain.LeaderboardRatingEntity;
+import com.faforever.server.domain._LeaderboardRatingEntity;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
+import jakarta.data.repository.By;
+import jakarta.data.repository.Find;
 import jakarta.data.repository.Query;
 import jakarta.data.repository.Repository;
+import jakarta.data.repository.Select;
 import jakarta.transaction.Transactional;
 
 import java.time.Instant;
@@ -23,16 +28,15 @@ interface PlayerTrackerRepository {
     Optional<Player> loadPlayer(int playerId);
 
     @Query("""
-           select new PlayerLeaderboardRating(lr.playerId, new com.faforever.server.player.dto.LeaderboardRating(lr.leaderboard.technicalName, lr.mean, lr.deviation))
+           select new PlayerLeaderboardRating(lr.playerId, new com.faforever.server.player.dto.LeaderboardRating(lr.leaderboardId, lr.mean, lr.deviation))
            from LeaderboardRatingEntity lr
            where lr.playerId in :playerIds and lr.updateTime >= :timeCutoff
            """)
     List<PlayerLeaderboardRating> loadUpdatedLeaderboardRatings(Collection<Integer> playerIds, Instant timeCutoff);
 
-    @Query("""
-           select new LeaderboardRating(lr.leaderboard.technicalName, lr.mean, lr.deviation)
-           from LeaderboardRatingEntity lr
-           where lr.playerId = :playerId
-           """)
-    List<LeaderboardRating> loadPlayerRatings(int playerId);
+    @Find(LeaderboardRatingEntity.class)
+    @Select("leaderboardId")
+    @Select("mean")
+    @Select("deviation")
+    List<LeaderboardRating> loadPlayerRatings(@By(_LeaderboardRatingEntity.PLAYER_ID) int playerId);
 }

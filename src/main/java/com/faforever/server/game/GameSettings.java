@@ -10,6 +10,7 @@ import com.faforever.server.game.dto.SimMod;
 import com.faforever.server.game.dto.SlotHolder;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
+import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import jakarta.enterprise.context.Dependent;
@@ -22,6 +23,7 @@ import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -136,7 +138,14 @@ class GameSettings {
     }
 
     private void setSimMods(Collection<String> simMods) {
-        this.simMods = simMods.stream().map(gameSettingsRepository::findSimModOrUnknown).collect(Collectors.toSet());
+        this.simMods = simMods.stream()
+                              .map(uid -> gameSettingsRepository.findMod(uid)
+                                                                .<SimMod>map(modVersionEntity -> new SimMod.Vault(
+                                                                        modVersionEntity.getUid(),
+                                                                        modVersionEntity.getMod().getName(),
+                                                                        modVersionEntity.isRanked()))
+                                                                .orElseGet(() -> new SimMod.Unknown(uid)))
+                              .collect(Collectors.toSet());
     }
 
     private void clearSimMods() {
@@ -193,10 +202,9 @@ class GameSettings {
         launched = true;
         MapVersionEntity mapVersion = gameSettingsRepository.findMap(mapFolderName).orElse(null);
         GameValidity validity = switch (gameDetails.gameType()) {
-            case CUSTOM -> checkPreLaunchValidity();
-            case COOP -> GameValidity.COOP_NOT_RANKED;
-            case TUTORIAL -> GameValidity.UNEVEN_TEAMS_NOT_RANKED;
-            case MATCHMAKER, TOURNAMENT -> GameValidity.VALID;
+            case GameType.Hosted.CUSTOM -> computePrelaunchValidity();
+            case GameType.Hosted.COOP -> GameValidity.COOP_NOT_RANKED;
+            case GameType.Requested _ -> GameValidity.VALID;
         };
         GameVictory victory = switch (this.victory) {
             case GameOption.Victory.Known.DEMORALIZATION -> GameVictory.DEMORALIZATION;
@@ -213,25 +221,32 @@ class GameSettings {
         GameEntity game = gameSettingsRepository.save(
                 new GameEntity(gameId, gameTitle, OffsetDateTime.now(), gameDetails.featuredMod().id(),
                                gameDetails.host().id(), mapVersion, validity, victory));
-        Set<GamePlayerStatsEntity> gamePlayerStats = slotHolderMap.values().stream()
-                                           .filter(SlotHolder.Player.class::isInstance)
-                                           .map(SlotHolder.Player.class::cast)
-                                           .map(slotPlayer -> {
-                                               SlotProperties slotProperties = slotHolderProperties.get(slotPlayer);
-                                               if (slotProperties == null) {
-                                                   return null;
-                                               }
-                                               return new GamePlayerStatsEntity(game, slotPlayer.playerId(), false,
-                                                                                slotProperties.getFactionIndex(), slotProperties.getColorIndex(),
-                                                                                slotProperties.getTeamIndex(),
-                                                                                slotProperties.getSlot(), 0, 0, 0);
-                                           }).filter(Objects::nonNull)
-                                           .collect(Collectors.toSet());
+        List<GamePlayerStatsEntity> gamePlayerStats = slotHolderMap.values()
+                                                                   .stream()
+                                                                   .filter(SlotHolder.Player.class::isInstance)
+                                                                   .map(SlotHolder.Player.class::cast)
+                                                                   .map(slotPlayer -> {
+                                                                      SlotProperties slotProperties = slotHolderProperties.get(
+                                                                              slotPlayer);
+                                                                      if (slotProperties == null) {
+                                                                          return null;
+                                                                      }
+                                                                      return new GamePlayerStatsEntity(game,
+                                                                                                       slotPlayer.playerId(),
+                                                                                                       false,
+                                                                                                       slotProperties.getFactionIndex(),
+                                                                                                       slotProperties.getColorIndex(),
+                                                                                                       slotProperties.getTeamIndex(),
+                                                                                                       slotProperties.getSlot(),
+                                                                                                       0, 0, 0);
+                                                                  })
+                                                                   .filter(Objects::nonNull)
+                                                                   .toList();
         gameSettingsRepository.insertPlayerStats(gamePlayerStats);
 
     }
 
-    private GameValidity checkPreLaunchValidity() {
+    GameValidity computePrelaunchValidity() {
         if (!simMods.stream().allMatch(SimMod::ranked)) {
             return GameValidity.BAD_MOD;
         }
@@ -246,8 +261,8 @@ class GameSettings {
                                                       .map(SlotHolder.Occupied.class::cast)
                                                       .map(slotHolderProperties::get)
                                                       .filter(Objects::nonNull)
-                                                      .collect(Collectors.groupingBy(
-                                                              SlotProperties::getTeamIndex, Collectors.counting()));
+                                                      .collect(Collectors.groupingBy(SlotProperties::getTeamIndex,
+                                                                                     Collectors.counting()));
         if (teamSizeMap.size() > 2) {
             return GameValidity.MULTI_TEAM;
         }
@@ -273,7 +288,7 @@ class GameSettings {
             return GameValidity.NO_FOG_OF_WAR;
         }
 
-        if (cheatsEnabled != GameOption.TrueFalse.FALSE) {
+        if (cheatsEnabled != GameOption.TrueFalse.FALSE || gameSpeed != GameOption.GameSpeed.Known.NORMAL) {
             return GameValidity.CHEATS_ENABLED;
         }
 
@@ -297,7 +312,10 @@ class GameSettings {
             return GameValidity.HOST_SET_UNRANKED;
         }
 
-        if (victory != GameOption.Victory.Known.DECAPITATION && victory != GameOption.Victory.Known.DEMORALIZATION) {
+        if (!Set.<GameOption.Victory.Value>of(GameOption.Victory.Known.DECAPITATION,
+                                              GameOption.Victory.Known.DEMORALIZATION).contains(victory) ||
+            !Set.<GameOption.Share.Value>of(GameOption.Share.Known.SHARE_UNTIL_DEATH, GameOption.Share.Known.FULL_SHARE,
+                                            GameOption.Share.Known.PARTIAL_SHARE).contains(share)) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 

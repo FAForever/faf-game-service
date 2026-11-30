@@ -1,7 +1,7 @@
 package com.faforever.server.player.dto;
 
 public record LeaderboardRating(
-        String leaderboard,
+        int leaderboardId,
         double mean,
         double deviation
 ) {

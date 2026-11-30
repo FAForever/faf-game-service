@@ -1,5 +1,6 @@
 package com.faforever.server.player;
 
+import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.player.dto.LeaderboardRating;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -19,7 +20,7 @@ class Player {
     @Setter(AccessLevel.PACKAGE)
     private String username;
 
-    private final Map<String, LeaderboardRating> leaderboardRatings = new ConcurrentHashMap<>();
+    private final Map<Integer, LeaderboardRating> leaderboardRatings = new ConcurrentHashMap<>();
     private final Set<Long> sessionIds = ConcurrentHashMap.newKeySet();
 
 
@@ -30,7 +31,7 @@ class Player {
 
     void updateLeaderboardRatings(Collection<LeaderboardRating> leaderboardRatings) {
         for (LeaderboardRating leaderboardRating : leaderboardRatings) {
-            this.leaderboardRatings.put(leaderboardRating.leaderboard(), leaderboardRating);
+            this.leaderboardRatings.put(leaderboardRating.leaderboardId(), leaderboardRating);
         }
     }
 
@@ -50,7 +51,7 @@ class Player {
         return sessionIds.contains(sessionId);
     }
 
-    Optional<LeaderboardRating> getRating(String leaderboard) {
-        return Optional.ofNullable(leaderboardRatings.get(leaderboard));
+    Optional<LeaderboardRating> getRating(Leaderboard leaderboard) {
+        return Optional.ofNullable(leaderboardRatings.get(leaderboard.id()));
     }
 }

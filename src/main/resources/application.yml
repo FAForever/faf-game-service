@@ -25,6 +25,12 @@ quarkus:
         maximum-size: 1024
       "map-version":
         maximum-size: 256
+      "leaderboard":
+        maximum-size: 8
+      "featured-mod":
+        maximum-size: 8
+      "player":
+        maximum-size: 256
 
 rabbitmq-host: ${RABBITMQ_HOST:localhost}
 rabbitmq-port: ${RABBITMQ_PORT:5672}

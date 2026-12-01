@@ -4,6 +4,9 @@
     <list size="1">
       <item index="0" class="java.lang.String" itemvalue="io.quarkus.runtime.Startup" />
     </list>
+    <writeAnnotations>
+      <writeAnnotation name="io.quarkus.test.InjectMock" />
+    </writeAnnotations>
   </component>
   <component name="ExternalStorageConfigurationManager" enabled="true" />
   <component name="FrameworkDetectionExcludesConfiguration">
@@ -12,7 +15,7 @@
   <component name="NullableNotNullManager">
     <option name="myDefaultNullable" value="org.jspecify.annotations.Nullable" />
     <option name="myDefaultNotNull" value="org.jspecify.annotations.NonNull" />
-    <option name="myOrdered" value="false" />
+    <option name="myOrdered" value="true" />
     <option name="myNullables">
       <value>
         <list size="13">

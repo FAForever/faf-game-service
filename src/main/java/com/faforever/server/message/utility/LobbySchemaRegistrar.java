@@ -1,13 +1,16 @@
-package com.faforever.server.message.client;
+package com.faforever.server.message.utility;
 
+import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.service.LobbySchemaDetails;
 import com.fasterxml.classmate.ResolvedType;
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.github.victools.jsonschema.generator.CustomDefinition;
+import com.github.victools.jsonschema.generator.MethodScope;
 import com.github.victools.jsonschema.generator.Option;
 import com.github.victools.jsonschema.generator.OptionPreset;
 import com.github.victools.jsonschema.generator.SchemaGenerationContext;
@@ -92,10 +95,15 @@ public class LobbySchemaRegistrar {
         String propertyName = typeInfo.property();
 
         SchemaGeneratorConfigBuilder builder = new SchemaGeneratorConfigBuilder(SchemaVersion.DRAFT_2020_12,
-                                                                                OptionPreset.PLAIN_JSON).with(
-                JACKSON_MODULE).with(Option.STANDARD_FORMATS, Option.ADDITIONAL_FIXED_TYPES,
-                                     Option.FORBIDDEN_ADDITIONAL_PROPERTIES_BY_DEFAULT,
-                                     Option.FIELDS_DERIVED_FROM_ARGUMENTFREE_METHODS);
+                                                                                OptionPreset.PLAIN_JSON);
+
+        // Must be registered before the Jackson module so it takes precedence over its enum definition provider
+        builder.forTypesInGeneral().withCustomDefinitionProvider(LobbySchemaRegistrar::createIntegerEnumDefinition);
+
+        builder.with(JACKSON_MODULE)
+               .with(Option.STANDARD_FORMATS, Option.ADDITIONAL_FIXED_TYPES,
+                     Option.FORBIDDEN_ADDITIONAL_PROPERTIES_BY_DEFAULT, Option.MAP_VALUES_AS_ADDITIONAL_PROPERTIES,
+                     Option.NONSTATIC_NONVOID_NONGETTER_METHODS, Option.FIELDS_DERIVED_FROM_ARGUMENTFREE_METHODS);
 
         builder.forTypesInGeneral()
                .withCustomDefinitionProvider(LobbySchemaRegistrar::createJsonValueDefinition)
@@ -109,6 +117,17 @@ public class LobbySchemaRegistrar {
                .withRequiredCheck(fieldScope -> fieldScope.getRawMember()
                                                           .getAnnotatedType()
                                                           .getAnnotation(Nullable.class) == null);
+
+        // Record accessors are already covered by their fields; only extra @JsonProperty methods remain
+        builder.forMethods()
+               .withIgnoreCheck(LobbySchemaRegistrar::isRecordComponentAccessor)
+               .withPropertyNameOverrideResolver(LobbySchemaRegistrar::methodPropertyName)
+               .withNullableCheck(
+                       methodScope -> methodScope.getRawMember().getAnnotatedReturnType().getAnnotation(Nullable.class) !=
+                                      null)
+               .withRequiredCheck(methodScope -> methodScope.getRawMember()
+                                                            .getAnnotatedReturnType()
+                                                            .getAnnotation(Nullable.class) == null);
 
         builder.forTypesInGeneral().withTypeAttributeOverride((objectNode, typeScope, context) -> {
             String command = identifierMap.get(typeScope.getType().getErasedType());
@@ -128,6 +147,48 @@ public class LobbySchemaRegistrar {
             ObjectNode schemaNode = generator.generateSchema(messageClass);
             lobbySchemaDetails.add(new LobbySchemaDetails(command, direction, schemaNode, route));
         });
+    }
+
+    private static boolean isRecordComponentAccessor(MethodScope methodScope) {
+        Class<?> declaringType = methodScope.getDeclaringType().getErasedType();
+        if (!declaringType.isRecord() || methodScope.getArgumentCount() > 0) {
+            return false;
+        }
+
+        String methodName = methodScope.getDeclaredName();
+        return Arrays.stream(declaringType.getRecordComponents())
+                     .anyMatch(component -> component.getName().equals(methodName));
+    }
+
+    private static String methodPropertyName(MethodScope methodScope) {
+        JsonProperty jsonProperty = methodScope.getAnnotation(JsonProperty.class);
+        if (jsonProperty != null && !jsonProperty.value().isEmpty()) {
+            return jsonProperty.value();
+        }
+        return SNAKE_CASE_STRATEGY.nameForField(null, null, methodScope.getDeclaredName());
+    }
+
+    /**
+     * Enums annotated with {@code @JsonFormat(shape = NUMBER_INT)} are serialized as their ordinal.
+     */
+    private static @Nullable CustomDefinition createIntegerEnumDefinition(ResolvedType javaType,
+                                                                          SchemaGenerationContext context) {
+        Class<?> erasedType = javaType.getErasedType();
+        if (!erasedType.isEnum()) {
+            return null;
+        }
+
+        JsonFormat jsonFormat = erasedType.getAnnotation(JsonFormat.class);
+        if (jsonFormat == null || (jsonFormat.shape() != JsonFormat.Shape.NUMBER_INT &&
+                                   jsonFormat.shape() != JsonFormat.Shape.NUMBER)) {
+            return null;
+        }
+
+        ObjectNode definition = context.getGeneratorConfig().createObjectNode();
+        definition.put(context.getKeyword(SchemaKeyword.TAG_TYPE), context.getKeyword(SchemaKeyword.TAG_TYPE_INTEGER));
+        ArrayNode values = definition.putArray(context.getKeyword(SchemaKeyword.TAG_ENUM));
+        Arrays.stream(erasedType.getEnumConstants()).map(Enum.class::cast).mapToInt(Enum::ordinal).forEach(values::add);
+        return new CustomDefinition(definition);
     }
 
     /**
@@ -157,6 +218,10 @@ public class LobbySchemaRegistrar {
     private static @Nullable CustomDefinition createJsonCreatorDefinition(ResolvedType javaType,
                                                                           SchemaGenerationContext context) {
         Class<?> erasedType = javaType.getErasedType();
+        if (erasedType.isEnum()) {
+            return null;
+        }
+
         Method creator = Arrays.stream(erasedType.getDeclaredMethods())
                                .filter(method -> Modifier.isStatic(method.getModifiers()))
                                .filter(method -> method.isAnnotationPresent(JsonCreator.class))
@@ -164,6 +229,12 @@ public class LobbySchemaRegistrar {
                                .orElse(null);
         if (creator == null) {
             return null;
+        }
+
+        if (isDelegatingCreator(creator)) {
+            Parameter delegate = creator.getParameters()[0];
+            return new CustomDefinition(
+                    context.createDefinition(context.getTypeContext().resolve(delegate.getParameterizedType())));
         }
 
         ObjectNode definition = context.getGeneratorConfig().createObjectNode();
@@ -186,6 +257,21 @@ public class LobbySchemaRegistrar {
             properties.set(propertyName, propertySchema);
         }
         return new CustomDefinition(definition);
+    }
+
+    /**
+     * Mirrors Jackson: a single-argument creator is delegating (the whole JSON value is passed to it) unless the mode
+     * says otherwise or its parameter is named through {@link JsonProperty}.
+     */
+    private static boolean isDelegatingCreator(Method creator) {
+        JsonCreator.Mode mode = creator.getAnnotation(JsonCreator.class).mode();
+        if (mode == JsonCreator.Mode.DELEGATING) {
+            return true;
+        }
+        if (mode == JsonCreator.Mode.PROPERTIES || creator.getParameterCount() != 1) {
+            return false;
+        }
+        return !creator.getParameters()[0].isAnnotationPresent(JsonProperty.class);
     }
 
     private void sendSchemaDetails(Metadata metadata) {

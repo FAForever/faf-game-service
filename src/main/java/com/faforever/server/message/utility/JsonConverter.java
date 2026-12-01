@@ -1,4 +1,4 @@
-package com.faforever.server.message.service;
+package com.faforever.server.message.utility;
 
 import io.smallrye.reactive.messaging.MessageConverter;
 import io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata;

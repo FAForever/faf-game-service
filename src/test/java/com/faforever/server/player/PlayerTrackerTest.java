@@ -1,5 +1,6 @@
 package com.faforever.server.player;
 
+import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
@@ -45,9 +46,11 @@ class PlayerTrackerTest {
     private static final int PLAYER_ID = 1;
     private static final long SESSION_ID = 0;
     private static final String PLAYER_NAME = "test";
-    private static final String LEADERBOARD = "leaderboard";
+    private static final Leaderboard LEADERBOARD = new Leaderboard(1, "leaderboard");
     private static final int LEADERBOARD_MEAN = 1000;
     private static final int LEADERBOARD_DEVIATION = 100;
+    private static final LeaderboardRating LEADERBOARD_RATING = new LeaderboardRating(LEADERBOARD.id(), LEADERBOARD_MEAN,
+                                                                                     LEADERBOARD_DEVIATION);
     private static final String IP_ADDRESS = "127.0.0.1";
     private static final Instant INSTANT = Instant.now();
 
@@ -110,8 +113,7 @@ class PlayerTrackerTest {
         void setup() {
             when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
             when(playerTrackerRepository.loadPlayerRatings(PLAYER_ID)).thenReturn(
-                    List.of(new LeaderboardRating(LEADERBOARD, LEADERBOARD_MEAN,
-                                                  LEADERBOARD_DEVIATION)));
+                    List.of(LEADERBOARD_RATING));
 
             playerTracker.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
                                                                            new PlayerSessionState.State.Existing(
@@ -197,19 +199,19 @@ class PlayerTrackerTest {
             double mean = 100d;
 
             when(playerTrackerRepository.loadUpdatedLeaderboardRatings(anyCollection(), any())).thenReturn(
-                    List.of(new PlayerLeaderboardRating(PLAYER_ID, new LeaderboardRating(LEADERBOARD, mean,
+                    List.of(new PlayerLeaderboardRating(PLAYER_ID, new LeaderboardRating(LEADERBOARD.id(), mean,
                                                                                          deviation))));
 
             playerTracker.updatePlayerLeaderboardRatings();
 
-            assertEquals(Optional.of(new LeaderboardRating(LEADERBOARD, mean, deviation)), player.getRating(LEADERBOARD));
+            assertEquals(Optional.of(new LeaderboardRating(LEADERBOARD.id(), mean, deviation)), player.getRating(LEADERBOARD));
         }
 
         @Test
         void testUpdateLeaderboardsNoUpdates() {
             playerTracker.updatePlayerLeaderboardRatings();
 
-            assertEquals(Optional.of(new LeaderboardRating(LEADERBOARD, LEADERBOARD_MEAN, LEADERBOARD_DEVIATION)), player.getRating(LEADERBOARD));
+            assertEquals(Optional.of(LEADERBOARD_RATING), player.getRating(LEADERBOARD));
         }
 
         @Test

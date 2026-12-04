@@ -134,7 +134,7 @@ class MessageSerializationTest {
         GameInfo gameInfo = new GameInfo(5, "Test Game", "host", GameType.Hosted.CUSTOM, 8, 3, GameVisibility.PRIVATE, true,
                                          GameStatus.OPEN, "faf", "global", Map.of("uid-1", "Some Mod"), "scmp_007",
                                          OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC).toInstant(),
-                                         1767323045L, "global", 800, 1200, true, Map.of(1, Set.of("test")),
+                                         1767323045L, 800, 1200, true, Map.of(1, Set.of("test")),
                                          Set.of(new GameInfo.Team(1, Set.of(2))));
 
         String json = serializeGameServer(new GameMessage.GameInfoList(List.of(gameInfo)));
@@ -291,17 +291,17 @@ class MessageSerializationTest {
     void deserializeGPGGameState() {
         assertThat(deserializeGPGClient("""
                                         {"command": "GameState", "target": "game", "args": ["Idle"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.State.Known.IDLE)));
+                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.IDLE)));
         assertThat(deserializeGPGClient("""
                                         {"command": "GameState", "target": "game", "args": ["Lobby"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.State.Known.LOBBY)));
+                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.LOBBY)));
 
         assertThat(deserializeGPGClient("""
                                         {"command": "GameState", "target": "game", "args": ["Launching"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.State.Known.LAUNCHING)));
+                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.LAUNCHING)));
         assertThat(deserializeGPGClient("""
                                         {"command": "GameState", "target": "game", "args": ["Ended"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.State.Known.ENDED)));
+                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.ENDED)));
     }
 
     @Test
@@ -309,7 +309,7 @@ class MessageSerializationTest {
         assertThat(deserializeGPGClient("""
                                         {"command": "GameState", "target": "game", "args": ["End"]}
                                         """),
-                   is(new GPGMessage.GameState(new GPGMessage.GameState.State.Unknown("End"))));
+                   is(new GPGMessage.GameState(new GPGMessage.GameState.Value.Unknown("End"))));
     }
 
     @Test
@@ -397,8 +397,8 @@ class MessageSerializationTest {
 
     @Test
     void deserializeGameOptionIsHostOnly() {
-        assertThat(deserializeGameOption("Victory", "demoralization"), instanceOf(GPGMessage.Client.GameSetup.class));
-        assertThat(deserializeGameOption("UnitCap", "1000"), instanceOf(GPGMessage.Client.GameSetup.class));
+        assertThat(deserializeGameOption("Victory", "demoralization"), instanceOf(GPGMessage.Client.GameSetting.class));
+        assertThat(deserializeGameOption("UnitCap", "1000"), instanceOf(GPGMessage.Client.GameSetting.class));
     }
 
     @Test
@@ -536,15 +536,19 @@ class MessageSerializationTest {
 
     @Test
     void deserializeGameOptionNoRushOption() {
-        assertThat(deserializeGameOption("NoRushOption", 0), is(new GameOption.NoRushOption(0)));
-        assertThat(deserializeGameOption("NoRushOption", "10"), is(new GameOption.NoRushOption(10)));
+        assertThat(deserializeGameOption("NoRushOption", 0),
+                   is(new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
+        assertThat(deserializeGameOption("NoRushOption", "10"),
+                   is(new GameOption.NoRushOption(new GameOption.NoRushOption.On(10))));
     }
 
     @Test
     void deserializeGameOptionNoRushOptionOffIsZero() {
         // "Off" means disabled, which the server treats the same as 0
-        assertThat(deserializeGameOption("NoRushOption", "Off"), is(new GameOption.NoRushOption(0)));
-        assertThat(deserializeGameOption("NoRushOption", "off"), is(new GameOption.NoRushOption(0)));
+        assertThat(deserializeGameOption("NoRushOption", "Off"),
+                   is(new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
+        assertThat(deserializeGameOption("NoRushOption", "off"),
+                   is(new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
     }
 
     @Test
@@ -821,7 +825,7 @@ class MessageSerializationTest {
         assertThat(deserializeGPGClient("""
                                         {"command": "GameResult", "target": "game", "args": [1, "victory 10"]}
                                         """), is(new GPGMessage.GameResult(1, new ResultDetails(
-                ResultDetails.Type.Known.VICTORY, 10, List.of()))));
+                ResultDetails.Outcome.Known.VICTORY, 10, List.of()))));
     }
 
     /**

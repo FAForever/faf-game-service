@@ -29,8 +29,8 @@ public class ResultDetailsDeserializer extends ValueDeserializer<ResultDetails> 
             throw ctxt.weirdStringException(p.getString(), List.class, "Last element representing score is not an int");
         }
 
-        ResultDetails.Type resultType = ResultDetails.Type.of(parts.get(parts.size() - 2));
+        ResultDetails.Outcome resultOutcome = ResultDetails.Outcome.of(parts.get(parts.size() - 2));
         List<String> metadata = parts.subList(0, parts.size() - 2);
-        return new ResultDetails(resultType, score, metadata);
+        return new ResultDetails(resultOutcome, score, metadata);
     }
 }

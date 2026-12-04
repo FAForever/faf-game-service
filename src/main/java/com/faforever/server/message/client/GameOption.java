@@ -10,7 +10,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 @JsonFormat(shape = JsonFormat.Shape.ARRAY)
-public sealed interface GameOption extends GPGMessage.Client.GameSetup {
+public sealed interface GameOption extends GPGMessage.Client.GameSetting {
 
     @JsonCreator
     static GameOption of(KeyValue keyValue) {
@@ -64,7 +64,8 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetup {
 
         static RestrictedCategories of(String value) {
             Boolean enabled = parseToggle(value);
-            return new RestrictedCategories(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+            return new RestrictedCategories(
+                    enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
         }
     }
 
@@ -140,14 +141,27 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetup {
     /**
      * @param value the no-rush time; 0 when off
      */
-    record NoRushOption(int value) implements GameOption {
+    record NoRushOption(Value value) implements GameOption {
+
+        public sealed interface Value {}
+
+        public record On(int value) implements Value {}
+
+        public static final class Off implements Value {
+
+            static final Off INSTANCE = new Off();
+
+            private Off() {}
+        }
 
         static NoRushOption of(OptionValue value) {
             // The lobby sends "Off" when disabled; the server treats it the same as 0
-            if (value instanceof OptionValue.Str(String strValue) && strValue.equalsIgnoreCase("off")) {
-                return new NoRushOption(0);
-            }
-            return new NoRushOption(value.intValue());
+            return new NoRushOption(switch (value) {
+                case OptionValue.Str(String strValue) when strValue.equalsIgnoreCase("off") -> Off.INSTANCE;
+                case OptionValue.Str(String strValue) -> new Unknown(strValue);
+                case OptionValue.Int(int intValue) when intValue == 0 -> Off.INSTANCE;
+                case OptionValue.Int(int intValue) -> new On(intValue);
+            });
         }
     }
 
@@ -176,13 +190,14 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetup {
         }
     }
 
-    enum TrueFalse implements CheatsEnabled.Value, AIReplacement.Value, PrebuiltUnits.Value, RestrictedCategories.Value, Unranked.Value {
+    enum TrueFalse implements CheatsEnabled.Value, AIReplacement.Value, PrebuiltUnits.Value, RestrictedCategories.Value,
+            Unranked.Value {
         TRUE, FALSE
     }
 
     record Unknown(String value)
             implements PrebuiltUnits.Value, GameSpeed.Value, TeamLock.Value, Victory.Value, Unranked.Value, Share.Value,
-            FogOfWar.Value, CheatsEnabled.Value, RestrictedCategories.Value, AIReplacement.Value {}
+            FogOfWar.Value, CheatsEnabled.Value, RestrictedCategories.Value, AIReplacement.Value, NoRushOption.Value {}
 
     record Other(
             String key,

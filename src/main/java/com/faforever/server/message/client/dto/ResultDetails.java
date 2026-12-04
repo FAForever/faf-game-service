@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Locale;
 
 public record ResultDetails(
-        Type resultType,
+        Outcome outcome,
         int score,
         List<String> metadata
 ) {
@@ -12,15 +12,15 @@ public record ResultDetails(
         metadata = List.copyOf(metadata);
     }
 
-    public sealed interface Type {
+    public sealed interface Outcome {
 
-        enum Known implements Type {
+        enum Known implements Outcome {
             VICTORY, DEFEAT, DRAW, MUTUAL_DRAW
         }
 
-        record Unknown(String value) implements Type {}
+        record Unknown(String value) implements Outcome {}
 
-        static Type of(String value) {
+        static Outcome of(String value) {
             try {
                 return Known.valueOf(value.toUpperCase(Locale.ROOT));
             } catch (IllegalArgumentException _) {

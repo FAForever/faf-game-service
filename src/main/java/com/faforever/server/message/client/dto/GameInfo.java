@@ -24,7 +24,6 @@ public record GameInfo(
         @JsonProperty("mapname") String mapName,
         @Nullable Instant hostedAt,
         @Nullable Long launchedAt,
-        @Nullable String ratingType,
         @Nullable Integer ratingMin,
         @Nullable Integer ratingMax,
         boolean enforceRatingRange,

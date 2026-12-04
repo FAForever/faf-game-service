@@ -60,7 +60,7 @@ public sealed interface GPGMessage {
                    @JsonSubTypes.Type(value = TeamkillReport.class),})
     sealed interface Client extends GPGMessage {
 
-        sealed interface GameSetup extends GPGMessage.Client
+        sealed interface GameSetting extends GPGMessage.Client
                 permits AIOption, ClearSlot, GameMods, PlayerOption, GameOption {}
 
     }
@@ -69,7 +69,7 @@ public sealed interface GPGMessage {
     record AIOption(
             String aiName,
             SlotOption option
-    ) implements Client.GameSetup {
+    ) implements Client.GameSetting {
 
         @JsonCreator
         public static AIOption of(Args args) {
@@ -83,7 +83,7 @@ public sealed interface GPGMessage {
     record PlayerOption(
             int playerId,
             SlotOption option
-    ) implements Client.GameSetup {
+    ) implements Client.GameSetting {
 
         @JsonCreator
         public static PlayerOption of(Args args) {
@@ -135,7 +135,7 @@ public sealed interface GPGMessage {
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record ClearSlot(
             int slot
-    ) implements Client.GameSetup {}
+    ) implements Client.GameSetting {}
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record Desync(
@@ -169,7 +169,7 @@ public sealed interface GPGMessage {
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record GameFull() implements Client {}
 
-    sealed interface GameMods extends Client.GameSetup {
+    sealed interface GameMods extends Client.GameSetting {
         @JsonCreator
         static GameMods from(KeyValue keyValue) {
             final String key = keyValue.key();
@@ -196,17 +196,17 @@ public sealed interface GPGMessage {
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record GameState(
-            State state
+            Value value
     ) implements Client {
-        public sealed interface State {
-            enum Known implements State {
+        public sealed interface Value {
+            enum Known implements Value {
                 IDLE, LOBBY, LAUNCHING, ENDED
             }
 
-            record Unknown(String value) implements State {}
+            record Unknown(String value) implements Value {}
 
             @JsonCreator
-            static State fromValue(String value) {
+            static Value fromValue(String value) {
                 for (Known known : Known.values()) {
                     if (known.name().equalsIgnoreCase(value)) {
                         return known;

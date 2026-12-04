@@ -57,6 +57,21 @@ mp:
         connector: smallrye-rabbitmq
         exchange:
           name: lobby-session-request
+      game-results-create:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: faf-lobby
+        default-routing-key: success.gameResults.create
+      game-launch-create:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: faf-lobby
+        default-routing-key: success.gameLaunch.create
+      game-launch-fail:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: faf-lobby
+        default-routing-key: success.gameLaunch.error
     incoming:
       game-inbound:
         connector: smallrye-rabbitmq

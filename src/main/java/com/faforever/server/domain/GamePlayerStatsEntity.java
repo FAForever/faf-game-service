@@ -4,7 +4,6 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
@@ -13,7 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.jspecify.annotations.Nullable;
 
-import java.time.OffsetDateTime;
+import java.time.Instant;
 
 @Getter
 @Entity
@@ -21,9 +20,6 @@ import java.time.OffsetDateTime;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
 public class GamePlayerStatsEntity extends AbstractEntity {
-
-    @Id
-    private @Nullable Integer id;
 
     @ManyToOne
     @JoinColumn(name = "gameId")
@@ -63,11 +59,11 @@ public class GamePlayerStatsEntity extends AbstractEntity {
     private int score;
 
     @Column(name = "scoreTime")
-    private OffsetDateTime scoreTime;
+    private @Nullable Instant scoreTime;
 
     @Column(name = "result")
     @Enumerated(EnumType.STRING)
-    private GameOutcome outcome;
+    private @Nullable GameOutcome outcome;
 
     public GamePlayerStatsEntity(GameEntity game, int playerId, boolean ai, int factionIndex, int colorIndex,
                                  int teamIndex,

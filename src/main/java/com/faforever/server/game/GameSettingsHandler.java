@@ -1,16 +1,14 @@
 package com.faforever.server.game;
 
-import com.faforever.server.domain.GameEntity;
-import com.faforever.server.domain.GamePlayerStatsEntity;
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
-import com.faforever.server.domain.MapVersionEntity;
-import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.FAFMap;
+import com.faforever.server.game.dto.GameLaunchStats;
+import com.faforever.server.game.dto.GamePlayerStats;
 import com.faforever.server.game.dto.SimMod;
 import com.faforever.server.game.dto.SlotHolder;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
-import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import jakarta.enterprise.context.Dependent;
@@ -19,11 +17,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.file.Path;
-import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -34,42 +30,35 @@ import java.util.stream.IntStream;
 @Slf4j
 @Dependent
 @RequiredArgsConstructor
-class GameSettings {
+class GameSettingsHandler {
 
-    private static final int FFA_TEAM = 1;
+    public static final int FFA_TEAM = 1;
 
-    private final GameSettingsRepository gameSettingsRepository;
+    private final GameSettingsRepository gameSettingsHandlerRepository;
 
     private final Map<Integer, SlotHolder> slotHolderMap = new ConcurrentHashMap<>();
     private final Map<SlotHolder.Occupied, SlotProperties> slotHolderProperties = new ConcurrentHashMap<>();
-    private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
 
     @Getter
     private String gameTitle = "";
     @Getter
-    private String mapFolderName = "scmp_007";
-    private GameOption.AIReplacement.Value aiReplacement = GameOption.TrueFalse.FALSE;
-    private GameOption.RestrictedCategories.Value restrictionsEnabled = GameOption.TrueFalse.FALSE;
-    private GameOption.CheatsEnabled.Value cheatsEnabled = GameOption.TrueFalse.FALSE;
-    private GameOption.Share.Value share = GameOption.Share.Known.SHARE_UNTIL_DEATH;
-    private GameOption.Unranked.Value unranked = GameOption.TrueFalse.FALSE;
-    private GameOption.TeamLock.Value teamLock = GameOption.TeamLock.Known.LOCKED;
-    private GameOption.FogOfWar.Value fogOfWar = GameOption.FogOfWar.Known.EXPLORED;
-    private GameOption.GameSpeed.Value gameSpeed = GameOption.GameSpeed.Known.NORMAL;
-    private GameOption.PrebuiltUnits.Value prebuildUnits = GameOption.TrueFalse.FALSE;
-    private GameOption.Victory.Value victory = GameOption.Victory.Known.DEMORALIZATION;
-    private int noRush = 0;
+    private String mapFolderName = "";
+    private GameOption.AIReplacement.Value aiReplacement = new GameOption.Unknown("");
+    private GameOption.RestrictedCategories.Value restrictionsEnabled = new GameOption.Unknown("");
+    private GameOption.CheatsEnabled.Value cheatsEnabled = new GameOption.Unknown("");
+    private GameOption.Share.Value share = new GameOption.Unknown("");
+    private GameOption.Unranked.Value unranked = new GameOption.Unknown("");
+    private GameOption.TeamLock.Value teamLock = new GameOption.Unknown("");
+    private GameOption.FogOfWar.Value fogOfWar = new GameOption.Unknown("");
+    private GameOption.GameSpeed.Value gameSpeed = new GameOption.Unknown("");
+    private GameOption.PrebuiltUnits.Value prebuildUnits = new GameOption.Unknown("");
+    private GameOption.Victory.Value victory = new GameOption.Unknown("");
+    private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
+    private FAFMap map = FAFMap.Unknown.INSTANCE;
 
-    private boolean launched = false;
-
-    void handleGameSetup(GPGMessage.Client.GameSetup gameSetup) {
-        if (launched) {
-            LOG.warn("Received game setup message after game launch, ignoring: {}", gameSetup);
-            return;
-        }
-
-        switch (gameSetup) {
+    void handleGameSetup(GPGMessage.Client.GameSetting gameSetting) {
+        switch (gameSetting) {
             case GPGMessage.AIOption aiOption -> handleAIOption(aiOption);
             case GPGMessage.PlayerOption playerOption -> handlePlayerOption(playerOption);
             case GameOption gameOption -> handleGameOption(gameOption);
@@ -94,18 +83,18 @@ class GameSettings {
             case GameOption.ScenarioFile(Path value) -> setMapName(value.getName(1).toString());
             case GameOption.FogOfWar(GameOption.FogOfWar.Value value) -> fogOfWar = value;
             case GameOption.GameSpeed(GameOption.GameSpeed.Value value) -> gameSpeed = value;
-            case GameOption.NoRushOption(int value) -> noRush = value;
+            case GameOption.NoRushOption(GameOption.NoRushOption.Value value) -> noRush = value;
             case GameOption.PrebuiltUnits(GameOption.PrebuiltUnits.Value value) -> prebuildUnits = value;
             case GameOption.TeamLock(GameOption.TeamLock.Value value) -> teamLock = value;
             case GameOption.Victory(GameOption.Victory.Value value) -> victory = value;
             case GameOption.Slots(int value) -> {
-                Set<Integer> existingSlots = Set.copyOf(slotHolderMap.keySet());
+                slotHolderMap.keySet().forEach(this::clearSlot);
+                slotHolderMap.keySet().removeIf(slot -> slot > value);
                 IntStream.range(1, value + 1)
                          .forEach(slot -> slotHolderMap.putIfAbsent(slot, SlotHolder.Empty.INSTANCE));
-                existingSlots.stream().filter(slot -> slot > value).forEach(this::clearSlot);
             }
             case GameOption.Title(String value) -> gameTitle = value;
-            case GameOption.Other(String key, OptionValue value) -> otherOptions.put(key, value);
+            case GameOption.Other other -> LOG.debug("Received other game option {}", other);
         }
     }
 
@@ -139,12 +128,7 @@ class GameSettings {
 
     private void setSimMods(Collection<String> simMods) {
         this.simMods = simMods.stream()
-                              .map(uid -> gameSettingsRepository.findMod(uid)
-                                                                .<SimMod>map(modVersionEntity -> new SimMod.Vault(
-                                                                        modVersionEntity.getUid(),
-                                                                        modVersionEntity.getMod().getName(),
-                                                                        modVersionEntity.isRanked()))
-                                                                .orElseGet(() -> new SimMod.Unknown(uid)))
+                              .map(gameSettingsHandlerRepository::findMod)
                               .collect(Collectors.toSet());
     }
 
@@ -153,13 +137,9 @@ class GameSettings {
     }
 
     void removePlayer(int playerId) {
-        if (launched) {
-            LOG.warn("Cannot remove player after launch");
-            return;
-        }
         SlotHolder.Player slotHolder = new SlotHolder.Player(playerId);
         SlotProperties removedSlotProperties = slotHolderProperties.remove(slotHolder);
-        slotHolderMap.remove(removedSlotProperties.getSlot(), slotHolder);
+        slotHolderMap.replace(removedSlotProperties.getSlot(), slotHolder, SlotHolder.Empty.INSTANCE);
     }
 
     Map<Integer, Set<Integer>> getTeamPlayerMap() {
@@ -173,20 +153,10 @@ class GameSettings {
     }
 
     void setMapName(String mapName) {
-        if (launched) {
-            LOG.warn("Cannot change map after launch");
-            return;
-        }
-
         mapFolderName = mapName;
     }
 
     void setTitle(String gameTitle) {
-        if (launched) {
-            LOG.warn("Cannot change title after launch");
-            return;
-        }
-
         this.gameTitle = gameTitle;
     }
 
@@ -198,14 +168,9 @@ class GameSettings {
         return simMods.stream().collect(Collectors.toMap(SimMod::uid, SimMod::name));
     }
 
-    void markLaunched(int gameId, GameDetails gameDetails) {
-        launched = true;
-        MapVersionEntity mapVersion = gameSettingsRepository.findMap(mapFolderName).orElse(null);
-        GameValidity validity = switch (gameDetails.gameType()) {
-            case GameType.Hosted.CUSTOM -> computePrelaunchValidity();
-            case GameType.Hosted.COOP -> GameValidity.COOP_NOT_RANKED;
-            case GameType.Requested _ -> GameValidity.VALID;
-        };
+    GameLaunchStats createGameStats() {
+        map = gameSettingsHandlerRepository.findMap(mapFolderName);
+        GameValidity validity = computePrelaunchValidity();
         GameVictory victory = switch (this.victory) {
             case GameOption.Victory.Known.DEMORALIZATION -> GameVictory.DEMORALIZATION;
             case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
@@ -218,35 +183,29 @@ class GameSettings {
             }
         };
 
-        GameEntity game = gameSettingsRepository.save(
-                new GameEntity(gameId, gameTitle, OffsetDateTime.now(), gameDetails.featuredMod().id(),
-                               gameDetails.host().id(), mapVersion, validity, victory));
-        List<GamePlayerStatsEntity> gamePlayerStats = slotHolderMap.values()
-                                                                   .stream()
-                                                                   .filter(SlotHolder.Player.class::isInstance)
-                                                                   .map(SlotHolder.Player.class::cast)
-                                                                   .map(slotPlayer -> {
-                                                                      SlotProperties slotProperties = slotHolderProperties.get(
-                                                                              slotPlayer);
-                                                                      if (slotProperties == null) {
-                                                                          return null;
-                                                                      }
-                                                                      return new GamePlayerStatsEntity(game,
-                                                                                                       slotPlayer.playerId(),
-                                                                                                       false,
-                                                                                                       slotProperties.getFactionIndex(),
-                                                                                                       slotProperties.getColorIndex(),
-                                                                                                       slotProperties.getTeamIndex(),
-                                                                                                       slotProperties.getSlot(),
-                                                                                                       0, 0, 0);
-                                                                  })
-                                                                   .filter(Objects::nonNull)
-                                                                   .toList();
-        gameSettingsRepository.insertPlayerStats(gamePlayerStats);
+        Set<GamePlayerStats> gamePlayerStats = new HashSet<>();
 
+        slotHolderMap.values()
+                     .stream()
+                     .filter(SlotHolder.Occupied.class::isInstance)
+                     .map(SlotHolder.Occupied.class::cast)
+                     .map(slotHolder -> {
+                         SlotProperties slotProperties = slotHolderProperties.get(slotHolder);
+                         if (slotProperties == null) {
+                             return null;
+                         }
+                         return new GamePlayerStats(slotHolder, slotProperties.getFactionIndex(),
+                                                    slotProperties.getColorIndex(), slotProperties.getTeamIndex(),
+                                                    slotProperties.getArmy(),
+                                                    slotProperties.getSlot());
+                     })
+                     .filter(Objects::nonNull)
+                     .forEach(gamePlayerStats::add);
+
+        return new GameLaunchStats(gameTitle, map, validity, victory, gamePlayerStats);
     }
 
-    GameValidity computePrelaunchValidity() {
+    private GameValidity computePrelaunchValidity() {
         if (!simMods.stream().allMatch(SimMod::ranked)) {
             return GameValidity.BAD_MOD;
         }
@@ -263,7 +222,7 @@ class GameSettings {
                                                       .filter(Objects::nonNull)
                                                       .collect(Collectors.groupingBy(SlotProperties::getTeamIndex,
                                                                                      Collectors.counting()));
-        if (teamSizeMap.size() > 2) {
+        if (teamSizeMap.size() > 2 || teamSizeMap.getOrDefault(FFA_TEAM, 0L) > 2) {
             return GameValidity.MULTI_TEAM;
         }
 
@@ -296,7 +255,7 @@ class GameSettings {
             return GameValidity.PREBUILT_ENABLED;
         }
 
-        if (noRush != 0) {
+        if (!(noRush instanceof GameOption.NoRushOption.Off)) {
             return GameValidity.NORUSH_ENABLED;
         }
 
@@ -319,12 +278,31 @@ class GameSettings {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 
-        if (!mapFolderName.startsWith("neroxis_map_generator") &&
-            !gameSettingsRepository.findMap(mapFolderName).map(MapVersionEntity::isRanked).orElse(false)) {
+        if (!map.ranked()) {
             return GameValidity.BAD_MAP;
         }
 
-
         return GameValidity.VALID;
+    }
+
+    @Getter
+    private static class SlotProperties {
+        private int teamIndex = -1;
+        private int colorIndex = -1;
+        private int slot = -1;
+        private int army = -1;
+        private int factionIndex = 5;
+        private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
+
+        void handleSlotOption(SlotOption slotProperty) {
+            switch (slotProperty) {
+                case SlotOption.Slot(int value) -> slot = value;
+                case SlotOption.Faction(int value) -> factionIndex = value;
+                case SlotOption.Team(int value) -> teamIndex = value;
+                case SlotOption.Color(int value) -> colorIndex = value;
+                case SlotOption.Army(int value) -> army = value;
+                case SlotOption.Other(String key, OptionValue value) -> otherOptions.put(key, value);
+            }
+        }
     }
 }

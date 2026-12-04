@@ -160,14 +160,12 @@ public class PlayerTracker {
             return;
         }
 
+        gameTracker.onSessionGone(sessionId, sessionDetails.getPlayerId());
         playerIdMap.computeIfPresent(sessionDetails.getPlayerId(), (_, player) -> {
             player.removeSession(sessionId);
-            if (!player.hasAnySession()) {
-                return null;
-            } else {
-                return player;
-            }
+            return player.hasAnySession() ? player : null;
         });
+
 
     }
 

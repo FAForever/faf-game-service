@@ -5,7 +5,6 @@ import net.ltgt.gradle.nullaway.nullaway
 plugins {
     java
     alias(libs.plugins.quarkus)
-    alias(libs.plugins.extra.java.module.info)
     alias(libs.plugins.errorprone)
     alias(libs.plugins.nullaway)
     alias(libs.plugins.test.logger)
@@ -61,10 +60,6 @@ testlogger {
     showFullStackTraces = false
     showPassed = false
     showStandardStreams = false
-}
-
-extraJavaModuleInfo {
-    deriveAutomaticModuleNamesFromFileNames = true
 }
 
 java {

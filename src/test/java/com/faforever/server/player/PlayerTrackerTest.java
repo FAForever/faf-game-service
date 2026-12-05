@@ -5,6 +5,7 @@ import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.quarkus.arc.ClientProxy;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -64,6 +65,7 @@ class PlayerTrackerTest {
 
     @Test
     void testExistingPlayersRegistered() {
+        ClientProxy.unwrap(playerTracker);
         verify(playerConnectionsRequestEmitter).send(Map.of());
     }
 

@@ -245,7 +245,7 @@ public sealed interface GPGMessage {
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record ProcessNatPacket(
             String fromIpPort,
-            byte[] data
+            String data
     ) implements Client {}
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
@@ -254,7 +254,7 @@ public sealed interface GPGMessage {
     ) implements Client {
         public sealed interface Status {
             enum Known implements LaunchStatus.Status {
-                CONNECTING, MISSING_LOCAL_PEERS, REJOINING, READY, EJECTED, REJECTED
+                CONNECTING, MISSING_LOCAL_PEERS, REJOINING, READY, EJECTED, REJECTED, FAILED
             }
 
             record Unknown(String value) implements LaunchStatus.Status {}

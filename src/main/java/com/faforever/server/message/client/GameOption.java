@@ -158,7 +158,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
             // The lobby sends "Off" when disabled; the server treats it the same as 0
             return new NoRushOption(switch (value) {
                 case OptionValue.Str(String strValue) when strValue.equalsIgnoreCase("off") -> Off.INSTANCE;
-                case OptionValue.Str(String strValue) -> new Unknown(strValue);
+                case OptionValue.Str(String strValue) -> {
+                    try {
+                        yield new On(Integer.parseInt(strValue));
+                    } catch (NumberFormatException e) {
+                        yield new Unknown(strValue);
+                    }
+                }
                 case OptionValue.Int(int intValue) when intValue == 0 -> Off.INSTANCE;
                 case OptionValue.Int(int intValue) -> new On(intValue);
             });

@@ -14,11 +14,16 @@ import com.faforever.server.message.client.dto.ResultDetails;
 import com.faforever.server.message.client.dto.SlotOption;
 import io.quarkus.jackson.runtime.JsonMapperProducer;
 import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
 import org.json.JSONException;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.FieldSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import tools.jackson.core.type.TypeReference;
@@ -27,7 +32,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -274,559 +281,7 @@ class MessageSerializationTest {
         assertThat(message.command(), is(GameMessage.RestoreGameSessionRequest.COMMAND));
     }
 
-    @Test
-    void clientMessagesRoundTrip() {
-        List<GameMessage.Client> messages = List.of(new GameMessage.JoinGameRequest("req-6", 1, "pw"),
-                                                    new GameMessage.RestoreGameSessionRequest("req-7", 2));
-
-        for (GameMessage.Client message : messages) {
-            String json = jsonMapper.writerFor(GameMessage.Client.class).writeValueAsString(message);
-            assertThat(deserializeGameClient(json), is(message));
-        }
-    }
-
     // ---- GPG client messages, per faf-re docs/GPGNET_MESSAGES.md section 3 ----
-
-    @Test
-    void deserializeGPGGameState() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameState", "target": "game", "args": ["Idle"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.IDLE)));
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameState", "target": "game", "args": ["Lobby"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.LOBBY)));
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameState", "target": "game", "args": ["Launching"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.LAUNCHING)));
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameState", "target": "game", "args": ["Ended"]}
-                                        """), is(new GPGMessage.GameState(GPGMessage.GameState.Value.Known.ENDED)));
-    }
-
-    @Test
-    void deserializeGPGGameStateUnknownValue() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameState", "target": "game", "args": ["End"]}
-                                        """),
-                   is(new GPGMessage.GameState(new GPGMessage.GameState.Value.Unknown("End"))));
-    }
-
-    @Test
-    void deserializeGPGGameOptionWithStringValue() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["Victory", "demoralization"]}
-                                        """), is(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION)));
-    }
-
-    @Test
-    void deserializeGPGGameOptionScenarioFile() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["ScenarioFile", "/maps/scmp_009/scmp_009_scenario.lua"]}
-                                        """),
-                   is(new GameOption.ScenarioFile(Path.of("/maps", "scmp_009", "scmp_009_scenario.lua"))));
-    }
-
-    @Test
-    void deserializeGPGGameOptionScore() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["Score", "no"]}
-                                        """), is(new GameOption.Other("Score", new OptionValue.Str("no"))));
-    }
-
-    @Test
-    void deserializeGPGSlots() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["Slots", 8]}
-                                        """), is(new GameOption.Slots(8)));
-    }
-
-    @Test
-    void deserializeGPGRestrictedCategories() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["RestrictedCategories", 0]}
-                                        """), is(new GameOption.RestrictedCategories(GameOption.TrueFalse.FALSE)));
-    }
-
-    @Test
-    void deserializeGPGGameOptionWithIntValue() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["Sots", 8]}
-                                        """), is(new GameOption.Other("Sots", new OptionValue.Int(8))));
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameOption", "target": "game", "args": ["Categories", 0]}
-                                        """), is(new GameOption.Other("Categories", new OptionValue.Int(0))));
-    }
-
-    @Test
-    void deserializeGPGPlayerOption() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "PlayerOption", "target": "game", "args": ["123456", "Faction", 2]}
-                                        """), is(new GPGMessage.PlayerOption(123456, new SlotOption.Faction(2))));
-    }
-
-    @Test
-    void deserializeGPGPlayerOptionObserverStartSpot() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "PlayerOption", "target": "game", "args": ["123456", "StartSpot", -1]}
-                                        """), is(new GPGMessage.PlayerOption(123456, new SlotOption.Slot(-1))));
-    }
-
-    @Test
-    void deserializeGPGPlayerOptionWithStringValue() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "PlayerOption", "target": "game", "args": ["123456", "PlayerColor", "1"]}
-                                        """), is(new GPGMessage.PlayerOption(123456, new SlotOption.Color(1))));
-    }
-
-    @Test
-    void deserializeGPGAIOption() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "AIOption", "target": "game", "args": ["AI: Adaptive", "Team", 3]}
-                                        """), is(new GPGMessage.AIOption("AI: Adaptive", new SlotOption.Team(3))));
-    }
-
-    // ---- Game options, per faf-re docs/GPGNET_MESSAGES.md "GameOption" ----
-
-    private GPGMessage.Client deserializeGameOption(String key, Object value) {
-        return deserializeGPGClient(jsonMapper.writeValueAsString(
-                Map.of("command", "GameOption", "target", "game", "args", List.of(key, value))));
-    }
-
-    @Test
-    void deserializeGameOptionIsHostOnly() {
-        assertThat(deserializeGameOption("Victory", "demoralization"), instanceOf(GPGMessage.Client.GameSetting.class));
-        assertThat(deserializeGameOption("UnitCap", "1000"), instanceOf(GPGMessage.Client.GameSetting.class));
-    }
-
-    @Test
-    void deserializeGameOptionVictoryKnownValues() {
-        Map<String, GameOption.Victory.Known> expected = Map.of("demoralization",
-                                                                GameOption.Victory.Known.DEMORALIZATION, "domination",
-                                                                GameOption.Victory.Known.DOMINATION, "eradication",
-                                                                GameOption.Victory.Known.ERADICATION, "sandbox",
-                                                                GameOption.Victory.Known.SANDBOX);
-
-        expected.forEach((value, known) -> assertThat(deserializeGameOption("Victory", value),
-                                                      is(new GameOption.Victory(known))));
-    }
-
-    @Test
-    void deserializeGameOptionVictoryIsCaseInsensitive() {
-        // The server converts Victory case-insensitively; keys are matched case-insensitively too
-        assertThat(deserializeGameOption("Victory", "Demoralization"),
-                   is(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION)));
-        assertThat(deserializeGameOption("VICTORY", "domination"),
-                   is(new GameOption.Victory(GameOption.Victory.Known.DOMINATION)));
-    }
-
-    @Test
-    void deserializeGameOptionVictoryUnknownValue() {
-        assertThat(deserializeGameOption("Victory", "kingofthehill"),
-                   is(new GameOption.Victory(new GameOption.Unknown("kingofthehill"))));
-    }
-
-    @Test
-    void deserializeGameOptionUnranked() {
-        assertThat(deserializeGameOption("Unranked", "true"),
-                   is(new GameOption.Unranked(GameOption.TrueFalse.TRUE)));
-        assertThat(deserializeGameOption("Unranked", "false"),
-                   is(new GameOption.Unranked(GameOption.TrueFalse.FALSE)));
-        assertThat(deserializeGameOption("Unranked", "maybe"),
-                   is(new GameOption.Unranked(new GameOption.Unknown("maybe"))));
-    }
-
-    @Test
-    void deserializeGameOptionCheatsEnabled() {
-        assertThat(deserializeGameOption("CheatsEnabled", "true"),
-                   is(new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE)));
-        assertThat(deserializeGameOption("CheatsEnabled", "false"),
-                   is(new GameOption.CheatsEnabled(GameOption.TrueFalse.FALSE)));
-        assertThat(deserializeGameOption("CheatsEnabled", "sometimes"),
-                   is(new GameOption.CheatsEnabled(new GameOption.Unknown("sometimes"))));
-    }
-
-    /**
-     * The server treats false, "false", "off", "no" and 0 as disabled, case-insensitively; the matching enabled
-     * values are accepted as well. Values may arrive as strings or as ints (booleans are sent as 1/0).
-     */
-    private static final Map<Object, Boolean> TOGGLE_VALUES = Map.ofEntries(Map.entry("true", true),
-                                                                            Map.entry("TRUE", true),
-                                                                            Map.entry("on", true),
-                                                                            Map.entry("On", true),
-                                                                            Map.entry("yes", true),
-                                                                            Map.entry("Yes", true),
-                                                                            Map.entry("1", true), Map.entry(1, true),
-                                                                            Map.entry("false", false),
-                                                                            Map.entry("False", false),
-                                                                            Map.entry("off", false),
-                                                                            Map.entry("Off", false),
-                                                                            Map.entry("no", false),
-                                                                            Map.entry("No", false),
-                                                                            Map.entry("0", false), Map.entry(0, false));
-
-    @Test
-    void deserializeGameOptionUnrankedAcceptsToggleValues() {
-        TOGGLE_VALUES.forEach(
-                (value, enabled) -> assertThat(String.valueOf(value), deserializeGameOption("Unranked", value),
-                                               is(new GameOption.Unranked(enabled ?
-                                                                          GameOption.TrueFalse.TRUE :
-                                                                          GameOption.TrueFalse.FALSE))));
-    }
-
-    @Test
-    void deserializeGameOptionCheatsEnabledAcceptsToggleValues() {
-        TOGGLE_VALUES.forEach(
-                (value, enabled) -> assertThat(String.valueOf(value), deserializeGameOption("CheatsEnabled", value),
-                                               is(new GameOption.CheatsEnabled(enabled ?
-                                                                               GameOption.TrueFalse.TRUE :
-                                                                               GameOption.TrueFalse.FALSE))));
-    }
-
-    @Test
-    void deserializeGameOptionToggleUnknownIntValue() {
-        assertThat(deserializeGameOption("Unranked", 2), is(new GameOption.Unranked(new GameOption.Unknown("2"))));
-        assertThat(deserializeGameOption("CheatsEnabled", 2),
-                   is(new GameOption.CheatsEnabled(new GameOption.Unknown("2"))));
-    }
-
-    @Test
-    void deserializeGameOptionFogOfWar() {
-        assertThat(deserializeGameOption("FogOfWar", "explored"),
-                   is(new GameOption.FogOfWar(GameOption.FogOfWar.Known.EXPLORED)));
-        assertThat(deserializeGameOption("FogOfWar", "none"),
-                   is(new GameOption.FogOfWar(GameOption.FogOfWar.Known.NONE)));
-        assertThat(deserializeGameOption("FogOfWar", "partial"),
-                   is(new GameOption.FogOfWar(new GameOption.Unknown("partial"))));
-    }
-
-    @Test
-    void deserializeGameOptionTeamLock() {
-        assertThat(deserializeGameOption("TeamLock", "locked"),
-                   is(new GameOption.TeamLock(GameOption.TeamLock.Known.LOCKED)));
-        assertThat(deserializeGameOption("TeamLock", "unlocked"),
-                   is(new GameOption.TeamLock(GameOption.TeamLock.Known.UNLOCKED)));
-        assertThat(deserializeGameOption("TeamLock", "half"),
-                   is(new GameOption.TeamLock(new GameOption.Unknown("half"))));
-    }
-
-    @Test
-    void deserializeGameOptionGameSpeed() {
-        assertThat(deserializeGameOption("GameSpeed", "normal"),
-                   is(new GameOption.GameSpeed(GameOption.GameSpeed.Known.NORMAL)));
-        assertThat(deserializeGameOption("GameSpeed", "fast"),
-                   is(new GameOption.GameSpeed(GameOption.GameSpeed.Known.FAST)));
-        assertThat(deserializeGameOption("GameSpeed", "adjustable"),
-                   is(new GameOption.GameSpeed(GameOption.GameSpeed.Known.ADJUSTABLE)));
-        assertThat(deserializeGameOption("GameSpeed", "ludicrous"),
-                   is(new GameOption.GameSpeed(new GameOption.Unknown("ludicrous"))));
-    }
-
-    @Test
-    void deserializeGameOptionPrebuiltUnits() {
-        assertThat(deserializeGameOption("PrebuiltUnits", "Off"),
-                   is(new GameOption.PrebuiltUnits(GameOption.TrueFalse.FALSE)));
-        assertThat(deserializeGameOption("PrebuiltUnits", "On"),
-                   is(new GameOption.PrebuiltUnits(GameOption.TrueFalse.TRUE)));
-        assertThat(deserializeGameOption("PrebuiltUnits", "Some"),
-                   is(new GameOption.PrebuiltUnits(new GameOption.Unknown("Some"))));
-    }
-
-    @Test
-    void deserializeGameOptionNoRushOption() {
-        assertThat(deserializeGameOption("NoRushOption", 0),
-                   is(new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
-        assertThat(deserializeGameOption("NoRushOption", "10"),
-                   is(new GameOption.NoRushOption(new GameOption.NoRushOption.On(10))));
-    }
-
-    @Test
-    void deserializeGameOptionNoRushOptionOffIsZero() {
-        // "Off" means disabled, which the server treats the same as 0
-        assertThat(deserializeGameOption("NoRushOption", "Off"),
-                   is(new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
-        assertThat(deserializeGameOption("NoRushOption", "off"),
-                   is(new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
-    }
-
-    @Test
-    void deserializeGameOptionNoRushOptionNonNumericAsInvalid() {
-        assertThat(deserializeGameOption("NoRushOption", "soon"),
-                   is(new GPGMessage.Invalid("GameOption", List.of("NoRushOption", "soon"))));
-    }
-
-    @Test
-    void deserializeGameOptionShare() {
-        Map<String, GameOption.Share.Known> expected = Map.of("FullShare", GameOption.Share.Known.FULL_SHARE,
-                                                              "ShareUntilDeath",
-                                                              GameOption.Share.Known.SHARE_UNTIL_DEATH, "PartialShare",
-                                                              GameOption.Share.Known.PARTIAL_SHARE, "TransferToKiller",
-                                                              GameOption.Share.Known.TRANSFER_TO_KILLER, "Defectors",
-                                                              GameOption.Share.Known.DEFECTORS, "CivilianDesert",
-                                                              GameOption.Share.Known.CIVILIAN_DESERT);
-
-        expected.forEach(
-                (value, known) -> assertThat(deserializeGameOption("Share", value), is(new GameOption.Share(known))));
-        assertThat(deserializeGameOption("Share", "NoShare"),
-                   is(new GameOption.Share(new GameOption.Unknown("NoShare"))));
-    }
-
-    @Test
-    void deserializeAIReplacement() {
-        assertThat(deserializeGameOption("AIReplacement", "Off"),
-                   is(new GameOption.AIReplacement(GameOption.TrueFalse.FALSE)));
-    }
-
-    @Test
-    void deserializeRestrictedCategories() {
-        assertThat(deserializeGameOption("RestrictedCategories", 1),
-                   is(new GameOption.RestrictedCategories(GameOption.TrueFalse.TRUE)));
-    }
-
-    @Test
-    void deserializeGameOptionDocumentedKeysWithoutDedicatedTypeAsOther() {
-        // Documented keys the service has no dedicated type for keep their raw key and value
-        assertThat(deserializeGameOption("UnitCap", "1000"),
-                   is(new GameOption.Other("UnitCap", new OptionValue.Str("1000"))));
-    }
-
-    @Test
-    void deserializeGameOptionUnknownKeyAsOther() {
-        assertThat(deserializeGameOption("SomeModOption", "enabled"),
-                   is(new GameOption.Other("SomeModOption", new OptionValue.Str("enabled"))));
-        assertThat(deserializeGameOption("SomeModOption", 3),
-                   is(new GameOption.Other("SomeModOption", new OptionValue.Int(3))));
-    }
-
-    @Test
-    void deserializeGameOptionWithUnsupportedValueTypeAsInvalid() {
-        // Option values are only ever strings or ints on the wire
-        assertThat(deserializeGameOption("UnitCap", 1.5),
-                   is(new GPGMessage.Invalid("GameOption", List.of("UnitCap", 1.5))));
-        assertThat(deserializeGameOption("UnitCap", true),
-                   is(new GPGMessage.Invalid("GameOption", List.of("UnitCap", true))));
-    }
-
-    // ---- Slot options (PlayerOption / AIOption), per faf-re docs/GPGNET_MESSAGES.md "PlayerOption" ----
-
-    private GPGMessage.Client deserializePlayerOption(String key, Object value) {
-        return deserializeGPGClient(jsonMapper.writeValueAsString(
-                Map.of("command", "PlayerOption", "target", "game", "args", List.of("123456", key, value))));
-    }
-
-    private GPGMessage.Client deserializeAIOption(String key, Object value) {
-        return deserializeGPGClient(jsonMapper.writeValueAsString(
-                Map.of("command", "AIOption", "target", "game", "args", List.of("AI: Adaptive", key, value))));
-    }
-
-    /**
-     * Every documented slot key, with the value as the lobby sends it, and the option it should map to.
-     */
-    private static final Map<List<Object>, SlotOption> DOCUMENTED_SLOT_OPTIONS = Map.of(List.of("Faction", 2),
-                                                                                        new SlotOption.Faction(2),
-                                                                                        List.of("Faction", 5),
-                                                                                        new SlotOption.Faction(
-                                                                                                5), // slot-local index; the last means random
-                                                                                        List.of("Color", 3),
-                                                                                        new SlotOption.Color(3),
-                                                                                        List.of("PlayerColor", 3),
-                                                                                        new SlotOption.Color(3),
-                                                                                        List.of("Team", 2),
-                                                                                        new SlotOption.Team(2),
-                                                                                        List.of("Team", -1),
-                                                                                        new SlotOption.Team(
-                                                                                                -1), // observers
-                                                                                        List.of("StartSpot", 4),
-                                                                                        new SlotOption.Slot(4),
-                                                                                        List.of("StartSpot", -2),
-                                                                                        new SlotOption.Slot(
-                                                                                                -2), // observers: -(observer index)
-                                                                                        List.of("Army", 1),
-                                                                                        new SlotOption.Other("Army",
-                                                                                                             new OptionValue.Int(
-                                                                                                                     1)),
-                                                                                        List.of("Ready", 1),
-                                                                                        new SlotOption.Other("Ready",
-                                                                                                             new OptionValue.Int(
-                                                                                                                     1)));
-
-    @Test
-    void deserializePlayerOptionDocumentedKeys() {
-        DOCUMENTED_SLOT_OPTIONS.forEach((keyValue, option) -> assertThat(keyValue.toString(), deserializePlayerOption(
-                (String) keyValue.getFirst(), keyValue.get(1)), is(new GPGMessage.PlayerOption(123456, option))));
-    }
-
-    @Test
-    void deserializeAIOptionDocumentedKeys() {
-        DOCUMENTED_SLOT_OPTIONS.forEach((keyValue, option) -> assertThat(keyValue.toString(), deserializeAIOption(
-                (String) keyValue.getFirst(), keyValue.get(1)), is(new GPGMessage.AIOption("AI: Adaptive", option))));
-    }
-
-    @Test
-    void deserializeSlotOptionKeysAreCaseInsensitive() {
-        assertThat(deserializePlayerOption("team", 2), is(new GPGMessage.PlayerOption(123456, new SlotOption.Team(2))));
-        assertThat(deserializePlayerOption("STARTSPOT", 4),
-                   is(new GPGMessage.PlayerOption(123456, new SlotOption.Slot(4))));
-    }
-
-    @Test
-    void deserializeSlotOptionNumericStringValues() {
-        // Slot fields are numbers or strings; numeric ones may arrive as text
-        assertThat(deserializePlayerOption("Team", "2"),
-                   is(new GPGMessage.PlayerOption(123456, new SlotOption.Team(2))));
-        assertThat(deserializeAIOption("Faction", "3"),
-                   is(new GPGMessage.AIOption("AI: Adaptive", new SlotOption.Faction(3))));
-    }
-
-    @Test
-    void deserializeSlotOptionUnknownKeyAsOther() {
-        assertThat(deserializePlayerOption("PlayerName", "Player1"), is(new GPGMessage.PlayerOption(123456,
-                                                                                                    new SlotOption.Other(
-                                                                                                            "PlayerName",
-                                                                                                            new OptionValue.Str(
-                                                                                                                    "Player1")))));
-        assertThat(deserializeAIOption("Difficulty", 3), is(new GPGMessage.AIOption("AI: Adaptive",
-                                                                                    new SlotOption.Other("Difficulty",
-                                                                                                         new OptionValue.Int(
-                                                                                                                 3)))));
-    }
-
-    @Test
-    void deserializeSlotOptionNonNumericValueForNumericKeyAsInvalid() {
-        assertThat(deserializePlayerOption("Team", "red"),
-                   is(new GPGMessage.Invalid("PlayerOption", List.of("123456", "Team", "red"))));
-        assertThat(deserializeAIOption("Faction", "uef"),
-                   is(new GPGMessage.Invalid("AIOption", List.of("AI: Adaptive", "Faction", "uef"))));
-    }
-
-    @Test
-    void deserializeSlotOptionWithUnsupportedValueTypeAsInvalid() {
-        assertThat(deserializePlayerOption("Team", 1.5),
-                   is(new GPGMessage.Invalid("PlayerOption", List.of("123456", "Team", 1.5))));
-        assertThat(deserializeAIOption("Ready", true),
-                   is(new GPGMessage.Invalid("AIOption", List.of("AI: Adaptive", "Ready", true))));
-    }
-
-    @Test
-    void deserializeGPGClearSlot() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "ClearSlot", "target": "game", "args": [3]}
-                                        """), is(new GPGMessage.ClearSlot(3)));
-    }
-
-    @Test
-    void deserializeGPGGameModsActivated() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["activated", 1]}
-                                        """), is(new GPGMessage.GameMods.Activated(1)));
-    }
-
-    @Test
-    void deserializeGPGGameModsUids() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["uids", "e7846e9b-23a4-4b95-ae3a-fb69b289a585"]}
-                                        """),
-                   is(new GPGMessage.GameMods.Uids(Set.of("e7846e9b-23a4-4b95-ae3a-fb69b289a585"))));
-    }
-
-    @Test
-    void deserializeGPGGameModsMultipleUidsAreSpaceSeparated() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["uids", "uid-a uid-b uid-c"]}
-                                        """), is(new GPGMessage.GameMods.Uids(Set.of("uid-a", "uid-b", "uid-c"))));
-    }
-
-    @Test
-    void deserializeGPGGameFull() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameFull", "target": "game", "args": []}
-                                        """), is(new GPGMessage.GameFull()));
-    }
-
-    @Test
-    void deserializeGPGChat() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Chat", "target": "game", "args": ["gl hf"]}
-                                        """), is(new GPGMessage.Chat("gl hf")));
-    }
-
-    @Test
-    void deserializeGPGDisconnected() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Disconnected", "target": "game", "args": ["123456"]}
-                                        """), is(new GPGMessage.Disconnected("123456")));
-    }
-
-    @Test
-    void deserializeGPGLaunchStatus() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "LaunchStatus", "target": "game", "args": ["Ready"]}
-                                        """),
-                   is(new GPGMessage.LaunchStatus(GPGMessage.LaunchStatus.Status.Known.READY)));
-    }
-
-    @Test
-    void deserializeGPGLaunchStatusAllDocumentedValues() {
-        Map<String, GPGMessage.LaunchStatus.Status> expected = Map.of("Connecting",
-                                                                      GPGMessage.LaunchStatus.Status.Known.CONNECTING,
-                                                                      "Missing local peers",
-                                                                      GPGMessage.LaunchStatus.Status.Known.MISSING_LOCAL_PEERS,
-                                                                      "Rejoining",
-                                                                      GPGMessage.LaunchStatus.Status.Known.REJOINING,
-                                                                      "Ready",
-                                                                      GPGMessage.LaunchStatus.Status.Known.READY,
-                                                                      "Ejected",
-                                                                      GPGMessage.LaunchStatus.Status.Known.EJECTED,
-                                                                      "Rejected",
-                                                                      GPGMessage.LaunchStatus.Status.Known.REJECTED);
-
-        expected.forEach((wireValue, status) -> assertThat(deserializeGPGClient("""
-                                                                                {"command": "LaunchStatus", "target": "game", "args": ["%s"]}
-                                                                                """.formatted(wireValue)),
-                                                           is(new GPGMessage.LaunchStatus(status))));
-    }
-
-    @Test
-    void deserializeGPGLaunchStatusUnknownValue() {
-        // "Failed" is in the documented enum but has no Known constant
-        assertThat(deserializeGPGClient("""
-                                        {"command": "LaunchStatus", "target": "game", "args": ["Failed"]}
-                                        """),
-                   is(new GPGMessage.LaunchStatus(new GPGMessage.LaunchStatus.Status.Unknown("Failed"))));
-    }
-
-    @Test
-    void deserializeGPGEstablishedPeer() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "EstablishedPeer", "target": "game", "args": ["123456"]}
-                                        """), is(new GPGMessage.EstablishedPeer("123456")));
-    }
-
-    @Test
-    void deserializeGPGDisconnectedPeer() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "DisconnectedPeer", "target": "game", "args": ["123456"]}
-                                        """), is(new GPGMessage.DisconnectedPeer("123456")));
-    }
-
-    @Test
-    void deserializeGPGGameResult() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameResult", "target": "game", "args": [1, "victory 10"]}
-                                        """), is(new GPGMessage.GameResult(1, new ResultDetails(
-                ResultDetails.Outcome.Known.VICTORY, 10, List.of()))));
-    }
 
     /**
      * The doc's example signaling message: the JSON text of the adapter's CandidatesMessage.
@@ -853,51 +308,482 @@ class MessageSerializationTest {
                                                      	]
                                                      }""";
 
-    private GPGMessage.Client deserializeIceMsg(Object... args) {
+    /**
+     * A text arg in lower case; any other arg as is.
+     */
+    private static Object lowerCase(Object arg) {
+        return arg instanceof String text ? text.toLowerCase(Locale.ROOT) : arg;
+    }
+
+    /**
+     * A text arg in upper case; any other arg as is.
+     */
+    private static Object upperCase(Object arg) {
+        return arg instanceof String text ? text.toUpperCase(Locale.ROOT) : arg;
+    }
+
+    /**
+     * Wraps a command and its args in the GPG envelope.
+     */
+    private GPGMessage.Client deserializeGPGCommand(String command, List<Object> args) {
         return deserializeGPGClient(
-                jsonMapper.writeValueAsString(Map.of("command", "IceMsg", "target", "game", "args", List.of(args))));
+                jsonMapper.writeValueAsString(Map.of("command", command, "target", "game", "args", args)));
     }
 
-    @Test
-    void deserializeGPGIceMsg() {
-        // The client forwards the adapter's onIceMsg as IceMsg [receiver id, msg text]
-        assertThat(deserializeIceMsg(102, CANDIDATES_MESSAGE), is(new GPGMessage.IceMsg(102, CANDIDATES_MESSAGE)));
+    /**
+     * A GPG command with it invalid args as the client sends them.
+     */
+    private record GPGInvalidCase(
+            String command,
+            List<Object> args
+    ) {}
+
+    /**
+     * A GPG command with its args as the client sends them, and the message it should map to.
+     */
+    private record GPGClientCase(
+            String command,
+            List<Object> args,
+            GPGMessage.Client expected
+    ) {}
+
+    /**
+     * Valid messages whose command and args are matched case-insensitively.
+     */
+    static List<GPGClientCase> gpgClientMessages() {
+        List<GPGClientCase> cases = new ArrayList<>();
+        // each Known value as the client sends it; the switches have no default, so adding a Known constant
+        // does not compile until it has a case here
+        for (GPGMessage.GameState.Value.Known known : GPGMessage.GameState.Value.Known.values()) {
+            String value = switch (known) {
+                case IDLE -> "Idle";
+                case LOBBY -> "Lobby";
+                case LAUNCHING -> "Launching";
+                case ENDED -> "Ended";
+            };
+            cases.add(new GPGClientCase("GameState", List.of(value), new GPGMessage.GameState(known)));
+        }
+        for (GPGMessage.LaunchStatus.Status.Known known : GPGMessage.LaunchStatus.Status.Known.values()) {
+            String value = switch (known) {
+                case CONNECTING -> "Connecting";
+                case MISSING_LOCAL_PEERS -> "Missing local peers";
+                case REJOINING -> "Rejoining";
+                case READY -> "Ready";
+                case EJECTED -> "Ejected";
+                case REJECTED -> "Rejected";
+                case FAILED -> "Failed";
+            };
+            cases.add(new GPGClientCase("LaunchStatus", List.of(value), new GPGMessage.LaunchStatus(known)));
+        }
+        for (ResultDetails.Outcome.Known known : ResultDetails.Outcome.Known.values()) {
+            String value = switch (known) {
+                case VICTORY -> "victory";
+                case DEFEAT -> "defeat";
+                case DRAW -> "draw";
+                case MUTUAL_DRAW -> "mutual_draw";
+            };
+            int score = switch (known) {
+                case VICTORY -> 10;
+                case DEFEAT -> -10;
+                case DRAW, MUTUAL_DRAW -> 0;
+            };
+            cases.add(new GPGClientCase("GameResult", List.of(1, value + " " + score),
+                                        new GPGMessage.GameResult(1, new ResultDetails(known, score, List.of()))));
+        }
+        for (GPGMessage.Bottleneck.Kind.Known known : GPGMessage.Bottleneck.Kind.Known.values()) {
+            String value = switch (known) {
+                case NOTHING -> "nothing";
+                case READINESS -> "readiness";
+                case DATA -> "data";
+                case ACK -> "ack";
+            };
+            cases.add(new GPGClientCase("Bottleneck", List.of(value, "1", "2", "3.0"),
+                                        new GPGMessage.Bottleneck(known, 1, List.of(2), 3.0)));
+        }
+        // the doc's Bottleneck example
+        cases.add(new GPGClientCase("Bottleneck", List.of("data", "19508", "517268,516974,344419", "5980.1"),
+                                    new GPGMessage.Bottleneck(GPGMessage.Bottleneck.Kind.Known.DATA, 19508,
+                                                              List.of(517268, 516974, 344419), 5980.1)));
+        // GameOption
+        cases.add(new GPGClientCase("GameOption", List.of("Victory", "demoralization"),
+                                    new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION)));
+        // PlayerOption
+        cases.add(new GPGClientCase("PlayerOption", List.of("123456", "Faction", 2),
+                                    new GPGMessage.PlayerOption(123456, new SlotOption.Faction(2))));
+        // ClearSlot, GameMods
+        cases.add(new GPGClientCase("ClearSlot", List.of(3), new GPGMessage.ClearSlot(3)));
+        cases.add(new GPGClientCase("GameMods", List.of("activated", 1), new GPGMessage.GameMods.Activated(1)));
+        // peers
+        cases.add(new GPGClientCase("Disconnected", List.of("123456"), new GPGMessage.Disconnected("123456")));
+        cases.add(new GPGClientCase("EstablishedPeer", List.of("123456"), new GPGMessage.EstablishedPeer("123456")));
+        cases.add(new GPGClientCase("DisconnectedPeer", List.of("123456"),
+                                    new GPGMessage.DisconnectedPeer("123456")));
+        // OperationComplete, BEAT
+        cases.add(new GPGClientCase("OperationComplete", List.of(1, 0, "00:42:17"),
+                                    new GPGMessage.OperationComplete(true, false, "00:42:17")));
+        cases.add(new GPGClientCase("BEAT", List.of(6000, 0), new GPGMessage.Beat(6000, 0)));
+        // commands without args
+        cases.add(new GPGClientCase("GameFull", List.of(), new GPGMessage.GameFull()));
+        cases.add(new GPGClientCase("EnforceRating", List.of(), new GPGMessage.EnforceRating()));
+        cases.add(new GPGClientCase("GameEnded", List.of(), new GPGMessage.GameEnded()));
+        cases.add(new GPGClientCase("Rehost", List.of(), new GPGMessage.Rehost()));
+        cases.add(new GPGClientCase("BottleneckCleared", List.of(), new GPGMessage.BottleneckCleared()));
+        return cases;
     }
 
-    @Test
-    void deserializeGPGIceMsgKeepsMessageTextVerbatim() {
-        // The server only relays msg to the receiver, so it must not be reformatted; it is opaque even if not JSON
-        String spaced = "{ \"srcId\" : 101 ,\n \"candidates\" : [ ] }";
-        assertThat(deserializeIceMsg(102, spaced), is(new GPGMessage.IceMsg(102, spaced)));
-        assertThat(deserializeIceMsg(102, "not json"), is(new GPGMessage.IceMsg(102, "not json")));
+    @ParameterizedTest
+    @MethodSource("gpgClientMessages")
+    void deserializeGPGClientMessage(@SkipInject GPGClientCase message) {
+        String command = message.command();
+        List<Object> args = message.args();
+        assertThat(deserializeGPGCommand(command, args), is(message.expected()));
+        assertThat(deserializeGPGCommand(command.toLowerCase(Locale.ROOT),
+                                         args.stream().map(MessageSerializationTest::lowerCase).toList()),
+                   is(message.expected()));
+        assertThat(deserializeGPGCommand(command.toUpperCase(Locale.ROOT),
+                                         args.stream().map(MessageSerializationTest::upperCase).toList()),
+                   is(message.expected()));
     }
 
-    @Test
-    void deserializeGPGIceMsgNonNumericReceiverAsInvalid() {
-        assertThat(deserializeIceMsg("player", CANDIDATES_MESSAGE),
-                   is(new GPGMessage.Invalid("IceMsg", List.of("player", CANDIDATES_MESSAGE))));
+    /**
+     * Valid messages whose args carry text the server keeps verbatim; only their command is matched
+     * case-insensitively.
+     */
+    private static final List<GPGClientCase> GPG_TEXT_MESSAGES = List.of(
+            // a map path
+            new GPGClientCase("GameOption", List.of("ScenarioFile", "/maps/scmp_009/scmp_009_scenario.lua"),
+                              new GameOption.ScenarioFile(Path.of("/maps", "scmp_009", "scmp_009_scenario.lua"))),
+            // an AI name
+            new GPGClientCase("AIOption", List.of("AI: Adaptive", "Team", 3),
+                              new GPGMessage.AIOption("AI: Adaptive", new SlotOption.Team(3))),
+            // mod uids; multiple uids are space separated
+            new GPGClientCase("GameMods", List.of("uids", "e7846e9b-23a4-4b95-ae3a-fb69b289a585"),
+                              new GPGMessage.GameMods.Uids(Set.of("e7846e9b-23a4-4b95-ae3a-fb69b289a585"))),
+            new GPGClientCase("GameMods", List.of("uids", "uid-a uid-b uid-c"),
+                              new GPGMessage.GameMods.Uids(Set.of("uid-a", "uid-b", "uid-c"))),
+            // a chat message
+            new GPGClientCase("Chat", List.of("gl hf"), new GPGMessage.Chat("gl hf")),
+            // IceMsg: the client forwards the adapter's onIceMsg as IceMsg [receiver id, msg text]
+            new GPGClientCase("IceMsg", List.of(102, CANDIDATES_MESSAGE),
+                              new GPGMessage.IceMsg(102, CANDIDATES_MESSAGE)),
+            // the server only relays msg to the receiver, so it must not be reformatted; it is opaque even if not JSON
+            new GPGClientCase("IceMsg", List.of(102, "{ \"srcId\" : 101 ,\n \"candidates\" : [ ] }"),
+                              new GPGMessage.IceMsg(102, "{ \"srcId\" : 101 ,\n \"candidates\" : [ ] }")),
+            new GPGClientCase("IceMsg", List.of(102, "not json"), new GPGMessage.IceMsg(102, "not json")),
+            // TeamkillHappened / TeamkillReport player names; an id is the int 0 (not text) when the army has no client
+            new GPGClientCase("TeamkillHappened", List.of(412, "123456", "Victim", "654321", "Killer"),
+                              new GPGMessage.TeamkillHappened(412, "123456", "Victim", "654321", "Killer")),
+            new GPGClientCase("TeamkillHappened", List.of(412, 0, "-", "654321", "Killer"),
+                              new GPGMessage.TeamkillHappened(412, "0", "-", "654321", "Killer")),
+            new GPGClientCase("TeamkillReport", List.of(412, "123456", "Victim", "654321", "Killer"),
+                              new GPGMessage.TeamkillReport(412, "123456", "Victim", "654321", "Killer")),
+            // Desync hashes
+            new GPGClientCase("Desync",
+                              List.of(1234, 1, "9e107d9d372bb6826bd81d3542a419d6", "e4d909c290d0fb1ca068ffaddf22cbd0"),
+                              new GPGMessage.Desync(1234, 1, "9e107d9d372bb6826bd81d3542a419d6",
+                                                    "e4d909c290d0fb1ca068ffaddf22cbd0")),
+            // Stats XML
+            new GPGClientCase("Stats", List.of("<?xml version=\"1.0\"?><GameStats></GameStats>"),
+                              new GPGMessage.XMLStats("<?xml version=\"1.0\"?><GameStats></GameStats>")),
+            // Nat Packet
+            new GPGClientCase("ProcessNatPacket", List.of("192.168.0.1:6112", "AQID"),
+                              new GPGMessage.ProcessNatPacket("192.168.0.1:6112", "AQID"))
+                                                                        );
+
+    @ParameterizedTest
+    @FieldSource("GPG_TEXT_MESSAGES")
+    void deserializeGPGClientMessageWithText(@SkipInject GPGClientCase message) {
+        String command = message.command();
+        assertThat(deserializeGPGCommand(command, message.args()), is(message.expected()));
+        assertThat(deserializeGPGCommand(command.toLowerCase(Locale.ROOT), message.args()), is(message.expected()));
+        assertThat(deserializeGPGCommand(command.toUpperCase(Locale.ROOT), message.args()), is(message.expected()));
     }
 
-    @Test
-    void deserializeGPGIceMsgWrongArgCountAsInvalid() {
-        assertThat(deserializeIceMsg(102), is(new GPGMessage.Invalid("IceMsg", List.of(102))));
-        assertThat(deserializeIceMsg(101, 102, CANDIDATES_MESSAGE),
-                   is(new GPGMessage.Invalid("IceMsg", List.of(101, 102, CANDIDATES_MESSAGE))));
+    /**
+     * Known commands carrying values with no Known constant, which keep their raw text.
+     */
+    private static final List<GPGClientCase> GPG_UNKNOWN_VALUES = List.of(
+            new GPGClientCase("GameState", List.of("End"),
+                              new GPGMessage.GameState(new GPGMessage.GameState.Value.Unknown("End"))),
+            // "unknown" is a documented kind with no Known constant; the id list may be empty
+            new GPGClientCase("Bottleneck", List.of("unknown", "19508", "", "0.0"),
+                              new GPGMessage.Bottleneck(new GPGMessage.Bottleneck.Kind.Unknown("unknown"), 19508,
+                                                        List.of(), 0.0)));
+
+    @ParameterizedTest
+    @FieldSource("GPG_UNKNOWN_VALUES")
+    void deserializeGPGClientMessageWithUnknownValue(@SkipInject GPGClientCase message) {
+        assertThat(deserializeGPGCommand(message.command(), message.args()), is(message.expected()));
     }
 
-    @Test
-    void deserializeGPGIceMsgMessageAsObjectAsInvalid() {
-        // msg is JSON text, not a JSON object
-        Map<String, Object> message = Map.of("srcId", 101, "destId", 102);
-        assertThat(deserializeIceMsg(102, message), is(new GPGMessage.Invalid("IceMsg", List.of(102, message))));
+    // ---- Game options, per faf-re docs/GPGNET_MESSAGES.md "GameOption" ----
+
+    private GPGMessage.Client deserializeGameOption(String key, Object value) {
+        return deserializeGPGClient(jsonMapper.writeValueAsString(
+                Map.of("command", "GameOption", "target", "game", "args", List.of(key, value))));
     }
+
+    private record GameOptionCase(
+            String key,
+            Object value,
+            GPGMessage.Client expected
+    ) {}
+
+    /**
+     * The server treats false, "false", "off", "no" and 0 as disabled, case-insensitively; the matching enabled
+     * values are accepted as well. Values may arrive as strings or as ints (booleans are sent as 1/0).
+     */
+    private record ToggleCase(
+            Object value,
+            GameOption.TrueFalse expected
+    ) {}
+
+    private static final List<ToggleCase> TOGGLE_VALUES = List.of(
+            new ToggleCase("True", GameOption.TrueFalse.TRUE),
+            new ToggleCase("On", GameOption.TrueFalse.TRUE),
+            new ToggleCase("Yes", GameOption.TrueFalse.TRUE),
+            new ToggleCase("1", GameOption.TrueFalse.TRUE),
+            new ToggleCase(1, GameOption.TrueFalse.TRUE),
+            new ToggleCase("False", GameOption.TrueFalse.FALSE),
+            new ToggleCase("Off", GameOption.TrueFalse.FALSE),
+            new ToggleCase("No", GameOption.TrueFalse.FALSE),
+            new ToggleCase("0", GameOption.TrueFalse.FALSE),
+            new ToggleCase(0, GameOption.TrueFalse.FALSE));
+
+    /**
+     * Valid options; their keys and values are matched case-insensitively.
+     */
+    static List<GameOptionCase> gameOptions() {
+        List<GameOptionCase> cases = new ArrayList<>();
+        // each Known value as the lobby sends it; the switches have no default, so adding a Known constant
+        // does not compile until it has a case here
+        for (GameOption.Victory.Known known : GameOption.Victory.Known.values()) {
+            String value = switch (known) {
+                case DEMORALIZATION -> "demoralization";
+                case DOMINATION -> "domination";
+                case ERADICATION -> "eradication";
+                case SANDBOX -> "sandbox";
+                case DECAPITATION -> "decapitation";
+            };
+            cases.add(new GameOptionCase("Victory", value, new GameOption.Victory(known)));
+        }
+        for (GameOption.FogOfWar.Known known : GameOption.FogOfWar.Known.values()) {
+            String value = switch (known) {
+                case NONE -> "none";
+                case EXPLORED -> "explored";
+            };
+            cases.add(new GameOptionCase("FogOfWar", value, new GameOption.FogOfWar(known)));
+        }
+        for (GameOption.TeamLock.Known known : GameOption.TeamLock.Known.values()) {
+            String value = switch (known) {
+                case LOCKED -> "locked";
+                case UNLOCKED -> "unlocked";
+            };
+            cases.add(new GameOptionCase("TeamLock", value, new GameOption.TeamLock(known)));
+        }
+        for (GameOption.GameSpeed.Known known : GameOption.GameSpeed.Known.values()) {
+            String value = switch (known) {
+                case NORMAL -> "normal";
+                case FAST -> "fast";
+                case ADJUSTABLE -> "adjustable";
+            };
+            cases.add(new GameOptionCase("GameSpeed", value, new GameOption.GameSpeed(known)));
+        }
+        for (GameOption.Share.Known known : GameOption.Share.Known.values()) {
+            String value = switch (known) {
+                case FULL_SHARE -> "FullShare";
+                case SHARE_UNTIL_DEATH -> "ShareUntilDeath";
+                case PARTIAL_SHARE -> "PartialShare";
+                case TRANSFER_TO_KILLER -> "TransferToKiller";
+                case DEFECTORS -> "Defectors";
+                case CIVILIAN_DESERT -> "CivilianDesert";
+            };
+            cases.add(new GameOptionCase("Share", value, new GameOption.Share(known)));
+        }
+        // on/off options accept every toggle value
+        for (ToggleCase toggle : TOGGLE_VALUES) {
+            cases.add(new GameOptionCase("Unranked", toggle.value(), new GameOption.Unranked(toggle.expected())));
+            cases.add(new GameOptionCase("CheatsEnabled", toggle.value(),
+                                         new GameOption.CheatsEnabled(toggle.expected())));
+            cases.add(new GameOptionCase("PrebuiltUnits", toggle.value(),
+                                         new GameOption.PrebuiltUnits(toggle.expected())));
+            cases.add(new GameOptionCase("AIReplacement", toggle.value(),
+                                         new GameOption.AIReplacement(toggle.expected())));
+            cases.add(new GameOptionCase("RestrictedCategories", toggle.value(),
+                                         new GameOption.RestrictedCategories(toggle.expected())));
+        }
+        // NoRushOption; "Off" means disabled, which the server treats the same as 0
+        cases.add(new GameOptionCase("NoRushOption", 0,
+                                     new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
+        cases.add(new GameOptionCase("NoRushOption", "Off",
+                                     new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE)));
+        cases.add(new GameOptionCase("NoRushOption", "10",
+                                     new GameOption.NoRushOption(new GameOption.NoRushOption.On(10))));
+        cases.add(new GameOptionCase("NoRushOption", 10,
+                                     new GameOption.NoRushOption(new GameOption.NoRushOption.On(10))));
+        return cases;
+    }
+
+    @ParameterizedTest
+    @MethodSource("gameOptions")
+    void deserializeGameOption(@SkipInject GameOptionCase gameOption) {
+        String key = gameOption.key();
+        Object value = gameOption.value();
+        assertThat(deserializeGameOption(key, value), is(gameOption.expected()));
+        assertThat(deserializeGameOption(key.toLowerCase(Locale.ROOT), lowerCase(value)), is(gameOption.expected()));
+        assertThat(deserializeGameOption(key.toUpperCase(Locale.ROOT), upperCase(value)), is(gameOption.expected()));
+    }
+
+    /**
+     * Unknown values and keys, which keep their raw text.
+     */
+    private static final List<GameOptionCase> UNKNOWN_GAME_OPTIONS = List.of(
+            // unknown values of known keys
+            new GameOptionCase("Victory", "kingofthehill",
+                               new GameOption.Victory(new GameOption.Unknown("kingofthehill"))),
+            new GameOptionCase("Unranked", "maybe", new GameOption.Unranked(new GameOption.Unknown("maybe"))),
+            new GameOptionCase("Unranked", 2, new GameOption.Unranked(new GameOption.Unknown("2"))),
+            new GameOptionCase("CheatsEnabled", "sometimes",
+                               new GameOption.CheatsEnabled(new GameOption.Unknown("sometimes"))),
+            new GameOptionCase("CheatsEnabled", 2, new GameOption.CheatsEnabled(new GameOption.Unknown("2"))),
+            new GameOptionCase("FogOfWar", "partial", new GameOption.FogOfWar(new GameOption.Unknown("partial"))),
+            new GameOptionCase("TeamLock", "half", new GameOption.TeamLock(new GameOption.Unknown("half"))),
+            new GameOptionCase("GameSpeed", "ludicrous",
+                               new GameOption.GameSpeed(new GameOption.Unknown("ludicrous"))),
+            new GameOptionCase("PrebuiltUnits", "Some", new GameOption.PrebuiltUnits(new GameOption.Unknown("Some"))),
+            new GameOptionCase("NoRushOption", "soon",
+                               new GameOption.NoRushOption(new GameOption.Unknown("soon"))),
+            new GameOptionCase("Share", "NoShare", new GameOption.Share(new GameOption.Unknown("NoShare"))),
+            // documented keys the service has no dedicated type for keep their raw key and value
+            new GameOptionCase("UnitCap", "1000", new GameOption.Other("UnitCap", new OptionValue.Str("1000"))),
+            new GameOptionCase("Score", "no", new GameOption.Other("Score", new OptionValue.Str("no"))),
+            // unknown keys
+            new GameOptionCase("Sots", 8, new GameOption.Other("Sots", new OptionValue.Int(8))),
+            new GameOptionCase("Categories", 0, new GameOption.Other("Categories", new OptionValue.Int(0))),
+            new GameOptionCase("SomeModOption", "enabled",
+                               new GameOption.Other("SomeModOption", new OptionValue.Str("enabled"))),
+            new GameOptionCase("SomeModOption", 3, new GameOption.Other("SomeModOption", new OptionValue.Int(3))));
+
+    @ParameterizedTest
+    @FieldSource("UNKNOWN_GAME_OPTIONS")
+    void deserializeUnknownGameOption(@SkipInject GameOptionCase gameOption) {
+        assertThat(deserializeGameOption(gameOption.key(), gameOption.value()), is(gameOption.expected()));
+    }
+
+    private record GameOptionInput(
+            String key,
+            Object value
+    ) {}
+
+    /**
+     * Option values are only ever strings or ints on the wire.
+     */
+    private static final List<GameOptionInput> INVALID_GAME_OPTIONS = List.of(
+            new GameOptionInput("UnitCap", 1.5),
+            new GameOptionInput("UnitCap", true));
+
+    @ParameterizedTest
+    @FieldSource("INVALID_GAME_OPTIONS")
+    void deserializeInvalidGameOptionAsInvalid(@SkipInject GameOptionInput gameOption) {
+        assertThat(deserializeGameOption(gameOption.key(), gameOption.value()),
+                   is(new GPGMessage.Invalid("GameOption", List.of(gameOption.key(), gameOption.value()))));
+    }
+
+    // ---- Slot options (PlayerOption / AIOption), per faf-re docs/GPGNET_MESSAGES.md "PlayerOption" ----
+
+    private GPGMessage.Client deserializePlayerOption(String key, Object value) {
+        return deserializeGPGClient(jsonMapper.writeValueAsString(
+                Map.of("command", "PlayerOption", "target", "game", "args", List.of("123456", key, value))));
+    }
+
+    private GPGMessage.Client deserializeAIOption(String key, Object value) {
+        return deserializeGPGClient(jsonMapper.writeValueAsString(
+                Map.of("command", "AIOption", "target", "game", "args", List.of("AI: Adaptive", key, value))));
+    }
+
+    /**
+     * A slot key with the value as the lobby sends it, and the option it should map to.
+     */
+    private record SlotOptionCase(
+            String key,
+            Object value,
+            SlotOption expected
+    ) {}
+
+    /**
+     * Valid slot options; their keys are matched case-insensitively.
+     */
+    private static final List<SlotOptionCase> SLOT_OPTIONS = List.of(
+            // every documented slot key
+            new SlotOptionCase("Faction", 2, new SlotOption.Faction(2)),
+            // slot-local index; the last means random
+            new SlotOptionCase("Faction", 5, new SlotOption.Faction(5)),
+            new SlotOptionCase("Color", 3, new SlotOption.Color(3)),
+            new SlotOptionCase("PlayerColor", 3, new SlotOption.Color(3)),
+            new SlotOptionCase("Team", 2, new SlotOption.Team(2)),
+            // observers
+            new SlotOptionCase("Team", -1, new SlotOption.Team(-1)),
+            new SlotOptionCase("StartSpot", 4, new SlotOption.Slot(4)),
+            // observers: -(observer index)
+            new SlotOptionCase("StartSpot", -2, new SlotOption.Slot(-2)),
+            new SlotOptionCase("Army", 1, new SlotOption.Army(1)),
+            // slot fields are numbers or strings; numeric ones may arrive as text
+            new SlotOptionCase("Team", "2", new SlotOption.Team(2)),
+            new SlotOptionCase("Faction", "3", new SlotOption.Faction(3)));
+
+    @ParameterizedTest
+    @FieldSource("SLOT_OPTIONS")
+    void deserializePlayerOptionKey(@SkipInject SlotOptionCase slotOption) {
+        GPGMessage.PlayerOption expected = new GPGMessage.PlayerOption(123456, slotOption.expected());
+        String key = slotOption.key();
+        Object value = slotOption.value();
+        assertThat(deserializePlayerOption(key, value), is(expected));
+        assertThat(deserializePlayerOption(key, value.toString()), is(expected));
+        assertThat(deserializePlayerOption(key.toLowerCase(Locale.ROOT), lowerCase(value)), is(expected));
+        assertThat(deserializePlayerOption(key.toUpperCase(Locale.ROOT), upperCase(value)), is(expected));
+    }
+
+    @ParameterizedTest
+    @FieldSource("SLOT_OPTIONS")
+    void deserializeAIOptionKey(@SkipInject SlotOptionCase slotOption) {
+        GPGMessage.AIOption expected = new GPGMessage.AIOption("AI: Adaptive", slotOption.expected());
+        String key = slotOption.key();
+        Object value = slotOption.value();
+        assertThat(deserializeAIOption(key, value), is(expected));
+        assertThat(deserializeAIOption(key.toLowerCase(Locale.ROOT), lowerCase(value)), is(expected));
+        assertThat(deserializeAIOption(key.toUpperCase(Locale.ROOT), upperCase(value)), is(expected));
+    }
+
+    /**
+     * Unknown slot keys, including documented ones with no dedicated type, keep their raw key and value.
+     */
+    private static final List<SlotOptionCase> UNKNOWN_SLOT_OPTIONS = List.of(
+            new SlotOptionCase("Ready", 1, new SlotOption.Other("Ready", new OptionValue.Int(1))),
+            new SlotOptionCase("PlayerName", "Player1",
+                               new SlotOption.Other("PlayerName", new OptionValue.Str("Player1"))),
+            new SlotOptionCase("Difficulty", 3, new SlotOption.Other("Difficulty", new OptionValue.Int(3))));
+
+    @ParameterizedTest
+    @FieldSource("UNKNOWN_SLOT_OPTIONS")
+    void deserializePlayerOptionUnknownKey(@SkipInject SlotOptionCase slotOption) {
+        assertThat(deserializePlayerOption(slotOption.key(), slotOption.value()),
+                   is(new GPGMessage.PlayerOption(123456, slotOption.expected())));
+    }
+
+    @ParameterizedTest
+    @FieldSource("UNKNOWN_SLOT_OPTIONS")
+    void deserializeAIOptionUnknownKey(@SkipInject SlotOptionCase slotOption) {
+        assertThat(deserializeAIOption(slotOption.key(), slotOption.value()),
+                   is(new GPGMessage.AIOption("AI: Adaptive", slotOption.expected())));
+    }
+
+    // ---- GPG client messages checked field by field ----
 
     /**
      * Wraps a JsonStats payload document in the GPG envelope, where it travels as a single string arg.
      */
     private GPGMessage.Client deserializeGPGJsonStats(String payloadJson) {
-        return deserializeGPGClient(jsonMapper.writeValueAsString(
-                Map.of("command", "JsonStats", "target", "game", "args", List.of(payloadJson))));
+        return deserializeGPGCommand("JsonStats", List.of(payloadJson));
     }
 
     @Test
@@ -1073,10 +959,12 @@ class MessageSerializationTest {
         assertThat(message, instanceOf(GPGMessage.JsonStats.class));
         List<JsonStatsPayload.@Nullable ArmyStats> stats = ((GPGMessage.JsonStats) message).payload().stats();
         assertThat(stats.size(), is(3));
+        assertThat(stats.getFirst(), notNullValue());
         assertThat(stats.getFirst().faction(), is(Faction.SERAPHIM));
         assertThat(stats.getFirst().defeated(), is(-1.0));
         assertThat(stats.getFirst().blueprints(), nullValue());
         assertThat(stats.get(1), nullValue());
+        assertThat(stats.getLast(), notNullValue());
         assertThat(stats.getLast().type(), is(JsonStatsPayload.BrainType.Known.AI));
         assertThat(stats.getLast().faction(), is(Faction.CYBRAN));
         assertThat(stats.getLast().defeated(), nullValue());
@@ -1170,170 +1058,6 @@ class MessageSerializationTest {
     }
 
     @Test
-    void deserializeGPGJsonStatsMalformedJsonAsInvalid() {
-        assertThat(deserializeGPGJsonStats("{\"stats\":["),
-                   is(new GPGMessage.Invalid("JsonStats", List.of("{\"stats\":["))));
-    }
-
-    @Test
-    void deserializeGPGJsonStatsWrongShapeAsInvalid() {
-        assertThat(deserializeGPGJsonStats("{\"stats\":\"none\"}"),
-                   is(new GPGMessage.Invalid("JsonStats", List.of("{\"stats\":\"none\"}"))));
-    }
-
-    @Test
-    void deserializeGPGJsonStatsNotAStringAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "JsonStats", "target": "game", "args": [5]}
-                                        """), is(new GPGMessage.Invalid("JsonStats", List.of(5))));
-    }
-
-    @Test
-    void deserializeGPGEnforceRating() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "EnforceRating", "target": "game", "args": []}
-                                        """), is(new GPGMessage.EnforceRating()));
-    }
-
-    @Test
-    void deserializeGPGGameEnded() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameEnded", "target": "game", "args": []}
-                                        """), is(new GPGMessage.GameEnded()));
-    }
-
-    @Test
-    void deserializeGPGTeamkillHappened() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "TeamkillHappened", "target": "game", "args": [412, "123456", "Victim", "654321", "Killer"]}
-                                        """),
-                   is(new GPGMessage.TeamkillHappened(412, "123456", "Victim", "654321", "Killer")));
-    }
-
-    @Test
-    void deserializeGPGTeamkillHappenedWithIntZeroIdForAi() {
-        // An id is the int 0 (not text) when the army has no client
-        assertThat(deserializeGPGClient("""
-                                        {"command": "TeamkillHappened", "target": "game", "args": [412, 0, "-", "654321", "Killer"]}
-                                        """), is(new GPGMessage.TeamkillHappened(412, "0", "-", "654321", "Killer")));
-    }
-
-    @Test
-    void deserializeGPGTeamkillReport() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "TeamkillReport", "target": "game", "args": [412, "123456", "Victim", "654321", "Killer"]}
-                                        """),
-                   is(new GPGMessage.TeamkillReport(412, "123456", "Victim", "654321", "Killer")));
-    }
-
-    @Test
-    void deserializeGPGOperationComplete() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "OperationComplete", "target": "game", "args": [1, 0, "00:42:17"]}
-                                        """), is(new GPGMessage.OperationComplete(true, false, "00:42:17")));
-    }
-
-    @Test
-    void deserializeGPGRehost() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Rehost", "target": "game", "args": []}
-                                        """), is(new GPGMessage.Rehost()));
-    }
-
-    @Test
-    void deserializeGPGBeat() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "BEAT", "target": "game", "args": [6000, 0]}
-                                        """), is(new GPGMessage.Beat(6000, 0)));
-    }
-
-    @Test
-    void deserializeGPGBottleneckDocExample() {
-        GPGMessage.Client message = deserializeGPGClient("""
-                                                         {"command": "Bottleneck", "target": "game", "args": ["data", "19508", "517268,516974,344419", "5980.1"]}
-                                                         """);
-
-        assertThat(message, is(new GPGMessage.Bottleneck(GPGMessage.Bottleneck.Kind.Known.DATA, 19508,
-                                                         List.of(517268, 516974, 344419), 5980.1)));
-    }
-
-    @Test
-    void deserializeGPGBottleneckAllKnownKinds() {
-        Map<String, GPGMessage.Bottleneck.Kind> expected = Map.of("nothing", GPGMessage.Bottleneck.Kind.Known.NOTHING,
-                                                                  "readiness",
-                                                                  GPGMessage.Bottleneck.Kind.Known.READINESS, "data",
-                                                                  GPGMessage.Bottleneck.Kind.Known.DATA, "ack",
-                                                                  GPGMessage.Bottleneck.Kind.Known.ACK);
-
-        expected.forEach((wireValue, kind) -> assertThat(deserializeGPGClient("""
-                                                                              {"command": "Bottleneck", "target": "game", "args": ["%s", "1", "2", "3.0"]}
-                                                                              """.formatted(wireValue)),
-                                                         is(new GPGMessage.Bottleneck(kind, 1, List.of(2), 3.0))));
-    }
-
-    @Test
-    void deserializeGPGBottleneckUnknownKindAndNoIds() {
-        // "unknown" is a documented kind with no Known constant; the id list may be empty
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Bottleneck", "target": "game", "args": ["unknown", "19508", "", "0.0"]}
-                                        """),
-                   is(new GPGMessage.Bottleneck(new GPGMessage.Bottleneck.Kind.Unknown("unknown"), 19508, List.of(),
-                                                0.0)));
-    }
-
-    @Test
-    void deserializeGPGBottleneckCleared() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "BottleneckCleared", "target": "game", "args": []}
-                                        """), is(new GPGMessage.BottleneckCleared()));
-    }
-
-    @Test
-    void deserializeGPGDesync() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Desync", "target": "game", "args": [1234, 1, "9e107d9d372bb6826bd81d3542a419d6", "e4d909c290d0fb1ca068ffaddf22cbd0"]}
-                                        """), is(new GPGMessage.Desync(1234, 1, "9e107d9d372bb6826bd81d3542a419d6",
-                                                                       "e4d909c290d0fb1ca068ffaddf22cbd0")));
-    }
-
-    @Test
-    void deserializeGPGStats() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Stats", "target": "game", "args": ["<?xml version=\\"1.0\\"?><GameStats></GameStats>"]}
-                                        """),
-                   is(new GPGMessage.XMLStats("<?xml version=\"1.0\"?><GameStats></GameStats>")));
-    }
-
-    @Test
-    void deserializeGPGProcessNatPacket() {
-        // Data arguments (wire tag 2) are base64 in JSON
-        GPGMessage.Client message = deserializeGPGClient("""
-                                                         {"command": "ProcessNatPacket", "target": "game", "args": ["192.168.0.1:6112", "AQID"]}
-                                                         """);
-
-        assertThat(message, instanceOf(GPGMessage.ProcessNatPacket.class));
-        GPGMessage.ProcessNatPacket packet = (GPGMessage.ProcessNatPacket) message;
-        assertThat(packet.fromIpPort(), is("192.168.0.1:6112"));
-        assertThat(packet.data(), equalTo(new byte[]{1, 2, 3}));
-    }
-
-    @Test
-    void deserializeGPGUnrecognizedCommandAsUnknown() {
-
-        assertThat(deserializeGPGClient("""
-                                        {"command": "RejoinOffer", "target": "game", "args": ["123456", 7]}
-                                        """), is(new GPGMessage.Unknown("RejoinOffer", List.of("123456", 7))));
-    }
-
-    @Test
     void deserializeGPGMessageWithoutTarget() {
         // target is optional in the Envelope schema
         assertThat(deserializeGPGClient("""
@@ -1343,188 +1067,112 @@ class MessageSerializationTest {
 
     // ---- GPG Unknown: commands with no registered subtype ----
 
-    @Test
-    void deserializeGPGUnrecognizedCommandWithoutArgsAsUnknown() {
+    private static final List<GPGInvalidCase> GPG_UNKNOWN_COMMANDS = List.of(
+            new GPGInvalidCase("RejoinOffer", List.of("123456", 7)),
+            new GPGInvalidCase("SomethingNew", List.of()),
+            // messages to the game (doc section 5) are not valid client messages
+            new GPGInvalidCase("CreateLobby", List.of(0, 6112, "Player1", 123456, 1)));
 
-        assertThat(deserializeGPGClient("""
-                                        {"command": "SomethingNew", "target": "game", "args": []}
-                                        """), is(new GPGMessage.Unknown("SomethingNew", List.of())));
-    }
-
-    @Test
-    void deserializeGPGToGameCommandSentByClientAsUnknown() {
-        // Messages to the game (doc section 5) are not valid client messages
-        assertThat(deserializeGPGClient("""
-                                        {"command": "CreateLobby", "target": "game", "args": [0, 6112, "Player1", 123456, 1]}
-                                        """),
-                   is(new GPGMessage.Unknown("CreateLobby", List.of(0, 6112, "Player1", 123456, 1))));
+    @ParameterizedTest
+    @FieldSource("GPG_UNKNOWN_COMMANDS")
+    void deserializeGPGUnrecognizedCommandAsUnknown(@SkipInject GPGInvalidCase command) {
+        assertThat(deserializeGPGCommand(command.command(), command.args()),
+                   is(new GPGMessage.Unknown(command.command(), command.args())));
     }
 
     // ---- GPG Invalid: known commands whose args do not fit ----
 
-    @Test
-    void deserializeGPGNonNumericStringForIntArgAsInvalid() {
+    private static final List<GPGInvalidCase> GPG_INVALID_ARGS = List.of(
+            // non-numeric text for an int arg, or in an id list
+            new GPGInvalidCase("Bottleneck", List.of("nothing", "a", "5,6,7", "6000.1")),
+            new GPGInvalidCase("Bottleneck", List.of("data", "1", "5,x", "1.0")),
+            // a string for an int arg
+            new GPGInvalidCase("ClearSlot", List.of("three")),
+            new GPGInvalidCase("Desync", List.of("beat", 1, "aa", "bb")),
+            // a non-numeric PlayerOption owner id
+            new GPGInvalidCase("PlayerOption", List.of("not-a-uid", "Faction", 2)),
+            // a non-numeric value for a numeric slot key
+            new GPGInvalidCase("PlayerOption", List.of("123456", "Team", "red")),
+            new GPGInvalidCase("AIOption", List.of("AI: Adaptive", "Faction", "uef")),
+            // slot values are only ever strings or ints on the wire
+            new GPGInvalidCase("PlayerOption", List.of("123456", "Team", 1.5)),
+            new GPGInvalidCase("AIOption", List.of("AI: Adaptive", "Ready", true)),
+            // an unknown GameMods type, or an arg type that does not match it
+            new GPGInvalidCase("GameMods", List.of("something", 1)),
+            new GPGInvalidCase("GameMods", List.of("uids", 3)),
+            new GPGInvalidCase("GameMods", List.of("activated", "3")),
+            // IceMsg: a non-numeric receiver, the wrong arg count, or msg as an object rather than JSON text
+            new GPGInvalidCase("IceMsg", List.of("player", CANDIDATES_MESSAGE)),
+            new GPGInvalidCase("IceMsg", List.of(102)),
+            new GPGInvalidCase("IceMsg", List.of(101, 102, CANDIDATES_MESSAGE)),
+            new GPGInvalidCase("IceMsg", List.of(102, Map.of("srcId", 101, "destId", 102))),
+            // JsonStats: malformed JSON, the wrong shape, or not a string
+            new GPGInvalidCase("JsonStats", List.of("{\"stats\":[")),
+            new GPGInvalidCase("JsonStats", List.of("{\"stats\":\"none\"}")),
+            new GPGInvalidCase("JsonStats", List.of(5)),
+            // too few args
+            new GPGInvalidCase("GameResult", List.of(1)),
+            new GPGInvalidCase("GameMods", List.of("activated")),
+            // too many args
+            new GPGInvalidCase("Chat", List.of("gl hf", "extra")),
+            new GPGInvalidCase("GameMods", List.of("activated", 1, 2)),
+            // args for a command that takes none
+            new GPGInvalidCase("GameEnded", List.of(1)));
 
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Bottleneck", "target": "game", "args": ["nothing", "a", "5,6,7", "6000.1"]}
-                                        """),
-                   is(new GPGMessage.Invalid("Bottleneck", List.of("nothing", "a", "5,6,7", "6000.1"))));
+    @ParameterizedTest
+    @FieldSource("GPG_INVALID_ARGS")
+    void deserializeGPGInvalidArgsAsInvalid(@SkipInject GPGInvalidCase command) {
+        assertThat(deserializeGPGCommand(command.command(), command.args()),
+                   is(new GPGMessage.Invalid(command.command(), command.args())));
     }
-
-    @Test
-    void deserializeGPGNonNumericIdListAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Bottleneck", "target": "game", "args": ["data", "1", "5,x", "1.0"]}
-                                        """),
-                   is(new GPGMessage.Invalid("Bottleneck", List.of("data", "1", "5,x", "1.0"))));
-    }
-
-    @Test
-    void deserializeGPGStringForIntArgAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "ClearSlot", "target": "game", "args": ["three"]}
-                                        """), is(new GPGMessage.Invalid("ClearSlot", List.of("three"))));
-    }
-
-    @Test
-    void deserializeGPGNonNumericPlayerOptionOwnerIdAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "PlayerOption", "target": "game", "args": ["not-a-uid", "Faction", 2]}
-                                        """),
-                   is(new GPGMessage.Invalid("PlayerOption", List.of("not-a-uid", "Faction", 2))));
-    }
-
-    @Test
-    void deserializeGPGDesyncWithStringBeatAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Desync", "target": "game", "args": ["beat", 1, "aa", "bb"]}
-                                        """), is(new GPGMessage.Invalid("Desync", List.of("beat", 1, "aa", "bb"))));
-    }
-
-    @Test
-    void deserializeGPGGameModsUnknownTypeAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["something", 1]}
-                                        """), is(new GPGMessage.Invalid("GameMods", List.of("something", 1))));
-    }
-
-    @Test
-    void deserializeGPGGameModsMismatchedArgTypeAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["uids", 3]}
-                                        """), is(new GPGMessage.Invalid("GameMods", List.of("uids", 3))));
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["activated", "3"]}
-                                        """), is(new GPGMessage.Invalid("GameMods", List.of("activated", "3"))));
-    }
-
-    @Test
-    void deserializeGPGTooFewArgsAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameResult", "target": "game", "args": [1]}
-                                        """), is(new GPGMessage.Invalid("GameResult", List.of(1))));
-    }
-
-    @Test
-    void deserializeGPGTooManyArgsAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "Chat", "target": "game", "args": ["gl hf", "extra"]}
-                                        """), is(new GPGMessage.Invalid("Chat", List.of("gl hf", "extra"))));
-    }
-
-    @Test
-    void deserializeGPGGameModsTooManyArgsAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["activated", 1, 2]}
-                                        """), is(new GPGMessage.Invalid("GameMods", List.of("activated", 1, 2))));
-    }
-
-    @Test
-    void deserializeGPGGameModsTooFewArgsAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameMods", "target": "game", "args": ["activated"]}
-                                        """), is(new GPGMessage.Invalid("GameMods", List.of("activated"))));
-    }
-
-    @Test
-    void deserializeGPGArgsForNoArgCommandAsInvalid() {
-        assertThat(deserializeGPGClient("""
-                                        {"command": "GameEnded", "target": "game", "args": [1]}
-                                        """), is(new GPGMessage.Invalid("GameEnded", List.of(1))));
-    }
-
     // ---- GPG Server messages ----
 
-    @Test
-    void serializeHostGame() throws JSONException {
-        String json = serializeGPGServer(new GPGMessage.HostGame("test"));
+    /**
+     * A server message with the command and args it should be sent as.
+     */
+    private record GPGServerCase(
+            GPGMessage.Server message,
+            String command,
+            List<Object> args
+    ) {}
 
-        JSONAssert.assertEquals("""
-                                {"command":"HostGame", "target":"game", "args": ["test"]}
-                                """, json, JSONCompareMode.STRICT);
-    }
+    private static final List<GPGServerCase> GPG_SERVER_MESSAGES = List.of(
+            new GPGServerCase(new GPGMessage.HostGame("test"), "HostGame", List.of("test")),
+            // the lobby server sends the map's folder name; the game builds /maps/<name>/<name>_scenario.lua from it
+            new GPGServerCase(new GPGMessage.HostGame("scmp_009"), "HostGame", List.of("scmp_009")),
+            // [hostName, hostUid]; the ICE adapter puts its local endpoint for the host in front before the game sees it
+            new GPGServerCase(new GPGMessage.JoinGame("HostPlayer", 654321), "JoinGame",
+                              List.of("HostPlayer", 654321)),
+            // [name, uid, offer]; the ICE adapter keeps offer and sends the game [endpoint, name, uid]
+            new GPGServerCase(new GPGMessage.ConnectToPeer("OtherPlayer", 111111, true), "ConnectToPeer",
+                              List.of("OtherPlayer", 111111, true)),
+            new GPGServerCase(new GPGMessage.ConnectToPeer("OtherPlayer", 111111, false), "ConnectToPeer",
+                              List.of("OtherPlayer", 111111, false)),
+            new GPGServerCase(new GPGMessage.DisconnectFromPeer(111111), "DisconnectFromPeer", List.of(111111)),
+            // relayed to the receiver as IceMsg [sender id, msg]; msg stays the CandidatesMessage text, not an object
+            new GPGServerCase(new GPGMessage.IceMsg(101, CANDIDATES_MESSAGE), "IceMsg",
+                              List.of(101, CANDIDATES_MESSAGE)));
 
-    @Test
-    void serializeHostGameWithMapFolderName() throws JSONException {
-        // The lobby server sends the map's folder name; the game builds /maps/<name>/<name>_scenario.lua from it
-        JSONAssert.assertEquals("""
-                                {"command": "HostGame", "target": "game", "args": ["scmp_009"]}
-                                """, serializeGPGServer(new GPGMessage.HostGame("scmp_009")), JSONCompareMode.STRICT);
-    }
+    @ParameterizedTest
+    @FieldSource("GPG_SERVER_MESSAGES")
+    void serializeGPGServerMessage(@SkipInject GPGServerCase serverMessage) throws JSONException {
+        String expected = jsonMapper.writeValueAsString(
+                Map.of("command", serverMessage.command(), "target", "game", "args", serverMessage.args()));
 
-    @Test
-    void serializeJoinGame() throws JSONException {
-        // [hostName, hostUid]; the ICE adapter puts its local endpoint for the host in front before the game sees it
-        JSONAssert.assertEquals("""
-                                {"command": "JoinGame", "target": "game", "args": ["HostPlayer", 654321]}
-                                """, serializeGPGServer(new GPGMessage.JoinGame("HostPlayer", 654321)),
-                                JSONCompareMode.STRICT);
-    }
-
-    @Test
-    void serializeConnectToPeer() throws JSONException {
-        // [name, uid, offer]; the ICE adapter keeps offer and sends the game [endpoint, name, uid]
-        JSONAssert.assertEquals("""
-                                {"command": "ConnectToPeer", "target": "game", "args": ["OtherPlayer", 111111, true]}
-                                """, serializeGPGServer(new GPGMessage.ConnectToPeer("OtherPlayer", 111111, true)),
-                                JSONCompareMode.STRICT);
-        JSONAssert.assertEquals("""
-                                {"command": "ConnectToPeer", "target": "game", "args": ["OtherPlayer", 111111, false]}
-                                """, serializeGPGServer(new GPGMessage.ConnectToPeer("OtherPlayer", 111111, false)),
-                                JSONCompareMode.STRICT);
-    }
-
-    @Test
-    void serializeDisconnectFromPeer() throws JSONException {
-        JSONAssert.assertEquals("""
-                                {"command": "DisconnectFromPeer", "target": "game", "args": [111111]}
-                                """, serializeGPGServer(new GPGMessage.DisconnectFromPeer(111111)),
-                                JSONCompareMode.STRICT);
-    }
-
-    @Test
-    void serializeIceMsg() throws JSONException {
-        // Relayed to the receiver as IceMsg [sender id, msg]; msg stays the CandidatesMessage text, not an object
-        String json = serializeGPGServer(new GPGMessage.IceMsg(101, CANDIDATES_MESSAGE));
-
-        JSONAssert.assertEquals("""
-                                {"command": "IceMsg", "target": "game", "args": [101, %s]}
-                                """.formatted(jsonMapper.writeValueAsString(CANDIDATES_MESSAGE)), json,
-                                JSONCompareMode.STRICT);
-    }
-
-    @Test
-    void serverMessagesRoundTripThroughClientDeserializerWhereShared() {
-        // IceMsg is both a client and a server message with the same wire shape
-        GPGMessage.IceMsg iceMsg = new GPGMessage.IceMsg(101, CANDIDATES_MESSAGE);
-        assertThat(deserializeGPGClient(serializeGPGServer(iceMsg)), is(iceMsg));
+        JSONAssert.assertEquals(expected, serializeGPGServer(serverMessage.message()), JSONCompareMode.STRICT);
     }
 
     // ---- Faction wire formats ----
 
-    @Test
-    void factionDeserializesFromNameAndIndex() {
-        assertThat(jsonMapper.readValue("\"seraphim\"", Faction.class), is(Faction.SERAPHIM));
-        assertThat(jsonMapper.readValue("4", Faction.class), is(Faction.SERAPHIM));
+    @ParameterizedTest
+    @EnumSource(Faction.class)
+    void factionDeserializesFromName(@SkipInject Faction faction) {
+        assertThat(jsonMapper.readValue("\"" + faction.faString() + "\"", Faction.class), is(faction));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Faction.class)
+    void factionDeserializesFromIndex(@SkipInject Faction faction) {
+        assertThat(jsonMapper.readValue(String.valueOf(faction.faIndex()), Faction.class), is(faction));
     }
 }

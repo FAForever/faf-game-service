@@ -30,6 +30,7 @@ quarkus-junit-mockito = { module = "io.quarkus:quarkus-junit-mockito" }
 micrometer-java21 = { module = "io.micrometer:micrometer-java21" }
 jakarta-data-api = { module = "jakarta.data:jakarta.data-api" }
 hamcrest = { module = "org.hamcrest:hamcrest" }
+mockito-core = { module = "org.mockito:mockito-core" }
 
 # Other
 jsonschema-generator = { module = "com.github.victools:jsonschema-generator", version.ref = "jsonschema-generator" }

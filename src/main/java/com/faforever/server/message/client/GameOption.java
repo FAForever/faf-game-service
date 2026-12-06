@@ -149,7 +149,7 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
 
         public static final class Off implements Value {
 
-            static final Off INSTANCE = new Off();
+            public static final Off INSTANCE = new Off();
 
             private Off() {}
         }

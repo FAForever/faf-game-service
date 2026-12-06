@@ -88,7 +88,7 @@ class GameSettingsHandler {
             case GameOption.TeamLock(GameOption.TeamLock.Value value) -> teamLock = value;
             case GameOption.Victory(GameOption.Victory.Value value) -> victory = value;
             case GameOption.Slots(int value) -> {
-                slotHolderMap.keySet().forEach(this::clearSlot);
+                slotHolderMap.keySet().stream().filter(slot -> slot > value).forEach(this::clearSlot);
                 slotHolderMap.keySet().removeIf(slot -> slot > value);
                 IntStream.range(1, value + 1)
                          .forEach(slot -> slotHolderMap.putIfAbsent(slot, SlotHolder.Empty.INSTANCE));
@@ -109,10 +109,21 @@ class GameSettingsHandler {
     }
 
     private void handleSlotOption(SlotOption option, SlotHolder.Occupied slotHolder) {
-        if (option instanceof SlotOption.Slot(int value) && value > 0) {
-            SlotHolder previousSlotHolder = slotHolderMap.put(value, slotHolder);
-            if (previousSlotHolder instanceof SlotHolder.AI aiHolder) {
-                slotHolderProperties.remove(aiHolder);
+        if (option instanceof SlotOption.Slot(int value)) {
+            SlotProperties currentProperties = slotHolderProperties.get(slotHolder);
+            if (currentProperties != null && currentProperties.getSlot() != value) {
+                slotHolderMap.replace(currentProperties.getSlot(), slotHolder, SlotHolder.Empty.INSTANCE);
+            }
+
+            if (value > 0) {
+                if (value <= slotHolderMap.size()) {
+                    SlotHolder previousSlotHolder = slotHolderMap.put(value, slotHolder);
+                    if (previousSlotHolder instanceof SlotHolder.AI aiHolder) {
+                        slotHolderProperties.remove(aiHolder);
+                    }
+                } else {
+                    LOG.warn("Slot option received outside bounds set by Slots: {} {}", slotHolder, option);
+                }
             }
         }
 
@@ -120,7 +131,7 @@ class GameSettingsHandler {
     }
 
     private void clearSlot(int slot) {
-        SlotHolder previousSlotHolder = slotHolderMap.put(slot, SlotHolder.Empty.INSTANCE);
+        SlotHolder previousSlotHolder = slotHolderMap.replace(slot, SlotHolder.Empty.INSTANCE);
         if (previousSlotHolder instanceof SlotHolder.AI aiHolder) {
             slotHolderProperties.remove(aiHolder);
         }
@@ -301,7 +312,7 @@ class GameSettingsHandler {
                 case SlotOption.Team(int value) -> teamIndex = value;
                 case SlotOption.Color(int value) -> colorIndex = value;
                 case SlotOption.Army(int value) -> army = value;
-                case SlotOption.Other(String key, OptionValue value) -> otherOptions.put(key, value);
+                case SlotOption.Other other -> LOG.debug("Received other slot option {}", other);
             }
         }
     }

@@ -1,0 +1,679 @@
+package com.faforever.server.game;
+
+import com.faforever.server.domain.GameValidity;
+import com.faforever.server.domain.GameVictory;
+import com.faforever.server.game.dto.FAFMap;
+import com.faforever.server.game.dto.GamePlayerStats;
+import com.faforever.server.game.dto.SimMod;
+import com.faforever.server.game.dto.SlotHolder;
+import com.faforever.server.message.client.GPGMessage;
+import com.faforever.server.message.client.GameOption;
+import com.faforever.server.message.client.dto.SlotOption;
+import io.quarkus.test.InjectMock;
+import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.SkipInject;
+import jakarta.inject.Inject;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.is;
+import static org.mockito.Mockito.when;
+
+@QuarkusComponentTest
+class GameSettingsHandlerTest {
+
+    static final int NUM_SLOTS = 8;
+    static final String MAP_FOLDER_NAME = "scmp_001";
+    static final int PLAYER_1 = 1;
+    static final int PLAYER_2 = 2;
+    static final int TEAM_1 = 2;
+    static final int TEAM_2 = 3;
+    static final int DEFAULT_FACTION = 1;
+    static final int OBSERVER_SLOT = -1;
+    static final int OBSERVER_ARMY = -1;
+
+    @Inject
+    GameSettingsHandler gameSettingsHandler;
+    @InjectMock
+    GameSettingsRepository gameSettingsRepository;
+
+    /**
+     * Sets up a fully valid ranked 1v1 on a ranked map. Tests can apply further settings on top of this state to
+     * check a single deviation from a valid game.
+     */
+    @BeforeEach
+    void setUp() {
+        when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(new FAFMap.Vault(1, true));
+
+        apply(validGameSettings());
+    }
+
+    private static List<GPGMessage.Client.GameSetting> validGameSettings() {
+        List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(List.of(
+                new GameOption.Slots(NUM_SLOTS),
+                new GameOption.Title("Test Game"),
+                new GameOption.ScenarioFile(Path.of("/maps", MAP_FOLDER_NAME, MAP_FOLDER_NAME + "_scenario.lua")),
+                new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION),
+                new GameOption.Share(GameOption.Share.Known.FULL_SHARE),
+                new GameOption.Unranked(GameOption.TrueFalse.FALSE),
+                new GameOption.TeamLock(GameOption.TeamLock.Known.LOCKED),
+                new GameOption.GameSpeed(GameOption.GameSpeed.Known.NORMAL),
+                new GameOption.PrebuiltUnits(GameOption.TrueFalse.FALSE),
+                new GameOption.CheatsEnabled(GameOption.TrueFalse.FALSE),
+                new GameOption.FogOfWar(GameOption.FogOfWar.Known.EXPLORED),
+                new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE),
+                new GameOption.RestrictedCategories(GameOption.TrueFalse.FALSE),
+                new GameOption.AIReplacement(GameOption.TrueFalse.FALSE)));
+        settings.addAll(playerOptions(PLAYER_1, 1, TEAM_1));
+        settings.addAll(playerOptions(PLAYER_2, 2, TEAM_2));
+        return settings;
+    }
+
+    private void apply(GPGMessage.Client.GameSetting... settings) {
+        apply(List.of(settings));
+    }
+
+    private void apply(List<? extends GPGMessage.Client.GameSetting> settings) {
+        settings.forEach(gameSettingsHandler::handleGameSetup);
+    }
+
+    private GameValidity computeValidity() {
+        return gameSettingsHandler.createGameStats().validity();
+    }
+
+    /**
+     * Creates the slot options for a player, using the slot as the army and color and {@link #DEFAULT_FACTION} as the
+     * faction.
+     */
+    private static List<GPGMessage.Client.GameSetting> playerOptions(int playerId, int slot, int team) {
+        return playerOptions(playerId, slot, team, slot, DEFAULT_FACTION, slot);
+    }
+
+    private static List<GPGMessage.Client.GameSetting> playerOptions(int playerId, int slot, int team, int army,
+                                                                     int faction, int color) {
+        return List.of(new GPGMessage.PlayerOption(playerId, new SlotOption.Slot(slot)),
+                       new GPGMessage.PlayerOption(playerId, new SlotOption.Team(team)),
+                       new GPGMessage.PlayerOption(playerId, new SlotOption.Army(army)),
+                       new GPGMessage.PlayerOption(playerId, new SlotOption.Faction(faction)),
+                       new GPGMessage.PlayerOption(playerId, new SlotOption.Color(color)));
+    }
+
+    /**
+     * Creates the slot options for an observer, who has a negative slot and army and no faction or color.
+     */
+    private static List<GPGMessage.Client.GameSetting> observerOptions(int playerId) {
+        return List.of(new GPGMessage.PlayerOption(playerId, new SlotOption.Slot(OBSERVER_SLOT)),
+                       new GPGMessage.PlayerOption(playerId, new SlotOption.Army(OBSERVER_ARMY)));
+    }
+
+    /**
+     * Creates the slot options for an AI, using the slot as the army and color and {@link #DEFAULT_FACTION} as the
+     * faction.
+     */
+    private static List<GPGMessage.Client.GameSetting> aiOptions(String aiName, int slot, int team) {
+        return aiOptions(aiName, slot, team, slot, DEFAULT_FACTION, slot);
+    }
+
+    private static List<GPGMessage.Client.GameSetting> aiOptions(String aiName, int slot, int team, int army,
+                                                                 int faction, int color) {
+        return List.of(new GPGMessage.AIOption(aiName, new SlotOption.Slot(slot)),
+                       new GPGMessage.AIOption(aiName, new SlotOption.Team(team)),
+                       new GPGMessage.AIOption(aiName, new SlotOption.Army(army)),
+                       new GPGMessage.AIOption(aiName, new SlotOption.Faction(faction)),
+                       new GPGMessage.AIOption(aiName, new SlotOption.Color(color)));
+    }
+
+    /**
+     * Creates the stats expected for a slot holder created with {@link #playerOptions(int, int, int)} or
+     * {@link #aiOptions(String, int, int)}.
+     */
+    private static GamePlayerStats expectedStats(SlotHolder.Occupied slotHolder, int slot, int team) {
+        return new GamePlayerStats(slotHolder, DEFAULT_FACTION, slot, team, slot, slot);
+    }
+
+    @Test
+    void defaultStateIsValid() {
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    record OptionCase(
+            GameOption option,
+            GameValidity expected
+    ) {}
+
+    static final List<OptionCase> INVALID_OPTIONS = List.of(
+            new OptionCase(new GameOption.AIReplacement(GameOption.TrueFalse.TRUE), GameValidity.HAS_AI_PLAYERS),
+            new OptionCase(new GameOption.AIReplacement(new GameOption.Unknown("maybe")), GameValidity.HAS_AI_PLAYERS),
+            new OptionCase(new GameOption.FogOfWar(GameOption.FogOfWar.Known.NONE), GameValidity.NO_FOG_OF_WAR),
+            new OptionCase(new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE), GameValidity.CHEATS_ENABLED),
+            new OptionCase(new GameOption.GameSpeed(GameOption.GameSpeed.Known.FAST), GameValidity.CHEATS_ENABLED),
+            new OptionCase(new GameOption.GameSpeed(GameOption.GameSpeed.Known.ADJUSTABLE),
+                           GameValidity.CHEATS_ENABLED),
+            new OptionCase(new GameOption.PrebuiltUnits(GameOption.TrueFalse.TRUE), GameValidity.PREBUILT_ENABLED),
+            new OptionCase(new GameOption.NoRushOption(new GameOption.NoRushOption.On(5)),
+                           GameValidity.NORUSH_ENABLED),
+            new OptionCase(new GameOption.RestrictedCategories(GameOption.TrueFalse.TRUE),
+                           GameValidity.BAD_UNIT_RESTRICTIONS),
+            new OptionCase(new GameOption.TeamLock(GameOption.TeamLock.Known.UNLOCKED), GameValidity.UNLOCKED_TEAMS),
+            new OptionCase(new GameOption.Unranked(GameOption.TrueFalse.TRUE), GameValidity.HOST_SET_UNRANKED),
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.DOMINATION),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.ERADICATION),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.TRANSFER_TO_KILLER),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.DEFECTORS),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.CIVILIAN_DESERT),
+                           GameValidity.WRONG_VICTORY_CONDITION));
+
+    static final List<OptionCase> VALID_OPTIONS = List.of(
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.DECAPITATION), GameValidity.VALID),
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH), GameValidity.VALID),
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.PARTIAL_SHARE), GameValidity.VALID));
+
+    @ParameterizedTest
+    @FieldSource({"INVALID_OPTIONS", "VALID_OPTIONS"})
+    void singleOptionChangeComputesValidity(@SkipInject OptionCase optionCase) {
+        apply(optionCase.option());
+
+        assertThat(computeValidity(), is(optionCase.expected()));
+    }
+
+    @Test
+    void unrankedModIsBadMod() {
+        when(gameSettingsRepository.findMod("mod-uid")).thenReturn(new SimMod.Vault("mod-uid", "Mod", false));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-uid")));
+
+        assertThat(computeValidity(), is(GameValidity.BAD_MOD));
+    }
+
+    @Test
+    void unknownModIsBadMod() {
+        when(gameSettingsRepository.findMod("mod-uid")).thenReturn(new SimMod.Unknown("mod-uid"));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-uid")));
+
+        assertThat(computeValidity(), is(GameValidity.BAD_MOD));
+    }
+
+    @Test
+    void rankedModIsValid() {
+        when(gameSettingsRepository.findMod("mod-uid")).thenReturn(new SimMod.Vault("mod-uid", "Mod", true));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-uid")));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void clearingModsRestoresValidity() {
+        when(gameSettingsRepository.findMod("mod-uid")).thenReturn(new SimMod.Vault("mod-uid", "Mod", false));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-uid")), new GPGMessage.GameMods.Activated(0));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void aiInSlotHasAiPlayers() {
+        apply(new GPGMessage.AIOption("AI: Easy", new SlotOption.Slot(3)),
+              new GPGMessage.AIOption("AI: Easy", new SlotOption.Team(TEAM_2)));
+
+        assertThat(computeValidity(), is(GameValidity.HAS_AI_PLAYERS));
+    }
+
+    @Test
+    void aiReplacingPlayerHasAiPlayers() {
+        apply(new GPGMessage.AIOption("AI: Easy", new SlotOption.Slot(2)),
+              new GPGMessage.AIOption("AI: Easy", new SlotOption.Team(TEAM_2)));
+
+        assertThat(computeValidity(), is(GameValidity.HAS_AI_PLAYERS));
+    }
+
+    @Test
+    void clearedAiSlotIsValid() {
+        apply(new GPGMessage.AIOption("AI: Easy", new SlotOption.Slot(3)),
+              new GPGMessage.AIOption("AI: Easy", new SlotOption.Team(TEAM_2)), new GPGMessage.ClearSlot(3));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void threeTeamsIsMultiTeam() {
+        apply(playerOptions(3, 3, 4));
+
+        assertThat(computeValidity(), is(GameValidity.MULTI_TEAM));
+    }
+
+    @Test
+    void threePlayerFfaIsMultiTeam() {
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+        apply(playerOptions(3, 3, GameSettingsHandler.FFA_TEAM));
+
+        assertThat(computeValidity(), is(GameValidity.MULTI_TEAM));
+    }
+
+    @Test
+    void twoPlayerFfaIsValid() {
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void ffaAgainstTeamIsFfaNotRanked() {
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+        apply(playerOptions(3, 3, TEAM_2));
+        apply(playerOptions(4, 4, TEAM_2));
+
+        assertThat(computeValidity(), is(GameValidity.FFA_NOT_RANKED));
+    }
+
+    @Test
+    void unevenTeamsIsUnevenTeamsNotRanked() {
+        apply(playerOptions(3, 3, TEAM_1));
+
+        assertThat(computeValidity(), is(GameValidity.UNEVEN_TEAMS_NOT_RANKED));
+    }
+
+    @Test
+    void evenTeamsIsValid() {
+        apply(playerOptions(3, 3, TEAM_1));
+        apply(playerOptions(4, 4, TEAM_2));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void singlePlayerIsSinglePlayer() {
+        gameSettingsHandler.removePlayer(PLAYER_2);
+
+        assertThat(computeValidity(), is(GameValidity.SINGLE_PLAYER));
+    }
+
+    @Test
+    void unrankedMapIsBadMap() {
+        when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(new FAFMap.Vault(1, false));
+
+        assertThat(computeValidity(), is(GameValidity.BAD_MAP));
+    }
+
+    @Test
+    void unknownMapIsBadMap() {
+        when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(FAFMap.Unknown.INSTANCE);
+
+        assertThat(computeValidity(), is(GameValidity.BAD_MAP));
+    }
+
+    @Test
+    void neroxisMapIsValid() {
+        when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(FAFMap.Neroxis.INSTANCE);
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void badModTakesPrecedenceOverOtherInvalidSettings() {
+        when(gameSettingsRepository.findMod("mod-uid")).thenReturn(new SimMod.Unknown("mod-uid"));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-uid")),
+              new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE),
+              new GameOption.Victory(GameOption.Victory.Known.SANDBOX));
+
+        assertThat(computeValidity(), is(GameValidity.BAD_MOD));
+    }
+
+    @Test
+    void teamPlayerMapContainsDefaultPlayers() {
+        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+                   is(Map.of(TEAM_1, Set.of(PLAYER_1), TEAM_2, Set.of(PLAYER_2))));
+    }
+
+    @Test
+    void teamPlayerMapGroupsPlayersByTeam() {
+        apply(playerOptions(3, 3, TEAM_1));
+        apply(playerOptions(4, 4, TEAM_2));
+
+        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+                   is(Map.of(TEAM_1, Set.of(PLAYER_1, 3), TEAM_2, Set.of(PLAYER_2, 4))));
+    }
+
+    @Test
+    void teamPlayerMapReflectsTeamChange() {
+        apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(TEAM_1)));
+
+        assertThat(gameSettingsHandler.getTeamPlayerMap(), is(Map.of(TEAM_1, Set.of(PLAYER_1, PLAYER_2))));
+    }
+
+    @Test
+    void teamPlayerMapPutsFfaPlayersInFfaTeam() {
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+
+        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+                   is(Map.of(GameSettingsHandler.FFA_TEAM, Set.of(PLAYER_1, PLAYER_2))));
+    }
+
+    @Test
+    void teamPlayerMapExcludesAi() {
+        apply(new GPGMessage.AIOption("AI: Easy", new SlotOption.Slot(3)),
+              new GPGMessage.AIOption("AI: Easy", new SlotOption.Team(TEAM_2)));
+
+        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+                   is(Map.of(TEAM_1, Set.of(PLAYER_1), TEAM_2, Set.of(PLAYER_2))));
+    }
+
+    @Test
+    void teamPlayerMapExcludesRemovedPlayer() {
+        gameSettingsHandler.removePlayer(PLAYER_2);
+
+        assertThat(gameSettingsHandler.getTeamPlayerMap(), is(Map.of(TEAM_1, Set.of(PLAYER_1))));
+    }
+
+    @Test
+    void observerKeepsGameValid() {
+        apply(observerOptions(3));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void observerIsNotInGamePlayerStats() {
+        apply(observerOptions(3));
+
+        assertThat(gameSettingsHandler.createGameStats().playerStats().size(), is(2));
+    }
+
+    @Test
+    void playerMovedToObserverLeavesSlot() {
+        apply(observerOptions(PLAYER_2));
+
+        assertThat(computeValidity(), is(GameValidity.SINGLE_PLAYER));
+    }
+
+    @Test
+    void playerChangingSlotLeavesPreviousSlot() {
+        apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(3)));
+
+        assertThat(computeValidity(), is(GameValidity.VALID));
+        assertThat(gameSettingsHandler.createGameStats().playerStats().size(), is(2));
+    }
+
+    record VictoryCase(
+            GameOption.Victory.Value victory,
+            GameVictory expected
+    ) {}
+
+    static final List<VictoryCase> VICTORIES = List.of(
+            new VictoryCase(GameOption.Victory.Known.DEMORALIZATION, GameVictory.DEMORALIZATION),
+            new VictoryCase(GameOption.Victory.Known.DOMINATION, GameVictory.DOMINATION),
+            new VictoryCase(GameOption.Victory.Known.ERADICATION, GameVictory.ERADICATION),
+            new VictoryCase(GameOption.Victory.Known.SANDBOX, GameVictory.SANDBOX),
+            new VictoryCase(GameOption.Victory.Known.DECAPITATION, GameVictory.DECAPITATION),
+            new VictoryCase(new GameOption.Unknown("custom"), GameVictory.SANDBOX));
+
+    @ParameterizedTest
+    @FieldSource("VICTORIES")
+    void gameStatsHaveVictory(@SkipInject VictoryCase victoryCase) {
+        apply(new GameOption.Victory(victoryCase.victory()));
+
+        assertThat(gameSettingsHandler.createGameStats().victory(), is(victoryCase.expected()));
+    }
+
+    static final GamePlayerStats PLAYER_1_STATS = expectedStats(new SlotHolder.Player(PLAYER_1), 1, TEAM_1);
+    static final GamePlayerStats PLAYER_2_STATS = expectedStats(new SlotHolder.Player(PLAYER_2), 2, TEAM_2);
+
+    /**
+     * @param description shown as the test name
+     * @param settings    applied on top of the default state
+     * @param expected    the player stats expected from {@link GameSettingsHandler#createGameStats()}
+     */
+    record PlayerStatsCase(
+            String description,
+            List<GPGMessage.Client.GameSetting> settings,
+            Set<GamePlayerStats> expected
+    ) {
+        @Override
+        public String toString() {
+            return description;
+        }
+    }
+
+    static final List<PlayerStatsCase> PLAYER_STATS = List.of(
+            new PlayerStatsCase("Default players", List.of(), Set.of(PLAYER_1_STATS, PLAYER_2_STATS)),
+            new PlayerStatsCase("Player with all options",
+                                playerOptions(3, 3, TEAM_1, 5, 2, 7),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       new GamePlayerStats(new SlotHolder.Player(3), 2, 7, TEAM_1, 5, 3))),
+            new PlayerStatsCase("Player with only slot",
+                                List.of(new GPGMessage.PlayerOption(3, new SlotOption.Slot(3))),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       new GamePlayerStats(new SlotHolder.Player(3), 5, -1, -1, -1, 3))),
+            new PlayerStatsCase("Player options before slot",
+                                List.of(new GPGMessage.PlayerOption(3, new SlotOption.Team(TEAM_1)),
+                                        new GPGMessage.PlayerOption(3, new SlotOption.Army(5)),
+                                        new GPGMessage.PlayerOption(3, new SlotOption.Faction(2)),
+                                        new GPGMessage.PlayerOption(3, new SlotOption.Color(7)),
+                                        new GPGMessage.PlayerOption(3, new SlotOption.Slot(3))),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       new GamePlayerStats(new SlotHolder.Player(3), 2, 7, TEAM_1, 5, 3))),
+            new PlayerStatsCase("Player options without slot",
+                                List.of(new GPGMessage.PlayerOption(3, new SlotOption.Team(TEAM_1)),
+                                        new GPGMessage.PlayerOption(3, new SlotOption.Faction(2))),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS)),
+            new PlayerStatsCase("Faction changed",
+                                List.of(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Faction(3))),
+                                Set.of(new GamePlayerStats(new SlotHolder.Player(PLAYER_1), 3, 1, TEAM_1, 1, 1),
+                                       PLAYER_2_STATS)),
+            new PlayerStatsCase("Color changed",
+                                List.of(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Color(6))),
+                                Set.of(new GamePlayerStats(new SlotHolder.Player(PLAYER_1), DEFAULT_FACTION, 6,
+                                                           TEAM_1, 1, 1), PLAYER_2_STATS)),
+            new PlayerStatsCase("Team changed",
+                                List.of(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(TEAM_2))),
+                                Set.of(new GamePlayerStats(new SlotHolder.Player(PLAYER_1), DEFAULT_FACTION, 1,
+                                                           TEAM_2, 1, 1), PLAYER_2_STATS)),
+            new PlayerStatsCase("Army changed",
+                                List.of(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Army(4))),
+                                Set.of(new GamePlayerStats(new SlotHolder.Player(PLAYER_1), DEFAULT_FACTION, 1,
+                                                           TEAM_1, 4, 1), PLAYER_2_STATS)),
+            new PlayerStatsCase("Player moved to empty slot",
+                                List.of(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Slot(3))),
+                                Set.of(new GamePlayerStats(new SlotHolder.Player(PLAYER_1), DEFAULT_FACTION, 1,
+                                                           TEAM_1, 1, 3), PLAYER_2_STATS)),
+            new PlayerStatsCase("Player moved to observer", observerOptions(PLAYER_2), Set.of(PLAYER_1_STATS)),
+            new PlayerStatsCase("Observer", observerOptions(3), Set.of(PLAYER_1_STATS, PLAYER_2_STATS)),
+            new PlayerStatsCase("Player slot cleared", List.of(new GPGMessage.ClearSlot(2)), Set.of(PLAYER_1_STATS)),
+            new PlayerStatsCase("AI with default options",
+                                aiOptions("AI: Easy", 3, TEAM_2),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       expectedStats(new SlotHolder.AI("AI: Easy"), 3, TEAM_2))),
+            new PlayerStatsCase("AI with all options",
+                                aiOptions("AI: Hard", 4, TEAM_1, 6, 3, 8),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       new GamePlayerStats(new SlotHolder.AI("AI: Hard"), 3, 8, TEAM_1, 6, 4))),
+            new PlayerStatsCase("Multiple AIs",
+                                concat(aiOptions("AI: Easy", 3, TEAM_1), aiOptions("AI: Hard", 4, TEAM_2)),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       expectedStats(new SlotHolder.AI("AI: Easy"), 3, TEAM_1),
+                                       expectedStats(new SlotHolder.AI("AI: Hard"), 4, TEAM_2))),
+            new PlayerStatsCase("AI replaces player in slot",
+                                aiOptions("AI: Easy", 2, TEAM_2),
+                                Set.of(PLAYER_1_STATS, expectedStats(new SlotHolder.AI("AI: Easy"), 2, TEAM_2))),
+            new PlayerStatsCase("Player replaces AI in slot",
+                                concat(aiOptions("AI: Easy", 3, TEAM_2), playerOptions(3, 3, TEAM_1)),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       expectedStats(new SlotHolder.Player(3), 3, TEAM_1))),
+            new PlayerStatsCase("AI moved to empty slot",
+                                concat(aiOptions("AI: Easy", 3, TEAM_2),
+                                       List.of(new GPGMessage.AIOption("AI: Easy", new SlotOption.Slot(4)))),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS,
+                                       new GamePlayerStats(new SlotHolder.AI("AI: Easy"), DEFAULT_FACTION, 3, TEAM_2,
+                                                           3, 4))),
+            new PlayerStatsCase("AI slot cleared",
+                                concat(aiOptions("AI: Easy", 3, TEAM_2), List.of(new GPGMessage.ClearSlot(3))),
+                                Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+
+    @ParameterizedTest
+    @FieldSource("PLAYER_STATS")
+    void gameStatsHavePlayerStats(@SkipInject PlayerStatsCase playerStatsCase) {
+        apply(playerStatsCase.settings());
+
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(playerStatsCase.expected()));
+    }
+
+    @Test
+    void numSlotsIsDefault() {
+        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+    }
+
+    @Test
+    void numSlotsIncreases() {
+        apply(new GameOption.Slots(12));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(12));
+    }
+
+    @Test
+    void numSlotsDecreases() {
+        apply(new GameOption.Slots(4));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(4));
+    }
+
+    @Test
+    void numSlotsUnchangedByClearSlot() {
+        apply(new GPGMessage.ClearSlot(1));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+    }
+
+    @Test
+    void decreasingSlotsKeepsPlayersInRemainingSlots() {
+        apply(new GameOption.Slots(2));
+
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
+    void decreasingSlotsRemovesPlayersInRemovedSlots() {
+        apply(new GameOption.Slots(1));
+
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+    }
+
+    @Test
+    void playerInSlotAboveLimitDoesNotAddSlot() {
+        apply(playerOptions(3, NUM_SLOTS + 1, TEAM_1));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
+    void aiInSlotAboveLimitDoesNotAddSlot() {
+        apply(aiOptions("AI: Easy", NUM_SLOTS + 1, TEAM_2));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
+    void playerMovedAboveLimitLeavesSlot() {
+        apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(NUM_SLOTS + 1)));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+    }
+
+    @Test
+    void playerInSlotRemovedByLimitCannotRejoinIt() {
+        apply(new GameOption.Slots(1));
+        apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(2)));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(1));
+        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+    }
+
+    @Test
+    void clearSlotAboveLimitDoesNotAddSlot() {
+        apply(new GPGMessage.ClearSlot(NUM_SLOTS + 1));
+
+        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+    }
+
+    @Test
+    void simModsEmptyByDefault() {
+        assertThat(gameSettingsHandler.getSimMods(), is(Map.of()));
+    }
+
+    @Test
+    void simModsContainModNames() {
+        when(gameSettingsRepository.findMod("mod-1")).thenReturn(new SimMod.Vault("mod-1", "Mod 1", true));
+        when(gameSettingsRepository.findMod("mod-2")).thenReturn(new SimMod.Vault("mod-2", "Mod 2", false));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-1", "mod-2")));
+
+        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-1", "Mod 1", "mod-2", "Mod 2")));
+    }
+
+    @Test
+    void simModsContainUnknownMod() {
+        when(gameSettingsRepository.findMod("mod-1")).thenReturn(new SimMod.Unknown("mod-1"));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-1")));
+
+        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-1", "Unknown Sim Mod")));
+    }
+
+    @Test
+    void simModsReplacedByNewUids() {
+        when(gameSettingsRepository.findMod("mod-1")).thenReturn(new SimMod.Vault("mod-1", "Mod 1", true));
+        when(gameSettingsRepository.findMod("mod-2")).thenReturn(new SimMod.Vault("mod-2", "Mod 2", true));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-1")), new GPGMessage.GameMods.Uids(List.of("mod-2")));
+
+        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-2", "Mod 2")));
+    }
+
+    @Test
+    void simModsClearedWhenNoneActivated() {
+        when(gameSettingsRepository.findMod("mod-1")).thenReturn(new SimMod.Vault("mod-1", "Mod 1", true));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-1")), new GPGMessage.GameMods.Activated(0));
+
+        assertThat(gameSettingsHandler.getSimMods(), is(Map.of()));
+    }
+
+    @Test
+    void simModsKeptWhenSomeActivated() {
+        when(gameSettingsRepository.findMod("mod-1")).thenReturn(new SimMod.Vault("mod-1", "Mod 1", true));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-1")), new GPGMessage.GameMods.Activated(1));
+
+        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-1", "Mod 1")));
+    }
+
+    private static List<GPGMessage.Client.GameSetting> concat(List<GPGMessage.Client.GameSetting> first,
+                                                              List<GPGMessage.Client.GameSetting> second) {
+        List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(first);
+        settings.addAll(second);
+        return settings;
+    }
+}

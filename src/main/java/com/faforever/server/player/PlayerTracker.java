@@ -59,19 +59,21 @@ public class PlayerTracker {
     @Getter(AccessLevel.PACKAGE)
     private final Map<Long, SessionDetails> sessionMap;
     @Getter(AccessLevel.PACKAGE)
-    private final Map<Integer, GameInfoWithFilter> dirtyGames = new ConcurrentHashMap<>();
+    private final Map<Integer, GameInfoWithFilter> dirtyGames;
 
     private Instant lastRatingUpdateTime = Instant.now();
 
     PlayerTracker(GameTracker gameTracker,
                   @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
                   @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
-                  InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository, MeterRegistry meterRegistry) {
+                  InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository,
+                  MeterRegistry meterRegistry) {
         this.gameTracker = gameTracker;
         this.outboundEmitter = outboundEmitter;
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
         this.instantSource = instantSource;
         this.playerTrackerRepository = playerTrackerRepository;
+        this.dirtyGames = meterRegistry.gaugeMapSize("faf.games", Tags.of("state", "dirty"), new ConcurrentHashMap<>());
         this.playerIdMap = meterRegistry.gaugeMapSize("faf.players", Tags.of("state", "online"),
                                                       new ConcurrentHashMap<>());
         this.sessionMap = meterRegistry.gaugeMapSize("faf.sessions", Tags.of("state", "online"),
@@ -81,6 +83,13 @@ public class PlayerTracker {
                                                       .map(SessionDetails::getExpirationTime)
                                                       .filter(instant -> instant.isAfter(instantSource.instant()))
                                                       .count()).tag("state", "expired").register(meterRegistry);
+        Gauge.builder("faf.games", () -> dirtyGames.values()
+                                                   .stream()
+                                                   .map(GameInfoWithFilter::filter)
+                                                   .filter(gameFilter -> !Set.of(PlayerGameFilter.VISIBLE_TO_NONE,
+                                                                                 PlayerGameFilter.VISIBLE_TO_ALL)
+                                                                             .contains(gameFilter))
+                                                   .count()).tag("state", "selective-dirty").register(meterRegistry);
     }
 
     @PostConstruct
@@ -241,6 +250,7 @@ public class PlayerTracker {
 
     @Scheduled(every = "1s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @Timed(value = "faf.player.game.update", histogram = true)
     void sendDirtyGames() {
         Map<Integer, GameInfoWithFilter> frozenDirtyGames = Map.copyOf(dirtyGames);
         if (frozenDirtyGames.isEmpty()) {

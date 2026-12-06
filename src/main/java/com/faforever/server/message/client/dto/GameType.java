@@ -8,9 +8,16 @@ import java.util.Locale;
 
 public sealed interface GameType {
 
+    String type();
+
     enum Hosted implements GameType {
         @JsonProperty("custom") CUSTOM,
         @JsonProperty("coop") COOP;
+
+        @Override
+        public String type() {
+            return name().toLowerCase(Locale.ROOT);
+        }
     }
 
     record Requested(

@@ -8,6 +8,11 @@ import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.GameInfoWithFilter;
+import io.micrometer.core.annotation.Counted;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.MultiGauge;
+import io.micrometer.core.instrument.Tags;
+import io.quarkus.scheduler.Scheduled;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.Nullable;
 import jakarta.annotation.PostConstruct;
@@ -19,10 +24,13 @@ import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -36,20 +44,56 @@ public class GameTracker {
 
     private final Instance<GameHandler> gameHandlerInstance;
 
-    private final Map<Integer, GameHandler> playerGameHandlerMap = new ConcurrentHashMap<>();
+    private final MultiGauge gameMultiGauge;
+
+    private final Map<Integer, GameHandler> playerGameHandlerMap;
     private final Map<Integer, GameHandler> gameIdMap = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
 
     GameTracker(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
-                GameTrackerRepository gameTrackerRepository, Instance<GameHandler> gameHandlerInstance) {
+                GameTrackerRepository gameTrackerRepository, Instance<GameHandler> gameHandlerInstance,
+                MeterRegistry meterRegistry) {
         this.outboundEmitter = outboundEmitter;
         this.gameTrackerRepository = gameTrackerRepository;
         this.gameHandlerInstance = gameHandlerInstance;
+        this.playerGameHandlerMap = meterRegistry.gaugeMapSize("faf.player.game", List.of(), new ConcurrentHashMap<>());
+        this.gameMultiGauge = MultiGauge.builder("faf.games.active").register(meterRegistry);
     }
 
     @PostConstruct
     void initialize() {
         gameCounter.set(gameTrackerRepository.findMaxGameId());
+    }
+
+    @Scheduled(every = "15s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
+               concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    private void updateGameMultiGauge() {
+        List<MultiGauge.Row<Number>> rows = gameIdMap.values()
+                                                     .stream()
+                                                     .map(gameHandler -> gameHandler.getDetails() == null ?
+                                                                         null :
+                                                                         new GameGaugeTags(gameHandler.getState(),
+                                                                                           gameHandler.getDetails()
+                                                                                                      .featuredMod()
+                                                                                                      .technicalName(),
+                                                                                           gameHandler.getDetails()
+                                                                                                      .leaderboard()
+                                                                                                      .technicalName()))
+                                                     .filter(Objects::nonNull)
+                                                     .collect(Collectors.groupingBy(Function.identity(), HashMap::new,
+                                                                                    Collectors.counting()))
+                                                     .entrySet()
+                                                     .stream()
+                                                     .map(entry -> {
+                                                         GameGaugeTags gaugeTags = entry.getKey();
+                                                         return MultiGauge.Row.of(
+                                                                 Tags.of("featuredMod", gaugeTags.featuredMod(),
+                                                                         "state", gaugeTags.state().name(),
+                                                                         "leaderboard", gaugeTags.leaderboard()),
+                                                                 entry.getValue());
+                                                     })
+                                                     .toList();
+        gameMultiGauge.register(rows, true);
     }
 
     @Incoming("gpg-inbound")
@@ -81,6 +125,7 @@ public class GameTracker {
                         .collect(Collectors.toSet());
     }
 
+    @Counted(value = "faf.games.action", extraTags = {"type", "host"})
     void hostGame(long sessionId, String title, String mapName, GameDetails gameDetails) {
         GameHandler existingHostGame = playerGameHandlerMap.get(gameDetails.host().id());
         if (existingHostGame != null) {
@@ -90,8 +135,7 @@ public class GameTracker {
         GameHandler gameHandler = createNewGame(title, mapName, gameDetails);
 
         PlayerLaunchDetails playerLaunchDetails = new PlayerLaunchDetails(sessionId, gameDetails.host(), Map.of(), null,
-                                                                          null, null,
-                                                                          null);
+                                                                          null, null, null);
         launch(gameHandler, playerLaunchDetails);
     }
 
@@ -108,6 +152,7 @@ public class GameTracker {
         return gameHandler;
     }
 
+    @Counted(value = "faf.games.action", extraTags = {"type", "join"})
     void joinGame(long sessionId, GamePlayer player, int gameId, @Nullable String password) {
         GameHandler gameHandler = gameIdMap.get(gameId);
         if (gameHandler == null) {
@@ -156,6 +201,7 @@ public class GameTracker {
         gameHandlerInstance.destroy(gameHandler);
     }
 
+    @Counted(value = "faf.games.action", extraTags = {"type", "restore"})
     void restoreConnectionToGame(long sessionId, int playerId, int gameId) {
         GameHandler gameHandler = gameIdMap.get(gameId);
         if (gameHandler == null) {
@@ -172,5 +218,11 @@ public class GameTracker {
             playerGameHandlerMap.put(playerId, gameHandler);
         }
     }
+
+    private record GameGaugeTags(
+            GameHandler.State state,
+            String featuredMod,
+            String leaderboard
+    ) {}
 
 }

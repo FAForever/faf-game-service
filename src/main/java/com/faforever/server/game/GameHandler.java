@@ -29,8 +29,13 @@ import com.faforever.server.player.GameInfoWithFilter;
 import com.faforever.server.player.PlayerGameFilter;
 import com.faforever.server.player.PlayerTracker;
 import com.faforever.server.player.dto.LeaderboardRating;
+import io.micrometer.core.annotation.Counted;
+import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.LongTaskTimer;
+import io.micrometer.core.instrument.Meter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import jakarta.enterprise.context.Dependent;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -43,6 +48,7 @@ import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.MDC;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Collection;
@@ -54,6 +60,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -87,21 +94,28 @@ class GameHandler {
     private final InstantSource instantSource;
 
     private final Counter gpgDroppedMessageCounter;
+    private final Meter.MeterProvider<Timer> gpgMessageProcessTimerProvider;
+    private final Meter.MeterProvider<LongTaskTimer> gameTimerProvider;
+    private final Meter.MeterProvider<Counter> gameEndStateCounterProvider;
 
     private final Map<Integer, PlayerDetails> playerIdMap = new ConcurrentHashMap<>();
+    private final Map<Integer, Future<?>> playerTimeoutMap = new ConcurrentHashMap<>();
     private final LongAdder desyncs = new LongAdder();
     private final long threadPrefix = new SplittableRandom().nextLong();
 
     @Getter(AccessLevel.PACKAGE)
     private @Nullable Integer gameId;
+    @Getter(AccessLevel.PACKAGE)
     private @Nullable GameDetails details;
     private @Nullable GameLaunchStats launchStats;
     private @Nullable Instant hostedAt;
     private @Nullable Instant launchedAt;
 
+    @Getter(AccessLevel.PACKAGE)
     private State state = State.INITIALIZING;
     private PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
     private @Nullable ScheduledFuture<?> endTask;
+    private LongTaskTimer.@Nullable Sample gameTimerSample;
 
     GameHandler(GameTracker gameTracker, PlayerTracker playerTracker, MeterRegistry meterRegistry,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
@@ -126,7 +140,17 @@ class GameHandler {
         this.gameSettingsHandler = gameSettingsHandler;
         this.gameHandlerRepository = gameHandlerRepository;
         this.instantSource = instantSource;
-        gpgDroppedMessageCounter = meterRegistry.counter("faf.gpg.messages.dropped");
+        this.gpgDroppedMessageCounter = meterRegistry.counter("faf.gpg.messages.dropped");
+        this.gpgMessageProcessTimerProvider = Timer.builder("faf.send")
+                                                   .tag("direction", "inbound")
+                                                   .publishPercentileHistogram()
+                                                   .withRegistry(meterRegistry);
+        this.gameTimerProvider = LongTaskTimer.builder("faf.game.duration")
+                                              .minimumExpectedValue(Duration.ofMinutes(1))
+                                              .maximumExpectedValue(Duration.ofHours(2))
+                                              .publishPercentileHistogram()
+                                              .withRegistry(meterRegistry);
+        this.gameEndStateCounterProvider = Counter.builder("faf.game.end").withRegistry(meterRegistry);
     }
 
     private ThreadPoolExecutor createMessageExecutor(int queueSize) {
@@ -203,8 +227,7 @@ class GameHandler {
                                          details.featuredMod().technicalName(), details.leaderboard().technicalName(),
                                          gameSettingsHandler.getSimMods(), gameSettingsHandler.getMapFolderName(),
                                          hostedAt, launchedAt == null ? null : launchedAt.getEpochSecond(),
-                                         ratingRange.min(), ratingRange.max(),
-                                         ratingRange.enforce(), teams, teamIds);
+                                         ratingRange.min(), ratingRange.max(), ratingRange.enforce(), teams, teamIds);
         return new GameInfoWithFilter(gameInfo, playerGameFilter);
     }
 
@@ -217,11 +240,19 @@ class GameHandler {
         this.details = gameDetails;
         this.gameSettingsHandler.setTitle(title);
         this.gameSettingsHandler.setMapName(mapName);
+        this.gameTimerSample = gameTimerProvider.withTags("featuredMod", gameDetails.featuredMod().technicalName(),
+                                                          "gameType", gameDetails.gameType().type(), "leaderboard",
+                                                          gameDetails.leaderboard().technicalName()).start();
     }
 
+    @Counted(value = "faf.games.action", extraTags = {"type", "launch"})
     void launch(PlayerLaunchDetails playerLaunchDetails) {
         if (details == null || gameId == null) {
             throw new IllegalStateException("Game details not set");
+        }
+
+        if (playerIdMap.containsKey(playerLaunchDetails.player().id())) {
+            throw new IllegalStateException("Player is already part of game");
         }
 
         LOG.debug("Sending launch response with details {}", playerLaunchDetails);
@@ -248,6 +279,12 @@ class GameHandler {
         long sessionId = playerLaunchDetails.sessionId();
         GamePlayer player = playerLaunchDetails.player();
         playerIdMap.put(player.id(), new PlayerDetails(player, sessionId, PlayerState.CONNECTING));
+        playerTimeoutMap.put(player.id(), scheduledExecutorService.schedule(() -> {
+            PlayerDetails playerDetails = playerIdMap.get(player.id());
+            if (playerDetails != null && playerDetails.getState() == PlayerState.CONNECTING) {
+                removePlayer(player.id());
+            }
+        }, 2, TimeUnit.MINUTES));
 
         lobbyEmitter.send(OutboundGameMessage.forSession(sessionId, gameLaunchResponse));
     }
@@ -307,13 +344,16 @@ class GameHandler {
 
 
     @MDCPopulated
+    @Timed(value = "faf.gpg.messages.delegated", histogram = true)
     void accept(InboundGPGMessage<GPGMessage.Client> message) {
         gpgMessageExecutor.execute(() -> {
             MDC.put(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
             MDC.put(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
             MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
             try {
-                handleGPGMessage(message);
+                gpgMessageProcessTimerProvider.withTag("command",
+                                                       message.message().content().getClass().getSimpleName())
+                                              .record(() -> handleGPGMessage(message));
             } finally {
                 MDC.remove(MDCInterceptor.SESSION_ID);
                 MDC.remove(MDCInterceptor.PLAYER_ID);
@@ -367,6 +407,10 @@ class GameHandler {
                             } else {
                                 joinGame(hostDetails, player);
                             }
+                        }
+                        Future<?> timeoutFuture = playerTimeoutMap.remove(playerId);
+                        if (timeoutFuture != null) {
+                            timeoutFuture.cancel(false);
                         }
                         player.setState(PlayerState.CONNECTED);
                         markDirty();
@@ -534,11 +578,18 @@ class GameHandler {
     }
 
     private void removePlayer(int playerId) {
-        if (state == State.LOBBY) {
-            gameSettingsHandler.removePlayer(playerId);
-        }
         playerIdMap.remove(playerId);
         gameTracker.removeConnectionToGame(playerId, this);
+
+        if (state == State.LOBBY) {
+            gameSettingsHandler.removePlayer(playerId);
+            playerIdMap.values()
+                       .stream()
+                       .filter(playerDetails -> playerDetails.getState() == PlayerState.CONNECTED)
+                       .forEach(playerDetails -> gpgEmitter.send(
+                               OutboundGPGMessage.forSession(playerDetails.getSessionId(),
+                                                             new GPGMessage.DisconnectFromPeer(playerId))));
+        }
     }
 
     private void closeGame() {
@@ -559,7 +610,16 @@ class GameHandler {
             case LIVE -> onFinish();
         }
 
+        if (details != null) {
+            gameEndStateCounterProvider.withTags("featuredMod", details.featuredMod().technicalName(), "gameType",
+                                                 details.gameType().type(), "leaderboard",
+                                                 details.leaderboard().technicalName(), "state", state.name())
+                                       .increment();
+        }
         state = State.ENDED;
+        if (gameTimerSample != null) {
+            gameTimerSample.stop();
+        }
 
         Set.copyOf(playerIdMap.keySet()).forEach(this::removePlayer);
         gameTracker.removeGame(this);
@@ -631,7 +691,7 @@ class GameHandler {
         playerTracker.stageUpdate(gameInfo);
     }
 
-    private enum State {
+    enum State {
         INITIALIZING, LOBBY, LIVE, ENDED
     }
 

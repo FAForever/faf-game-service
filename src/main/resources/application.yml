@@ -71,12 +71,12 @@ mp:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
-        default-routing-key: success.gameLaunch.create
+        default-routing-key: success.gameLaunch.update
       game-launch-fail:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
-        default-routing-key: error.gameLaunch.create
+        default-routing-key: failure.gameLaunch.update
     incoming:
       game-inbound:
         connector: smallrye-rabbitmq

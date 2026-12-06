@@ -1,6 +1,13 @@
 package com.faforever.server.player;
 
+import com.faforever.server.game.GameTracker;
 import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.message.client.GameMessage;
+import com.faforever.server.message.client.dto.GameInfo;
+import com.faforever.server.message.client.dto.GameStatus;
+import com.faforever.server.message.client.dto.GameType;
+import com.faforever.server.message.client.dto.GameVisibility;
+import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
@@ -25,6 +32,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.contains;
@@ -37,7 +45,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @NullMarked
@@ -59,9 +70,23 @@ class PlayerTrackerTest {
     PlayerTracker playerTracker;
 
     @InjectMock
+    private GameTracker gameTracker;
+    @InjectMock
     private PlayerTrackerRepository playerTrackerRepository;
     @InjectMock
     private Emitter<Map<String, String>> playerConnectionsRequestEmitter;
+    @InjectMock
+    private Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
+
+    private static GameInfo createGameInfo(int uid) {
+        return createGameInfo(uid, "Game " + uid);
+    }
+
+    private static GameInfo createGameInfo(int uid, String title) {
+        return new GameInfo(uid, title, "host", GameType.Hosted.CUSTOM, 8, 1, GameVisibility.PUBLIC, false,
+                            GameStatus.OPEN, "faf", LEADERBOARD.technicalName(), Map.of(), "scmp_007", INSTANT, null,
+                            null, null, false, Map.of(), Set.of());
+    }
 
     @Test
     void testExistingPlayersRegistered() {
@@ -76,6 +101,9 @@ class PlayerTrackerTest {
         void testRegisterSession() {
             Player player = new Player(PLAYER_ID, PLAYER_NAME);
             when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
+            GameInfo gameInfo = createGameInfo(1);
+            when(gameTracker.getActiveGames()).thenReturn(
+                    Set.of(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL)));
 
             Duration secondsToExpiry = Duration.ofSeconds(1);
             playerTracker.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
@@ -88,6 +116,8 @@ class PlayerTrackerTest {
                          sessionDetails.getExpirationTime());
             assertEquals(PLAYER_ID, sessionDetails.getPlayerId());
             assertTrue(player.hasSession(SESSION_ID));
+            verify(outboundEmitter).send(
+                    OutboundGameMessage.forSession(SESSION_ID, new GameMessage.GameInfoList(Set.of(gameInfo))));
         }
 
         @Test
@@ -103,6 +133,16 @@ class PlayerTrackerTest {
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS, new PlayerSessionState.State.Gone()));
 
             assertThat(playerTracker.getSessionMap().keySet(), hasSize(0));
+        }
+
+        @Test
+        void testSendDirtyGamesSelectiveGameNoPlayers() {
+            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(1), (_, _) -> true));
+
+            playerTracker.sendDirtyGames();
+
+            verifyNoInteractions(outboundEmitter);
+            assertTrue(playerTracker.getDirtyGames().isEmpty());
         }
     }
 
@@ -151,6 +191,7 @@ class PlayerTrackerTest {
 
             assertFalse(player.hasSession(SESSION_ID));
             assertFalse(playerTracker.getSessionMap().containsKey(SESSION_ID));
+            verify(gameTracker).onSessionGone(SESSION_ID, PLAYER_ID);
         }
 
         @Test
@@ -160,6 +201,7 @@ class PlayerTrackerTest {
 
             assertTrue(playerTracker.getSessionMap().containsKey(SESSION_ID));
             assertTrue(player.hasSession(SESSION_ID));
+            verify(gameTracker, never()).onSessionGone(SESSION_ID, PLAYER_ID);
         }
 
         @Test
@@ -193,6 +235,8 @@ class PlayerTrackerTest {
             assertEquals(PLAYER_ID, newSessionDetailsAfter.getPlayerId());
             assertTrue(player.hasSession(newSessionId));
             assertFalse(player.hasSession(SESSION_ID));
+            verify(gameTracker).onSessionGone(SESSION_ID, PLAYER_ID);
+            verify(gameTracker, never()).onSessionGone(newSessionId, PLAYER_ID);
         }
 
         @Test
@@ -234,6 +278,116 @@ class PlayerTrackerTest {
 
             assertThat(playerTracker.getSessionMap().keySet(), contains(SESSION_ID));
             assertTrue(player.hasSession(SESSION_ID));
+        }
+
+        @Test
+        void testSendDirtyGamesNoDirtyGames() {
+            playerTracker.sendDirtyGames();
+
+            verifyNoInteractions(outboundEmitter);
+        }
+
+        @Test
+        void testSendDirtyGamesVisibleToAll() {
+            GameInfo gameInfo = createGameInfo(1);
+            playerTracker.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
+
+            playerTracker.sendDirtyGames();
+
+            verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(gameInfo))));
+            verifyNoMoreInteractions(outboundEmitter);
+            assertTrue(playerTracker.getDirtyGames().isEmpty());
+        }
+
+        @Test
+        void testSendDirtyGamesVisibleToNone() {
+            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_NONE));
+
+            playerTracker.sendDirtyGames();
+
+            verifyNoInteractions(outboundEmitter);
+            assertTrue(playerTracker.getDirtyGames().isEmpty());
+        }
+
+        @Test
+        void testSendDirtyGamesSelectiveVisible() {
+            GameInfo gameInfo = createGameInfo(1);
+            playerTracker.stageUpdate(new GameInfoWithFilter(gameInfo, (playerId, _) -> playerId == PLAYER_ID));
+
+            playerTracker.sendDirtyGames();
+
+            verify(outboundEmitter).send(
+                    OutboundGameMessage.forPlayer(PLAYER_ID, new GameMessage.GameInfoList(Set.of(gameInfo))));
+            verifyNoMoreInteractions(outboundEmitter);
+            assertTrue(playerTracker.getDirtyGames().isEmpty());
+        }
+
+        @Test
+        void testSendDirtyGamesSelectiveNotVisible() {
+            playerTracker.stageUpdate(
+                    new GameInfoWithFilter(createGameInfo(1), (playerId, _) -> playerId != PLAYER_ID));
+
+            playerTracker.sendDirtyGames();
+
+            verifyNoInteractions(outboundEmitter);
+            assertTrue(playerTracker.getDirtyGames().isEmpty());
+        }
+
+        @Test
+        void testSendDirtyGamesSelectiveUsesPlayerRating() {
+            GameInfo visibleGame = createGameInfo(1);
+            GameInfo hiddenGame = createGameInfo(2);
+            playerTracker.stageUpdate(new GameInfoWithFilter(visibleGame, (_, ratingFunction) -> ratingFunction.apply(
+                    LEADERBOARD).map(rating -> rating.mean() >= LEADERBOARD_MEAN).orElse(false)));
+            playerTracker.stageUpdate(new GameInfoWithFilter(hiddenGame, (_, ratingFunction) -> ratingFunction.apply(
+                    LEADERBOARD).map(rating -> rating.mean() > LEADERBOARD_MEAN).orElse(false)));
+
+            playerTracker.sendDirtyGames();
+
+            verify(outboundEmitter).send(
+                    OutboundGameMessage.forPlayer(PLAYER_ID, new GameMessage.GameInfoList(Set.of(visibleGame))));
+            verifyNoMoreInteractions(outboundEmitter);
+        }
+
+        @Test
+        void testSendDirtyGamesMixedFilters() {
+            GameInfo publicGame = createGameInfo(1);
+            GameInfo selectiveGame = createGameInfo(2);
+            playerTracker.stageUpdate(new GameInfoWithFilter(publicGame, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerTracker.stageUpdate(new GameInfoWithFilter(selectiveGame, (playerId, _) -> playerId == PLAYER_ID));
+            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(3), PlayerGameFilter.VISIBLE_TO_NONE));
+
+            playerTracker.sendDirtyGames();
+
+            verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(publicGame))));
+            verify(outboundEmitter).send(
+                    OutboundGameMessage.forPlayer(PLAYER_ID, new GameMessage.GameInfoList(Set.of(selectiveGame))));
+            verifyNoMoreInteractions(outboundEmitter);
+            assertTrue(playerTracker.getDirtyGames().isEmpty());
+        }
+
+        @Test
+        void testSendDirtyGamesOnlyLatestUpdateSent() {
+            GameInfo latestGame = createGameInfo(1, "Updated");
+            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_ALL));
+            playerTracker.stageUpdate(new GameInfoWithFilter(latestGame, PlayerGameFilter.VISIBLE_TO_ALL));
+
+            playerTracker.sendDirtyGames();
+
+            verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(latestGame))));
+            verifyNoMoreInteractions(outboundEmitter);
+        }
+
+        @Test
+        void testSendDirtyGamesClearsSentGames() {
+            GameInfo gameInfo = createGameInfo(1);
+            playerTracker.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
+
+            playerTracker.sendDirtyGames();
+            playerTracker.sendDirtyGames();
+
+            verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(gameInfo))));
+            verifyNoMoreInteractions(outboundEmitter);
         }
     }
 

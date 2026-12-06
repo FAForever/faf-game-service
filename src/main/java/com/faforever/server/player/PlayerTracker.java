@@ -268,7 +268,9 @@ public class PlayerTracker {
             }
         });
 
-        outboundEmitter.send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(visibleToAll)));
+        if (!visibleToAll.isEmpty()) {
+            outboundEmitter.send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(visibleToAll)));
+        }
 
         playerIdMap.values().forEach(player -> {
             Set<GameInfo> visibleGames = visibleToSome.stream()

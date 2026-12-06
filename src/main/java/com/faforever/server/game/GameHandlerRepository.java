@@ -81,7 +81,7 @@ interface GameHandlerRepository {
                                  Collection<TeamResult> teamResults) {
         updateGameEndStats(gameId, endInstant, gameValidity);
         teamResults.stream()
-                   .map(TeamResult::teamMemberResults)
+                   .map(TeamResult::armyResultsMap)
                    .map(Map::entrySet)
                    .flatMap(Collection::stream)
                    .forEach(armyResultEntry -> {

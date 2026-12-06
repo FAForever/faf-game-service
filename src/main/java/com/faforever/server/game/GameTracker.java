@@ -2,7 +2,7 @@ package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
-import com.faforever.server.game.dto.LaunchDetails;
+import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.service.InboundGPGMessage;
@@ -89,14 +89,15 @@ public class GameTracker {
 
         GameHandler gameHandler = createNewGame(title, mapName, gameDetails);
 
-        LaunchDetails launchDetails = new LaunchDetails(sessionId, gameDetails.host(), Map.of(), null, null, null,
-                                                        null);
-        launch(gameHandler, launchDetails);
+        PlayerLaunchDetails playerLaunchDetails = new PlayerLaunchDetails(sessionId, gameDetails.host(), Map.of(), null,
+                                                                          null, null,
+                                                                          null);
+        launch(gameHandler, playerLaunchDetails);
     }
 
-    private void launch(GameHandler gameHandler, LaunchDetails launchDetails) {
-        playerGameHandlerMap.put(launchDetails.player().id(), gameHandler);
-        gameHandler.launch(launchDetails);
+    private void launch(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails) {
+        playerGameHandlerMap.put(playerLaunchDetails.player().id(), gameHandler);
+        gameHandler.launch(playerLaunchDetails);
     }
 
     private GameHandler createNewGame(String title, String mapName, GameDetails gameDetails) {
@@ -135,7 +136,7 @@ public class GameTracker {
             return;
         }
 
-        launch(gameHandler, new LaunchDetails(sessionId, player, Map.of(), null, null, null, null));
+        launch(gameHandler, new PlayerLaunchDetails(sessionId, player, Map.of(), null, null, null, null));
     }
 
     int nextGameId() {

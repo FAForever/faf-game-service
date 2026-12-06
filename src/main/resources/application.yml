@@ -41,6 +41,8 @@ rabbitmq-virtual-host: ${RABBITMQ_VHOST:/faf-core}
 faf:
   instance-id: ${HOSTNAME:local}
   minimum-database-version: 143
+  lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
+  client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
 
 mp:
   messaging:
@@ -48,30 +50,33 @@ mp:
       lobby-outbound:
         connector: smallrye-rabbitmq
         exchange:
-          name: lobby-message-outbound
+          name: ${faf.client-exchange}
+        default-routing-key: outbound
       lobby-schema-registration:
         connector: smallrye-rabbitmq
         exchange:
-          name: lobby-schema-register
+          name: ${faf.lobby-exchange}
+        default-routing-key: schema.update
       player-session-request:
         connector: smallrye-rabbitmq
         exchange:
-          name: lobby-session-request
+          name: ${faf.lobby-exchange}
+        default-routing-key: request.player.session
       game-results-create:
         connector: smallrye-rabbitmq
         exchange:
-          name: faf-lobby
+          name: ${faf.lobby-exchange}
         default-routing-key: success.gameResults.create
       game-launch-create:
         connector: smallrye-rabbitmq
         exchange:
-          name: faf-lobby
+          name: ${faf.lobby-exchange}
         default-routing-key: success.gameLaunch.create
       game-launch-fail:
         connector: smallrye-rabbitmq
         exchange:
-          name: faf-lobby
-        default-routing-key: success.gameLaunch.error
+          name: ${faf.lobby-exchange}
+        default-routing-key: error.gameLaunch.create
     incoming:
       game-inbound:
         connector: smallrye-rabbitmq
@@ -80,8 +85,8 @@ mp:
           exclusive: true
           auto-delete: true
         exchange:
-          name: lobby-message-inbound
-        routing-keys: lobby.game.#
+          name: ${faf.client-exchange}
+        routing-keys: inbound.faf.game.#
       gpg-inbound:
         connector: smallrye-rabbitmq
         queue:
@@ -89,8 +94,8 @@ mp:
           exclusive: true
           auto-delete: true
         exchange:
-          name: lobby-message-inbound
-        routing-keys: gpg.#
+          name: ${faf.client-exchange}
+        routing-keys: inbound.gpg.#
       player-session-state:
         connector: smallrye-rabbitmq
         queue:
@@ -98,16 +103,18 @@ mp:
           exclusive: true
           auto-delete: true
         exchange:
-          name: lobby-session-state
+          name: ${faf.lobby-exchange}
           durable: true
+        routing-keys: player.session.update
       lobby-schema-request:
         connector: smallrye-rabbitmq
         exchange:
-          name: lobby-schema-request
+          name: ${faf.lobby-exchange}
         queue:
           name: game.schema.request.${faf.instance-id}
           exclusive: true
           auto-delete: true
+        routing-keys: request.schema.#
 
 "%test":
   quarkus:

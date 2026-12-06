@@ -4,8 +4,8 @@ import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GameLaunchStats;
 import com.faforever.server.game.dto.GamePlayer;
-import com.faforever.server.game.dto.LaunchDetails;
 import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.RatingRange;
 import com.faforever.server.game.dto.TeamResult;
 import com.faforever.server.game.dto.Visibility;
@@ -219,12 +219,12 @@ class GameHandler {
         this.gameSettingsHandler.setMapName(mapName);
     }
 
-    void launch(LaunchDetails launchDetails) {
+    void launch(PlayerLaunchDetails playerLaunchDetails) {
         if (details == null || gameId == null) {
             throw new IllegalStateException("Game details not set");
         }
 
-        LOG.debug("Sending launch response with details {}", launchDetails);
+        LOG.debug("Sending launch response with details {}", playerLaunchDetails);
 
         LobbyMode lobbyMode = details.gameType() instanceof GameType.Requested ?
                               LobbyMode.DEFAULT_LOBBY :
@@ -238,15 +238,15 @@ class GameHandler {
                                                                                                details.leaderboard()
                                                                                                       .technicalName(),
                                                                                                gameSettingsHandler.getMapFolderName(),
-                                                                                               launchDetails.mapPosition(),
-                                                                                               launchDetails.expectedPlayers(),
-                                                                                               launchDetails.gameOptions(),
-                                                                                               launchDetails.team(),
-                                                                                               launchDetails.faction());
+                                                                                               playerLaunchDetails.mapPosition(),
+                                                                                               playerLaunchDetails.expectedPlayers(),
+                                                                                               playerLaunchDetails.gameOptions(),
+                                                                                               playerLaunchDetails.team(),
+                                                                                               playerLaunchDetails.faction());
 
 
-        long sessionId = launchDetails.sessionId();
-        GamePlayer player = launchDetails.player();
+        long sessionId = playerLaunchDetails.sessionId();
+        GamePlayer player = playerLaunchDetails.player();
         playerIdMap.put(player.id(), new PlayerDetails(player, sessionId, PlayerState.CONNECTING));
 
         lobbyEmitter.send(OutboundGameMessage.forSession(sessionId, gameLaunchResponse));

@@ -5,7 +5,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Map;
 
-public record LaunchDetails(
+public record PlayerLaunchDetails(
         long sessionId,
         GamePlayer player,
         Map<String, String> gameOptions,

@@ -46,7 +46,7 @@ public class GameTracker {
 
     private final MultiGauge gameMultiGauge;
 
-    private final Map<Integer, GameHandler> playerGameHandlerMap;
+    private final Map<Integer, PlayerGameState> playerGameStateMap = new ConcurrentHashMap<>();
     private final Map<Integer, GameHandler> gameIdMap = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
 
@@ -56,8 +56,11 @@ public class GameTracker {
         this.outboundEmitter = outboundEmitter;
         this.gameTrackerRepository = gameTrackerRepository;
         this.gameHandlerInstance = gameHandlerInstance;
-        this.playerGameHandlerMap = meterRegistry.gaugeMapSize("faf.player.game", List.of(), new ConcurrentHashMap<>());
         this.gameMultiGauge = MultiGauge.builder("faf.games.active").register(meterRegistry);
+        meterRegistry.gauge("faf.player.game", playerGameStateMap, stateMap -> stateMap.values()
+                                                                                       .stream()
+                                                                                       .filter(playerGameState -> playerGameState instanceof PlayerGameState.Playing)
+                                                                                       .count());
     }
 
     @PostConstruct
@@ -98,8 +101,8 @@ public class GameTracker {
 
     @Incoming("gpg-inbound")
     void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
-        GameHandler gameHandler = playerGameHandlerMap.get(message.playerId());
-        if (gameHandler == null) {
+        PlayerGameState playerGameState = playerGameStateMap.get(message.playerId());
+        if (!(playerGameState instanceof PlayerGameState.Playing(GameHandler gameHandler))) {
             LOG.warn("Received message from player not in a game: {}", message);
             return;
         }
@@ -108,8 +111,8 @@ public class GameTracker {
     }
 
     public void onSessionGone(long sessionId, int playerId) {
-        GameHandler gameHandler = playerGameHandlerMap.get(playerId);
-        if (gameHandler == null) {
+        PlayerGameState playerGameState = playerGameStateMap.remove(playerId);
+        if (!(playerGameState instanceof PlayerGameState.Playing(GameHandler gameHandler))) {
             LOG.debug("Disconnected player not in game");
             return;
         }
@@ -127,9 +130,9 @@ public class GameTracker {
 
     @Counted(value = "faf.games.action", extraTags = {"type", "host"})
     void hostGame(long sessionId, String title, String mapName, GameDetails gameDetails) {
-        GameHandler existingHostGame = playerGameHandlerMap.get(gameDetails.host().id());
-        if (existingHostGame != null) {
-            throw new IllegalStateException("Host already in game with id %d".formatted(existingHostGame.getGameId()));
+        PlayerGameState existingHostState = playerGameStateMap.get(gameDetails.host().id());
+        if (existingHostState instanceof PlayerGameState.Playing(GameHandler gameHandler)) {
+            throw new IllegalStateException("Host already in game with id %d".formatted(gameHandler.getGameId()));
         }
 
         GameHandler gameHandler = createNewGame(title, mapName, gameDetails);
@@ -140,7 +143,7 @@ public class GameTracker {
     }
 
     private void launch(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails) {
-        playerGameHandlerMap.put(playerLaunchDetails.player().id(), gameHandler);
+        playerGameStateMap.put(playerLaunchDetails.player().id(), new PlayerGameState.Playing(gameHandler));
         gameHandler.launch(playerLaunchDetails);
     }
 
@@ -189,7 +192,7 @@ public class GameTracker {
     }
 
     void removeConnectionToGame(int playerId, GameHandler gameHandler) {
-        playerGameHandlerMap.remove(playerId, gameHandler);
+        playerGameStateMap.remove(playerId, new PlayerGameState.Playing(gameHandler));
     }
 
     void removeGame(GameHandler gameHandler) {
@@ -209,14 +212,26 @@ public class GameTracker {
             return;
         }
 
-        if (gameHandler != playerGameHandlerMap.get(playerId)) {
+        PlayerGameState playerGameState = playerGameStateMap.get(playerId);
+        if (playerGameState instanceof PlayerGameState.Playing(GameHandler playerGameHandler) &&
+            gameHandler != playerGameHandler) {
             LOG.warn("Trying to restore connection to game that the player is not part of");
             return;
         }
 
         if (gameHandler.updatePlayerSession(playerId, sessionId)) {
-            playerGameHandlerMap.put(playerId, gameHandler);
+            playerGameStateMap.put(playerId, new PlayerGameState.Playing(gameHandler));
         }
+    }
+
+    Map<Integer, PlayerGameState> getPlayerGameStateMap() {
+        return Map.copyOf(playerGameStateMap);
+    }
+
+    sealed interface PlayerGameState {
+
+        record Playing(GameHandler gameHandler) implements PlayerGameState {}
+
     }
 
     private record GameGaugeTags(
@@ -224,5 +239,4 @@ public class GameTracker {
             String featuredMod,
             String leaderboard
     ) {}
-
 }

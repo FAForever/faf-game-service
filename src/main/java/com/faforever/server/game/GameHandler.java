@@ -200,7 +200,7 @@ class GameHandler {
             playerIds.stream()
                      .map(playerIdMap::get)
                      .filter(Objects::nonNull)
-                     .filter(playerDetails -> playerDetails.getState() == PlayerState.CONNECTED)
+                     .filter(playerDetails -> playerDetails.getState() == PlayerConnectionState.CONNECTED)
                      .map(PlayerDetails::getPlayer)
                      .forEach(player -> {
                          teamPlayerNames.add(player.name());
@@ -278,10 +278,10 @@ class GameHandler {
 
         long sessionId = playerLaunchDetails.sessionId();
         GamePlayer player = playerLaunchDetails.player();
-        playerIdMap.put(player.id(), new PlayerDetails(player, sessionId, PlayerState.CONNECTING));
+        playerIdMap.put(player.id(), new PlayerDetails(player, sessionId, PlayerConnectionState.CONNECTING));
         playerTimeoutMap.put(player.id(), scheduledExecutorService.schedule(() -> {
             PlayerDetails playerDetails = playerIdMap.get(player.id());
-            if (playerDetails != null && playerDetails.getState() == PlayerState.CONNECTING) {
+            if (playerDetails != null && playerDetails.getState() == PlayerConnectionState.CONNECTING) {
                 removePlayer(player.id());
             }
         }, 2, TimeUnit.MINUTES));
@@ -296,7 +296,7 @@ class GameHandler {
             return false;
         }
 
-        if (playerDetails.getState() != PlayerState.DISCONNECTED) {
+        if (playerDetails.getState() != PlayerConnectionState.DISCONNECTED) {
             LOG.warn("Trying to update session for player that was not disconnected from the game service");
             return false;
         }
@@ -306,7 +306,7 @@ class GameHandler {
         }
 
         playerDetails.setSessionId(sessionId);
-        playerDetails.setState(PlayerState.CONNECTED);
+        playerDetails.setState(PlayerConnectionState.CONNECTED);
         return true;
     }
 
@@ -321,10 +321,10 @@ class GameHandler {
             return;
         }
 
-        if (playerDetails.getState() == PlayerState.ENDED) {
+        if (playerDetails.getState() == PlayerConnectionState.ENDED) {
             playerIdMap.remove(playerId);
         } else {
-            playerDetails.setState(PlayerState.DISCONNECTED);
+            playerDetails.setState(PlayerConnectionState.DISCONNECTED);
         }
     }
 
@@ -387,7 +387,7 @@ class GameHandler {
             case GPGMessage.Desync _ -> desyncs.increment();
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
             case GPGMessage.GameEnded _ -> {
-                player.setState(PlayerState.ENDED);
+                player.setState(PlayerConnectionState.ENDED);
                 endIfFinished();
             }
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
@@ -412,7 +412,7 @@ class GameHandler {
                         if (timeoutFuture != null) {
                             timeoutFuture.cancel(false);
                         }
-                        player.setState(PlayerState.CONNECTED);
+                        player.setState(PlayerConnectionState.CONNECTED);
                         markDirty();
                     }
                     case GPGMessage.GameState.Value.Known.LAUNCHING -> {
@@ -520,7 +520,7 @@ class GameHandler {
                                                                                    playerDetails.getPlayer().id(),
                                                                                    true)));
         playerIdMap.forEach((peerId, peerDetails) -> {
-            if (peerId == hostDetails.getPlayer().id() || peerDetails.getState() != PlayerState.CONNECTED) {
+            if (peerId == hostDetails.getPlayer().id() || peerDetails.getState() != PlayerConnectionState.CONNECTED) {
                 return;
             }
 
@@ -569,7 +569,8 @@ class GameHandler {
             return;
         }
 
-        if (playerIdMap.values().stream().map(PlayerDetails::getState).anyMatch(PlayerState.DISCONNECTED::equals)) {
+        if (playerIdMap.values().stream().map(PlayerDetails::getState).anyMatch(
+                PlayerConnectionState.DISCONNECTED::equals)) {
             endTask = scheduledExecutorService.schedule(this::closeGame, 5, TimeUnit.MINUTES);
             return;
         }
@@ -585,7 +586,7 @@ class GameHandler {
             gameSettingsHandler.removePlayer(playerId);
             playerIdMap.values()
                        .stream()
-                       .filter(playerDetails -> playerDetails.getState() == PlayerState.CONNECTED)
+                       .filter(playerDetails -> playerDetails.getState() == PlayerConnectionState.CONNECTED)
                        .forEach(playerDetails -> gpgEmitter.send(
                                OutboundGPGMessage.forSession(playerDetails.getSessionId(),
                                                              new GPGMessage.DisconnectFromPeer(playerId))));
@@ -675,9 +676,10 @@ class GameHandler {
         }
         if (state == State.LOBBY) {
             PlayerDetails hostDetails = playerIdMap.get(details.host().id());
-            return hostDetails != null && hostDetails.getState() != PlayerState.ENDED;
+            return hostDetails != null && hostDetails.getState() != PlayerConnectionState.ENDED;
         } else {
-            Set<PlayerState> notConnectedStates = Set.of(PlayerState.DISCONNECTED, PlayerState.ENDED);
+            Set<PlayerConnectionState> notConnectedStates = Set.of(PlayerConnectionState.DISCONNECTED,
+                                                                   PlayerConnectionState.ENDED);
             return !playerIdMap.values().stream().map(PlayerDetails::getState).allMatch(notConnectedStates::contains);
         }
     }
@@ -695,7 +697,7 @@ class GameHandler {
         INITIALIZING, LOBBY, LIVE, ENDED
     }
 
-    private enum PlayerState {
+    private enum PlayerConnectionState {
         CONNECTING, CONNECTED, ENDED, DISCONNECTED
     }
 
@@ -706,6 +708,6 @@ class GameHandler {
         private final GamePlayer player;
 
         private long sessionId;
-        private PlayerState state;
+        private PlayerConnectionState state;
     }
 }

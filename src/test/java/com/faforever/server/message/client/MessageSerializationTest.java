@@ -86,7 +86,8 @@ class MessageSerializationTest {
     @Test
     void serializeGameLaunchResponse() throws JSONException {
         String json = serializeGameServer(
-                new GameMessage.GameLaunchResponse(7, "Test Game", "faf", LobbyMode.AUTO_LOBBY, new GameType.Requested("matchmaker"),
+                new GameMessage.GameLaunchResponse(7, "Test Game", "faf", LobbyMode.AUTO_LOBBY,
+                                                   new GameType.ServiceControlled("matchmaker"),
                                                    "ladder_1v1", "scmp_007", 2, 2, Map.of("Share", "ShareUntilDeath"),
                                                    1, Faction.CYBRAN));
 
@@ -113,7 +114,8 @@ class MessageSerializationTest {
     @Test
     void serializeGameLaunchResponseWithNulls() throws JSONException {
         String json = serializeGameServer(
-                new GameMessage.GameLaunchResponse(7, "Test Game", "faf", LobbyMode.DEFAULT_LOBBY, GameType.Hosted.CUSTOM,
+                new GameMessage.GameLaunchResponse(7, "Test Game", "faf", LobbyMode.DEFAULT_LOBBY,
+                                                   GameType.PlayerControlled.CUSTOM,
                                                    "global", "scmp_007", null, null, Map.of(), null, null));
 
         JSONAssert.assertEquals("""
@@ -138,7 +140,8 @@ class MessageSerializationTest {
 
     @Test
     void serializeGameInfoList() throws JSONException {
-        GameInfo gameInfo = new GameInfo(5, "Test Game", "host", GameType.Hosted.CUSTOM, 8, 3, GameVisibility.PRIVATE, true,
+        GameInfo gameInfo = new GameInfo(5, "Test Game", "host", GameType.PlayerControlled.CUSTOM, 8, 3,
+                                         GameVisibility.PRIVATE, true,
                                          GameStatus.OPEN, "faf", "global", Map.of("uid-1", "Some Mod"), "scmp_007",
                                          OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0, ZoneOffset.UTC).toInstant(),
                                          1767323045L, 800, 1200, true, Map.of(1, Set.of("test")),

@@ -28,7 +28,7 @@ quarkus:
       "leaderboard":
         maximum-size: 8
       "featured-mod":
-        maximum-size: 8
+        maximum-size: 16
       "player":
         maximum-size: 256
 
@@ -44,6 +44,14 @@ faf:
   lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
   client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
 
+smallrye:
+  messaging:
+    observation:
+      enabled: true
+    metrics:
+      micrometer:
+        enabled: true
+
 mp:
   messaging:
     outgoing:
@@ -51,32 +59,43 @@ mp:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.client-exchange}
+          durable: true
         default-routing-key: outbound
       lobby-schema-registration:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
+          durable: true
         default-routing-key: schema.update
       player-session-request:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
+          durable: true
         default-routing-key: request.player.session
       game-results-create:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
+          durable: true
         default-routing-key: success.gameResults.create
       game-launch-create:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
-        default-routing-key: success.gameLaunch.update
+          durable: true
+        default-routing-key: gameLaunch.success
       game-launch-fail:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
-        default-routing-key: failure.gameLaunch.update
+          durable: true
+        default-routing-key: gameLaunch.failure
+      game-launch-response:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${faf.lobby-exchange}
+          durable: true
     incoming:
       game-inbound:
         connector: smallrye-rabbitmq
@@ -86,6 +105,7 @@ mp:
           auto-delete: true
         exchange:
           name: ${faf.client-exchange}
+          durable: true
         routing-keys: inbound.faf.game.#
       gpg-inbound:
         connector: smallrye-rabbitmq
@@ -95,6 +115,7 @@ mp:
           auto-delete: true
         exchange:
           name: ${faf.client-exchange}
+          durable: true
         routing-keys: inbound.gpg.#
       player-session-state:
         connector: smallrye-rabbitmq
@@ -110,11 +131,22 @@ mp:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
+          durable: true
         queue:
           name: game.schema.request.${faf.instance-id}
           exclusive: true
           auto-delete: true
         routing-keys: request.schema.#
+      game-launch-request:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${faf.lobby-exchange}
+          durable: true
+        queue:
+          name: game.launch.request.${faf.instance-id}
+          exclusive: true
+          auto-delete: true
+        routing-keys: request.game.launch.#
 
 "%test":
   quarkus:

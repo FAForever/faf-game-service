@@ -131,7 +131,7 @@ public class PlayerTracker {
     }
 
     private Player registerPlayerSession(long sessionId, int playerId, Duration secondsToExpiry) {
-        LOG.debug("Registering session");
+        LOG.trace("Registering session");
         SessionDetails sessionDetails = sessionMap.computeIfAbsent(sessionId, _ -> new SessionDetails(playerId,
                                                                                                       instantSource.instant()
                                                                                                                    .plus(secondsToExpiry)));

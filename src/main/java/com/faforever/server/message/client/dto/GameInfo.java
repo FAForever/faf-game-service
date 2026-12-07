@@ -19,16 +19,25 @@ public record GameInfo(
         boolean passwordProtected,
         GameStatus state,
         String featuredMod,
-        @JsonProperty("rating_type") String leaderboard,
+        @JsonProperty("rating_type")
+        String leaderboard,
         Map<String, String> simMods,
-        @JsonProperty("mapname") String mapName,
-        @Nullable Instant hostedAt,
-        @Nullable Long launchedAt,
-        @Nullable Integer ratingMin,
-        @Nullable Integer ratingMax,
+        @JsonProperty("mapname")
+        String mapName,
+        @Nullable
+        Instant hostedAt,
+        @Nullable
+        Long launchedAt,
+        @Nullable
+        Integer ratingMin,
+        @Nullable
+        Integer ratingMax,
         boolean enforceRatingRange,
-        @JsonProperty("teams") Map<Integer, Set<String>> teamPlayers,
-        @JsonProperty("teams_ids") Set<Team> teams
+        @Deprecated
+        @JsonProperty("teams")
+        Map<Integer, Set<String>> teamPlayers,
+        @JsonProperty("teams_ids")
+        Set<Team> teams
 ) {
 
     // GameInfoList is technically recursive and the client expects the inner elements to have the command

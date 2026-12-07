@@ -10,7 +10,7 @@ public sealed interface GameType {
 
     String type();
 
-    enum Hosted implements GameType {
+    enum PlayerControlled implements GameType {
         @JsonProperty("custom") CUSTOM,
         @JsonProperty("coop") COOP;
 
@@ -20,16 +20,16 @@ public sealed interface GameType {
         }
     }
 
-    record Requested(
+    record ServiceControlled(
             @JsonValue String type
     ) implements GameType {}
 
     @JsonCreator
     static GameType of(String value) {
         return switch (value.toLowerCase(Locale.ROOT)) {
-            case "custom" -> Hosted.CUSTOM;
-            case "coop" -> Hosted.COOP;
-            case String type -> new Requested(type);
+            case "custom" -> PlayerControlled.CUSTOM;
+            case "coop" -> PlayerControlled.COOP;
+            case String type -> new ServiceControlled(type);
         };
     }
 }

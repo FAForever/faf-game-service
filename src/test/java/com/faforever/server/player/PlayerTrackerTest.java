@@ -83,7 +83,7 @@ class PlayerTrackerTest {
     }
 
     private static GameInfo createGameInfo(int uid, String title) {
-        return new GameInfo(uid, title, "host", GameType.Hosted.CUSTOM, 8, 1, GameVisibility.PUBLIC, false,
+        return new GameInfo(uid, title, "host", GameType.PlayerControlled.CUSTOM, 8, 1, GameVisibility.PUBLIC, false,
                             GameStatus.OPEN, "faf", LEADERBOARD.technicalName(), Map.of(), "scmp_007", INSTANT, null,
                             null, null, false, Map.of(), Set.of());
     }

@@ -11,6 +11,7 @@ import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.InboundGameMessage;
 import jakarta.enterprise.context.ApplicationScoped;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 
@@ -18,16 +19,13 @@ import java.nio.charset.StandardCharsets;
 
 @Slf4j
 @ApplicationScoped
+@RequiredArgsConstructor
 public class GameMessageHandler {
 
     private final GameTracker gameTracker;
 
     private final GameMessageHandlerRepository gameMessageHandlerRepository;
-
-    GameMessageHandler(GameTracker gameTracker, GameMessageHandlerRepository gameMessageHandlerRepository) {
-        this.gameTracker = gameTracker;
-        this.gameMessageHandlerRepository = gameMessageHandlerRepository;
-    }
+    private final GameDetailsRepository gameDetailsRepository;
 
     @Incoming("game-inbound")
     public void handleRequest(InboundGameMessage<GameMessage.Client> request) {
@@ -49,11 +47,6 @@ public class GameMessageHandler {
 
         if (!StandardCharsets.US_ASCII.newEncoder().canEncode(title)) {
             throw new IllegalStateException("Title must contain only ascii characters");
-        }
-
-        GamePlayer host = gameMessageHandlerRepository.loadPlayer(playerId);
-        if (host == null) {
-            throw new IllegalStateException("Unknown player id");
         }
 
         String featuredModTechnicalName = hostMessage.featuredMod();
@@ -82,19 +75,25 @@ public class GameMessageHandler {
         };
 
 
-        Leaderboard leaderboard = gameMessageHandlerRepository.loadLeaderboard("global");
+        Leaderboard leaderboard = gameDetailsRepository.loadLeaderboard(1);
         if (leaderboard == null) {
-            throw new IllegalStateException("Unknown leaderboard global");
+            throw new IllegalStateException("Unknown leaderboard id 1");
+        }
+
+        GamePlayer host = gameDetailsRepository.loadPlayer(playerId);
+        if (host == null) {
+            throw new IllegalStateException("Unknown player id");
         }
 
         gameTracker.hostGame(sessionId, title, mapName,
-                             new GameDetails(visibility, hostMessage.password(), leaderboard, GameType.Hosted.CUSTOM,
+                             new GameDetails(visibility, hostMessage.password(), leaderboard,
+                                             GameType.PlayerControlled.CUSTOM,
                                              featuredMod, host,
                                              new RatingRange(enforceRatingRange, ratingMin, ratingMax)));
     }
 
     private void joinGame(long sessionId, int playerId, GameMessage.JoinGameRequest joinMessage) {
-        GamePlayer player = gameMessageHandlerRepository.loadPlayer(playerId);
+        GamePlayer player = gameDetailsRepository.loadPlayer(playerId);
         if (player == null) {
             throw new IllegalStateException("Unknown player id");
         }

@@ -39,7 +39,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -82,27 +82,30 @@ class GameTrackerTest {
     @InjectMock
     private GameTrackerRepository gameTrackerRepository;
     @InjectMock
+    private GameDetailsRepository gameDetailsRepository;
+    @InjectMock
     private Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
 
     @BeforeEach
     void setUp() {
-        when(gameTrackerRepository.findMaxGameId()).thenReturn(MAX_GAME_ID);
+        when(gameTrackerRepository.findMaxGameId()).thenReturn(Optional.of(MAX_GAME_ID));
     }
 
     private static GameDetails createGameDetails(GamePlayer host) {
         return new GameDetails(new Visibility.Public(Set.of()), null, new Leaderboard(1, "global"),
-                               GameType.Hosted.CUSTOM, new FeaturedMod(1, "faf"), host,
+                               GameType.PlayerControlled.CUSTOM, new FeaturedMod(1, "faf"), host,
                                new RatingRange(false, null, null));
     }
 
     private static GameInfo createGameInfo(int uid) {
-        return new GameInfo(uid, "Game " + uid, HOST.name(), GameType.Hosted.CUSTOM, 8, 1, GameVisibility.PUBLIC,
+        return new GameInfo(uid, "Game " + uid, HOST.name(), GameType.PlayerControlled.CUSTOM, 8, 1,
+                            GameVisibility.PUBLIC,
                             false, GameStatus.OPEN, "faf", "global", Map.of(), MAP_NAME, Instant.EPOCH, null, null,
                             null, false, Map.of(), Set.of());
     }
 
     private static PlayerLaunchDetails launchDetails(long sessionId, GamePlayer player) {
-        return new PlayerLaunchDetails(sessionId, player, Map.of(), null, null, null, null);
+        return new PlayerLaunchDetails.Manual(sessionId, player);
     }
 
     private static InboundGPGMessage<GPGMessage.Client> gpgMessage(int playerId) {
@@ -178,7 +181,7 @@ class GameTrackerTest {
         void setUp() {
             gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST));
             gameHandler = gameHandlerFactory.getLastCreated();
-            gameId = Objects.requireNonNull(gameHandler.getGameId());
+            gameId = gameHandler.getGameId();
         }
 
         private void allowJoin(@Nullable String password) {
@@ -278,6 +281,7 @@ class GameTrackerTest {
         void testOnSessionGoneMarksPlayerDisconnected() {
             gameTracker.onSessionGone(HOST_SESSION_ID, HOST.id());
 
+            verify(gameDetailsRepository).evictPlayerFromCache(HOST.id());
             verify(gameHandler).markPlayerDisconnected(HOST_SESSION_ID, HOST.id());
             assertEquals(Map.of(), gameTracker.getPlayerGameStateMap());
         }
@@ -286,6 +290,7 @@ class GameTrackerTest {
         void testOnSessionGonePlayerNotInGame() {
             gameTracker.onSessionGone(PLAYER_SESSION_ID, PLAYER.id());
 
+            verify(gameDetailsRepository).evictPlayerFromCache(PLAYER.id());
             verify(gameHandler, never()).markPlayerDisconnected(anyLong(), anyInt());
         }
 

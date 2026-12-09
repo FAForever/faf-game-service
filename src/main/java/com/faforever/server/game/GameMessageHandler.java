@@ -89,7 +89,8 @@ public class GameMessageHandler {
                              new GameDetails(visibility, hostMessage.password(), leaderboard,
                                              GameType.PlayerControlled.CUSTOM,
                                              featuredMod, host,
-                                             new RatingRange(enforceRatingRange, ratingMin, ratingMax)));
+                                             new RatingRange(enforceRatingRange, ratingMin, ratingMax)),
+                             hostMessage.requestId());
     }
 
     private void joinGame(long sessionId, int playerId, GameMessage.JoinGameRequest joinMessage) {
@@ -98,7 +99,7 @@ public class GameMessageHandler {
             throw new IllegalStateException("Unknown player id");
         }
 
-        gameTracker.joinGame(sessionId, player, joinMessage.gameId(), joinMessage.password());
+        gameTracker.joinGame(sessionId, player, joinMessage.gameId(), joinMessage.password(), joinMessage.requestId());
     }
 
     private void restoreGameSession(long sessionId, int playerId,

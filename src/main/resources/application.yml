@@ -72,7 +72,7 @@ mp:
         exchange:
           name: ${faf.lobby-exchange}
           durable: true
-        default-routing-key: request.player.session
+        default-routing-key: player.session.request
       game-results-create:
         connector: smallrye-rabbitmq
         exchange:
@@ -92,6 +92,11 @@ mp:
           durable: true
         default-routing-key: gameLaunch.failure
       game-launch-response:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${faf.lobby-exchange}
+          durable: true
+      player-lock-response:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
@@ -136,7 +141,7 @@ mp:
           name: game.schema.request.${faf.instance-id}
           exclusive: true
           auto-delete: true
-        routing-keys: request.schema.#
+        routing-keys: schema.request
       game-launch-request:
         connector: smallrye-rabbitmq
         exchange:
@@ -146,7 +151,17 @@ mp:
           name: game.launch.request.${faf.instance-id}
           exclusive: true
           auto-delete: true
-        routing-keys: request.game.launch.#
+        routing-keys: game.launch.request
+      player-lock-request:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${faf.lobby-exchange}
+          durable: true
+        queue:
+          name: game.player.lock.request.${faf.instance-id}
+          exclusive: true
+          auto-delete: true
+        routing-keys: player.lock.request
 
 "%test":
   quarkus:

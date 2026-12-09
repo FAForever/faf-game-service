@@ -50,7 +50,6 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.empty;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -127,7 +126,7 @@ class GameTrackerTest {
     void testHostGame() {
         GameDetails gameDetails = createGameDetails(HOST);
 
-        gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, gameDetails);
+        gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, gameDetails, "");
 
         GameHandler gameHandler = gameHandlerFactory.getLastCreated();
         verify(gameHandler).initializeDetails(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails);
@@ -137,9 +136,9 @@ class GameTrackerTest {
 
     @Test
     void testHostGameAssignsIncreasingGameIds() {
-        gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST));
+        gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST), "");
         GameHandler hostHandler = gameHandlerFactory.getLastCreated();
-        gameTracker.hostGame(PLAYER_SESSION_ID, TITLE, MAP_NAME, createGameDetails(PLAYER));
+        gameTracker.hostGame(PLAYER_SESSION_ID, TITLE, MAP_NAME, createGameDetails(PLAYER), "");
         GameHandler playerHandler = gameHandlerFactory.getLastCreated();
 
         verify(hostHandler).initializeDetails(MAX_GAME_ID + 1, TITLE, MAP_NAME, createGameDetails(HOST));
@@ -152,7 +151,7 @@ class GameTrackerTest {
     void testJoinGameNoSuchGame() {
         int gameId = MAX_GAME_ID + 1;
 
-        gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null);
+        gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null, "");
 
         verify(outboundEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
                                                                     new GameMessage.GameJoinFailed("host_left_game",
@@ -179,7 +178,7 @@ class GameTrackerTest {
 
         @BeforeEach
         void setUp() {
-            gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST));
+            gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST), "");
             gameHandler = gameHandlerFactory.getLastCreated();
             gameId = gameHandler.getGameId();
         }
@@ -191,9 +190,8 @@ class GameTrackerTest {
         }
 
         @Test
-        void testHostGameWhileAlreadyInGameThrows() {
-            assertThrows(IllegalStateException.class,
-                         () -> gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST)));
+        void testHostGameWhileAlreadyInGameDoesNotCreateSecondGame() {
+            gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST), "");
 
             assertEquals(1, gameHandlerFactory.getCreatedCount());
         }
@@ -202,7 +200,7 @@ class GameTrackerTest {
         void testJoinGame() {
             allowJoin(PASSWORD);
 
-            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, PASSWORD);
+            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, PASSWORD, "");
 
             verify(gameHandler).launch(launchDetails(PLAYER_SESSION_ID, PLAYER));
             verifyNoInteractions(outboundEmitter);
@@ -214,7 +212,7 @@ class GameTrackerTest {
         void testJoinGameNotJoinable() {
             when(gameHandler.isJoinable()).thenReturn(false);
 
-            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null);
+            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null, "");
 
             verify(outboundEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
                                                                         new GameMessage.GameJoinFailed(
@@ -227,7 +225,7 @@ class GameTrackerTest {
             when(gameHandler.isJoinable()).thenReturn(true);
             when(gameHandler.passwordMatches(PASSWORD)).thenReturn(false);
 
-            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, PASSWORD);
+            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, PASSWORD, "");
 
             verify(outboundEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
                                                                         new GameMessage.GameJoinFailed("bad_password",
@@ -241,7 +239,7 @@ class GameTrackerTest {
             when(gameHandler.passwordMatches(null)).thenReturn(true);
             when(gameHandler.isVisibleToPlayer(PLAYER)).thenReturn(false);
 
-            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null);
+            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null, "");
 
             verify(outboundEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
                                                                         new GameMessage.GameJoinFailed("not_eligible",
@@ -261,7 +259,7 @@ class GameTrackerTest {
         @Test
         void testHandleGPGMessageFromJoinedPlayer() {
             allowJoin(null);
-            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null);
+            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null, "");
             InboundGPGMessage<GPGMessage.Client> message = gpgMessage(PLAYER.id());
 
             gameTracker.handleGPGMessage(message);
@@ -312,7 +310,7 @@ class GameTrackerTest {
 
         @Test
         void testGetActiveGamesMultipleGames() {
-            gameTracker.hostGame(PLAYER_SESSION_ID, TITLE, MAP_NAME, createGameDetails(PLAYER));
+            gameTracker.hostGame(PLAYER_SESSION_ID, TITLE, MAP_NAME, createGameDetails(PLAYER), "");
             GameHandler otherHandler = gameHandlerFactory.getLastCreated();
             GameInfoWithFilter gameInfo = new GameInfoWithFilter(createGameInfo(gameId),
                                                                  PlayerGameFilter.VISIBLE_TO_ALL);
@@ -346,7 +344,7 @@ class GameTrackerTest {
         void testRemoveConnectionAllowsHostingAgain() {
             gameTracker.removeConnectionToGame(HOST.id(), gameHandler);
 
-            gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST));
+            gameTracker.hostGame(HOST_SESSION_ID, TITLE, MAP_NAME, createGameDetails(HOST), "");
 
             assertEquals(2, gameHandlerFactory.getCreatedCount());
         }
@@ -358,7 +356,7 @@ class GameTrackerTest {
             assertTrue(gameHandlerFactory.wasDestroyed(gameHandler));
             assertThat(gameTracker.getActiveGames(), empty());
 
-            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null);
+            gameTracker.joinGame(PLAYER_SESSION_ID, PLAYER, gameId, null, "");
             verify(outboundEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
                                                                         new GameMessage.GameJoinFailed(
                                                                                 "host_left_game", gameId)));
@@ -411,7 +409,7 @@ class GameTrackerTest {
 
         @Test
         void testRestoreConnectionToGamePlayerInDifferentGame() {
-            gameTracker.hostGame(PLAYER_SESSION_ID, TITLE, MAP_NAME, createGameDetails(PLAYER));
+            gameTracker.hostGame(PLAYER_SESSION_ID, TITLE, MAP_NAME, createGameDetails(PLAYER), "");
             GameHandler otherHandler = gameHandlerFactory.getLastCreated();
 
             gameTracker.restoreConnectionToGame(PLAYER_SESSION_ID, PLAYER.id(), gameId);
@@ -461,6 +459,7 @@ class GameTrackerTest {
                 return null;
             }).when(gameHandler).initializeDetails(anyInt(), any(), any(), any());
             when(gameHandler.getGameId()).thenAnswer(_ -> gameId.get());
+            when(gameHandler.launch(any())).thenReturn(true);
             created.add(gameHandler);
             return gameHandler;
         }

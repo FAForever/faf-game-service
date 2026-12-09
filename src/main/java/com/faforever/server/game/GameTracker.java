@@ -12,10 +12,13 @@ import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.message.service.PlayerLockRequest;
+import com.faforever.server.message.service.PlayerLockResponse;
 import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.message.service.ServiceGameResponse;
 import com.faforever.server.player.GameInfoWithFilter;
 import io.micrometer.core.annotation.Counted;
+import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.MultiGauge;
 import io.micrometer.core.instrument.Tags;
@@ -93,16 +96,13 @@ public class GameTracker {
     void updateGameMultiGauge() {
         List<MultiGauge.Row<Number>> rows = gameIdMap.values()
                                                      .stream()
-                                                     .map(gameHandler -> gameHandler.getDetails() == null ?
-                                                                         null :
-                                                                         new GameGaugeTags(gameHandler.getState(),
+                                                     .map(gameHandler -> new GameGaugeTags(gameHandler.getState(),
                                                                                            gameHandler.getDetails()
                                                                                                       .featuredMod()
                                                                                                       .technicalName(),
                                                                                            gameHandler.getDetails()
                                                                                                       .leaderboard()
                                                                                                       .technicalName()))
-                                                     .filter(Objects::nonNull)
                                                      .collect(Collectors.groupingBy(Function.identity(), HashMap::new,
                                                                                     Collectors.counting()))
                                                      .entrySet()
@@ -119,8 +119,96 @@ public class GameTracker {
         gameMultiGauge.register(rows, true);
     }
 
+    @Scheduled(every = "1s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
+               concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    void removeExpiredPlayerLocks() {
+        Instant evaluationTime = instantSource.instant();
+
+        Map<Integer, PlayerGameState.Locked> expiredLocks = playerGameStateMap.entrySet()
+                                                                              .stream()
+                                                                              .map(stateEntry -> stateEntry.getValue() instanceof PlayerGameState.Locked locked &&
+                                                                                                 evaluationTime.isAfter(
+                                                                                                         locked.expirationTime()) ?
+                                                                                                 Map.entry(
+                                                                                                         stateEntry.getKey(),
+                                                                                                         locked) :
+                                                                                                 null)
+                                                                              .filter(Objects::nonNull)
+                                                                              .collect(Collectors.toMap(
+                                                                                      Map.Entry::getKey,
+                                                                                      Map.Entry::getValue));
+
+        if (expiredLocks.isEmpty()) {
+            LOG.debug("No expired locks found");
+            return;
+        }
+
+        LOG.info("Removing {} expired locks", expiredLocks.size());
+        expiredLocks.forEach(playerGameStateMap::remove);
+    }
+
+    @Incoming("player-lock-request")
+    @Outgoing("player-lock-response")
+    @Timed(value = "faf.player.lock.handle", histogram = true)
+    Message<PlayerLockResponse> handlePlayerLockRequest(Message<PlayerLockRequest> message) {
+        PlayerLockRequest request = message.getPayload();
+
+        final int playerId = request.playerId();
+        final GameType.ServiceControlled gameType = request.gameType();
+        PlayerLockResponse.State state = switch (request.action()) {
+            case PlayerLockRequest.Action.Acquire(Duration secondsToExpiry) ->
+                    tryLockForGameType(playerId, gameType, secondsToExpiry) ?
+                    new PlayerLockResponse.State.Accepted() :
+                    new PlayerLockResponse.State.Rejected();
+            case PlayerLockRequest.Action.Release() -> {
+                releaseLock(playerId, gameType);
+                yield new PlayerLockResponse.State.Accepted();
+            }
+        };
+
+        String fallbackRoutingKey = switch (state) {
+            case PlayerLockResponse.State.Accepted _ -> "player.lock.accepted";
+            case PlayerLockResponse.State.Rejected _ -> "player.lock.rejected";
+        };
+
+        return message.withPayload(new PlayerLockResponse(request.requestId(), state))
+                      .addMetadata(createOutgoingMetadata(message, fallbackRoutingKey));
+    }
+
+    private boolean tryLockForGameType(int playerId, GameType.ServiceControlled gameType, Duration expiry) {
+        return playerGameStateMap.compute(playerId, (_, existingGameState) -> switch (existingGameState) {
+            case null -> createLock(gameType, expiry);
+            case PlayerGameState.Locked(GameType.ServiceControlled type, _) when Objects.equals(type, gameType) ->
+                    createLock(gameType, expiry);
+            default -> existingGameState;
+        }) instanceof PlayerGameState.Locked(
+                GameType.ServiceControlled reservedGameType, _
+        ) && Objects.equals(reservedGameType, gameType);
+    }
+
+    private PlayerGameState.Locked createLock(GameType.ServiceControlled gameType, Duration expiry) {
+        return new PlayerGameState.Locked(gameType, instantSource.instant().plus(expiry));
+    }
+
+    private void releaseLock(int playerId, GameType.ServiceControlled gameType) {
+        playerGameStateMap.computeIfPresent(playerId, (_, currentState) -> {
+            if (currentState instanceof PlayerGameState.Locked(GameType.ServiceControlled type, _) &&
+                Objects.equals(type, gameType)) {
+                return null;
+            } else {
+                return currentState;
+            }
+        });
+    }
+
+    /**
+     * Launches a game requested by a service. Players' locks are consumed whether or not the launch succeeds: on any
+     * rejection or failure the players' launching state is cleared rather than restored to the lock they held. See
+     * {@link ServiceGameRequest} for the contract with the requesting service.
+     */
     @Incoming("game-launch-request")
     @Outgoing("game-launch-response")
+    @Timed(value = "faf.game.launch.handle", histogram = true)
     Message<ServiceGameResponse> handleServiceLaunchRequest(Message<ServiceGameRequest> message) {
         ServiceGameRequest request = message.getPayload();
         GameType.ServiceControlled gameType = request.gameType();
@@ -129,7 +217,9 @@ public class GameTracker {
                                         .stream()
                                         .map(ServiceGameRequest.LaunchParameters::playerId)
                                         .collect(Collectors.toSet());
-        if (!playerIds.stream().allMatch(playerId -> reserveForGameType(playerId, gameType, Duration.ofMinutes(1)))) {
+        LaunchId launchId = new LaunchId.Service(request.requestId());
+        if (!playerIds.stream().allMatch(id -> canLaunchForGameType(id, gameType, launchId))) {
+            playerIds.forEach(playerId -> releaseLock(playerId, gameType));
             return rejectServiceLaunch(message);
         }
 
@@ -143,6 +233,10 @@ public class GameTracker {
         }
 
         GameLaunchDetails gameLaunchDetails = createGameLaunchDetails(request);
+        if (gameLaunchDetails == null) {
+            return rejectServiceLaunch(message);
+        }
+
         GameHandler gameHandler = createNewGame(request.gameTitle(), request.mapName(),
                                                 new GameDetails(new Visibility.Public(Set.of()), null, leaderboard,
                                                                 gameType, featuredMod, gameLaunchDetails.host(),
@@ -152,58 +246,105 @@ public class GameTracker {
         return message.withPayload(new ServiceGameResponse(message.getPayload().requestId(),
                                                            new ServiceGameResponse.State.Accepted(
                                                                    gameHandler.getGameId()))).withAck(() -> {
-            gameLaunchDetails.launchDetails().forEach(playerLaunchDetails -> launch(gameHandler, playerLaunchDetails));
+            if (!gameLaunchDetails.launchDetails()
+                                  .stream()
+                                  .allMatch(
+                                          playerLaunchDetails -> launch(gameHandler, playerLaunchDetails, launchId))) {
+                playerIds.forEach(playerId -> {
+                    cancelLaunch(playerId, launchId);
+                    removeConnectionToGame(playerId, gameHandler);
+                });
+                gameHandler.closeGame();
+            }
+
             return message.ack();
-        }).addMetadata(createOutgoingMetadata(message, "response.game.launch.accepted"));
+        }).withNack(throwable -> {
+            playerIds.forEach(playerId -> cancelLaunch(playerId, launchId));
+            gameHandler.closeGame();
+            return message.nack(throwable);
+        }).addMetadata(createOutgoingMetadata(message, "game.launch.accepted"));
     }
 
-    private GameLaunchDetails createGameLaunchDetails(ServiceGameRequest request) {
-        Set<Integer> playerIds = request.playerLaunchParameters()
-                                        .stream()
-                                        .map(ServiceGameRequest.LaunchParameters::playerId)
-                                        .collect(Collectors.toSet());
+    private @Nullable GameLaunchDetails createGameLaunchDetails(ServiceGameRequest request) {
+        Collection<ServiceGameRequest.LaunchParameters> launchParameters = request.playerLaunchParameters();
+        Set<Integer> playerIds = launchParameters.stream()
+                                                 .map(ServiceGameRequest.LaunchParameters::playerId)
+                                                 .collect(Collectors.toSet());
+        if (playerIds.size() != launchParameters.size()) {
+            LOG.warn("Duplicate players found in launch parameters: {}", launchParameters);
+            return null;
+        }
+
 
         Map<Integer, GamePlayer> playerMap = gameDetailsRepository.loadPlayers(playerIds)
                                                                   .stream()
                                                                   .collect(Collectors.toMap(GamePlayer::id,
                                                                                             Function.identity()));
         if (!playerIds.stream().allMatch(playerMap::containsKey)) {
-            throw new IllegalStateException("Unable to find player");
+            LOG.warn("Unable to find all request players: Found {}, Wanted {}", playerMap.keySet(), playerIds);
+            return null;
         }
 
 
         GamePlayer host = playerMap.get(request.hostId());
         if (host == null) {
-            throw new IllegalStateException("Unable to find player");
+            LOG.warn("Unable to find host player: Wanted {}", request.hostId());
+            return null;
         }
 
-        Collection<ServiceGameRequest.LaunchParameters> launchParameters = request.playerLaunchParameters();
-        List<PlayerLaunchDetails.Automatic> launchDetails = launchParameters.stream().map(launchParameter -> {
-            GamePlayer player = playerMap.get(launchParameter.playerId());
-            if (player == null) {
-                throw new IllegalStateException("Unable to find player");
-            }
-            return new PlayerLaunchDetails.Automatic(launchParameter.sessionId(), player, request.gameOptions(),
-                                                     launchParameter.mapPosition(), launchParameters.size(),
-                                                     launchParameter.team(), launchParameter.faction());
-        }).toList();
-        return new GameLaunchDetails(host, launchDetails);
+        Map<Integer, PlayerLaunchDetails.Automatic> launchDetailsMap = launchParameters.stream()
+                                                                                       .map(launchParameter -> {
+                                                                                           GamePlayer player = playerMap.get(
+                                                                                                   launchParameter.playerId());
+                                                                                           if (player == null) {
+                                                                                               return null;
+                                                                                           }
+                                                                                           return new PlayerLaunchDetails.Automatic(
+                                                                                                   launchParameter.sessionId(),
+                                                                                                   player,
+                                                                                                   request.gameOptions(),
+                                                                                                   launchParameter.mapPosition(),
+                                                                                                   launchParameters.size(),
+                                                                                                   launchParameter.team(),
+                                                                                                   launchParameter.faction());
+                                                                                       })
+                                                                                       .filter(Objects::nonNull)
+                                                                                       .collect(Collectors.toMap(
+                                                                                               playerLaunchDetails -> playerLaunchDetails.player()
+                                                                                                                                         .id(),
+                                                                                               Function.identity()));
+
+        if (!playerIds.stream().allMatch(launchDetailsMap::containsKey)) {
+            LOG.warn("Unable to find launch details for all request players: Found {}, Wanted {}",
+                     launchDetailsMap.keySet(), playerIds);
+            return null;
+        }
+
+        return new GameLaunchDetails(host, launchDetailsMap.values());
     }
 
     private record GameLaunchDetails(
             GamePlayer host,
-            List<PlayerLaunchDetails.Automatic> launchDetails
-    ) {}
+            Collection<PlayerLaunchDetails.Automatic> launchDetails
+    ) {
+        private GameLaunchDetails {
+            launchDetails = Set.copyOf(launchDetails);
+        }
+    }
 
-    private static Message<ServiceGameResponse> rejectServiceLaunch(Message<ServiceGameRequest> message) {
-
+    private Message<ServiceGameResponse> rejectServiceLaunch(Message<ServiceGameRequest> message) {
+        ServiceGameRequest request = message.getPayload();
+        request.playerLaunchParameters()
+               .stream()
+               .map(ServiceGameRequest.LaunchParameters::playerId)
+               .forEach(playerId -> cancelLaunch(playerId, new LaunchId.Service(request.requestId())));
         return message.withPayload(
-                              new ServiceGameResponse(message.getPayload().requestId(), new ServiceGameResponse.State.Rejected()))
-                      .addMetadata(createOutgoingMetadata(message, "response.game.launch.rejected"));
+                              new ServiceGameResponse(request.requestId(), new ServiceGameResponse.State.Rejected()))
+                      .addMetadata(createOutgoingMetadata(message, "game.launch.rejected"));
     }
 
     private static @org.jspecify.annotations.Nullable OutgoingRabbitMQMetadata createOutgoingMetadata(
-            Message<ServiceGameRequest> message, String fallbackRoutingKey) {
+            Message<?> message, String fallbackRoutingKey) {
         String replyTo = message.getMetadata(IncomingRabbitMQMetadata.class)
                                 .map(IncomingRabbitMQMetadata::getReplyTo)
                                 .orElse(null);
@@ -217,22 +358,36 @@ public class GameTracker {
         return builder.build();
     }
 
-    private boolean reserveForGameType(int playerId, GameType.ServiceControlled gameType, Duration expiry) {
+    private boolean canLaunchForGameType(int playerId, @Nullable GameType gameType, LaunchId launchId) {
         return playerGameStateMap.compute(playerId, (_, existingGameState) -> switch (existingGameState) {
-            case null -> createReservation(gameType, expiry);
-            case PlayerGameState.Reserved(GameType.ServiceControlled type, _) when Objects.equals(type, gameType) ->
-                    createReservation(gameType, expiry);
+            case null -> new PlayerGameState.Launching(launchId);
+            case PlayerGameState.Locked(GameType.ServiceControlled lockedGameType, _) when Objects.equals(
+                    lockedGameType, gameType) -> new PlayerGameState.Launching(launchId);
             default -> existingGameState;
-        }) instanceof PlayerGameState.Reserved(
-                GameType.ServiceControlled reservedGameType, _
-        ) && Objects.equals(reservedGameType, gameType);
+        }) instanceof PlayerGameState.Launching(
+                LaunchId launchingRequestId
+        ) && Objects.equals(launchId, launchingRequestId);
     }
 
-    private PlayerGameState.Reserved createReservation(GameType.ServiceControlled gameType, Duration expiry) {
-        return new PlayerGameState.Reserved(gameType, instantSource.instant().plus(expiry));
+    /**
+     * Clears the player's state if they are still launching for {@code launchId}. Any lock the player held before the
+     * launch is not restored, so a cancelled launch consumes it. Does nothing for any other state, so it is safe to call
+     * after the player has moved on to {@link PlayerGameState.Playing}.
+     */
+    private void cancelLaunch(int playerId, LaunchId launchId) {
+        playerGameStateMap.computeIfPresent(playerId, (_, currentState) -> {
+            if (currentState instanceof PlayerGameState.Launching(
+                    LaunchId launchingRequestId
+            ) && Objects.equals(launchingRequestId, launchId)) {
+                return null;
+            } else {
+                return currentState;
+            }
+        });
     }
 
     @Incoming("gpg-inbound")
+    @Timed(value = "faf.gpg.messages.delegated", histogram = true)
     void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
         PlayerGameState playerGameState = playerGameStateMap.get(message.playerId());
         if (!(playerGameState instanceof PlayerGameState.Playing(GameHandler gameHandler))) {
@@ -263,36 +418,55 @@ public class GameTracker {
     }
 
     @Counted(value = "faf.games.action", extraTags = {"type", "host"})
-    void hostGame(long sessionId, String title, String mapName, GameDetails gameDetails) {
-        PlayerGameState existingHostState = playerGameStateMap.get(gameDetails.host().id());
-        switch (existingHostState) {
-            case PlayerGameState.Playing(GameHandler gameHandler) -> throw new IllegalStateException(
-                    "Host already in game with id %d".formatted(gameHandler.getGameId()));
-            case PlayerGameState.Reserved(GameType.ServiceControlled gameType, _) ->
-                    throw new IllegalStateException("Host already reserved for game type %s".formatted(gameType));
-            case null -> {}
+    void hostGame(long sessionId, String title, String mapName, GameDetails gameDetails, String requestId) {
+        LaunchId launchId = new LaunchId.Host(requestId);
+        if (!canLaunchForGameType(gameDetails.host().id(), null, launchId)) {
+            return;
         }
 
         GameHandler gameHandler = createNewGame(title, mapName, gameDetails);
 
-        launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, gameDetails.host()));
+        if (!launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, gameDetails.host()), launchId)) {
+            gameHandler.closeGame();
+        }
     }
 
-    private void launch(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails) {
-        playerGameStateMap.put(playerLaunchDetails.player().id(), new PlayerGameState.Playing(gameHandler));
-        gameHandler.launch(playerLaunchDetails);
+    /**
+     * Moves the player from the {@link PlayerGameState.Launching} state owned by {@code launchId} to
+     * {@link PlayerGameState.Playing} and launches them into the game. If the launch is unsuccessful the playing state is removed.
+     *
+     * @return whether the player was launched
+     */
+    private boolean launch(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails, LaunchId launchId) {
+        int playerId = playerLaunchDetails.player().id();
+        PlayerGameState currentState = playerGameStateMap.get(playerId);
+        PlayerGameState.Playing playingState = new PlayerGameState.Playing(gameHandler);
+        if (!(currentState instanceof PlayerGameState.Launching launchingState) ||
+            !Objects.equals(launchingState.launchId(), launchId) ||
+            !playerGameStateMap.replace(playerId, launchingState, playingState)) {
+            LOG.warn("Player {} no longer launching for request {}, not launching into game {}", playerId, launchId,
+                     gameHandler.getGameId());
+            return false;
+        }
+
+        if (!gameHandler.launch(playerLaunchDetails)) {
+            playerGameStateMap.remove(playerId, playingState);
+            return false;
+        }
+
+        return true;
     }
 
     private GameHandler createNewGame(String title, String mapName, GameDetails gameDetails) {
         int gameId = nextGameId();
         GameHandler gameHandler = gameHandlerInstance.get();
-        gameIdMap.put(gameId, gameHandler);
         gameHandler.initializeDetails(gameId, title, mapName, gameDetails);
+        gameIdMap.put(gameId, gameHandler);
         return gameHandler;
     }
 
     @Counted(value = "faf.games.action", extraTags = {"type", "join"})
-    void joinGame(long sessionId, GamePlayer player, int gameId, @Nullable String password) {
+    void joinGame(long sessionId, GamePlayer player, int gameId, @Nullable String password, String requestId) {
         GameHandler gameHandler = gameIdMap.get(gameId);
         if (gameHandler == null) {
             outboundEmitter.send(OutboundGameMessage.forSession(sessionId,
@@ -320,7 +494,19 @@ public class GameTracker {
             return;
         }
 
-        launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player));
+        LaunchId launchId = new LaunchId.Join(requestId);
+        if (!canLaunchForGameType(player.id(), null, launchId)) {
+            outboundEmitter.send(OutboundGameMessage.forSession(sessionId,
+                                                                new GameMessage.GameJoinFailed("player_not_ready",
+                                                                                               gameId)));
+            return;
+        }
+
+        if (!launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), launchId)) {
+            outboundEmitter.send(OutboundGameMessage.forSession(sessionId,
+                                                                new GameMessage.GameJoinFailed("player_not_ready",
+                                                                                               gameId)));
+        }
     }
 
     int nextGameId() {
@@ -356,9 +542,12 @@ public class GameTracker {
                     return;
                 }
             }
-            case PlayerGameState.Reserved(GameType.ServiceControlled gameType, _) ->
+            case PlayerGameState.Locked(GameType.ServiceControlled gameType, _) ->
                     LOG.warn("Trying to restore connection for player {} while reserved for game of type {}", playerId,
                              gameType);
+            case PlayerGameState.Launching(LaunchId launchId) ->
+                    LOG.warn("Trying to restore connection for player {} while launching game with request id {}",
+                             playerId, launchId);
             case null -> {}
         }
 
@@ -371,11 +560,23 @@ public class GameTracker {
         return Map.copyOf(playerGameStateMap);
     }
 
+    sealed interface LaunchId {
+        record Host(String requestId) implements LaunchId {}
+
+        record Join(String requestId) implements LaunchId {}
+
+        record Service(String requestId) implements LaunchId {}
+    }
+
     sealed interface PlayerGameState {
 
         record Playing(GameHandler gameHandler) implements PlayerGameState {}
 
-        record Reserved(
+        record Launching(
+                LaunchId launchId
+        ) implements PlayerGameState {}
+
+        record Locked(
                 GameType.ServiceControlled gameType,
                 Instant expirationTime
         ) implements PlayerGameState {}

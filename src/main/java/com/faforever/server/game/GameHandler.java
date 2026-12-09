@@ -19,8 +19,7 @@ import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.LobbyMode;
-import com.faforever.server.message.service.GameLaunchCreate;
-import com.faforever.server.message.service.GameLaunchFail;
+import com.faforever.server.message.service.GameLaunchResult;
 import com.faforever.server.message.service.GameResultsCreate;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
@@ -81,8 +80,8 @@ class GameHandler {
     private final Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
     private final Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
     private final Emitter<GameResultsCreate> gameResultsCreateEmitter;
-    private final Emitter<GameLaunchCreate> gameLaunchCreateEmitter;
-    private final Emitter<GameLaunchFail> gameLaunchFailEmitter;
+    private final Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter;
+    private final Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter;
     private final ThreadPoolExecutor gpgMessageExecutor;
 
     private final ScheduledExecutorService scheduledExecutorService;
@@ -120,8 +119,8 @@ class GameHandler {
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("game-results-create") Emitter<GameResultsCreate> gameResultsCreateEmitter,
-                @Channel("game-launch-create") Emitter<GameLaunchCreate> gameLaunchCreateEmitter,
-                @Channel("game-launch-fail") Emitter<GameLaunchFail> gameLaunchFailEmitter,
+                @Channel("game-launch-create") Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter,
+                @Channel("game-launch-fail") Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter,
                 @ConfigProperty(name = "faf.max-message-queue-size", defaultValue = "0") int maxMessageQueueSize,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettingsHandler gameSettingsHandler, GameHandlerRepository gameHandlerRepository,
@@ -516,7 +515,7 @@ class GameHandler {
         launchStats = gameSettingsHandler.createGameStats();
 
         gameHandlerRepository.saveLaunchStats(gameId, instantSource.instant(), launchStats, details);
-        gameLaunchCreateEmitter.send(new GameLaunchCreate(gameId, null));
+        gameLaunchCreateEmitter.send(new GameLaunchResult.Success(gameId, null));
         markDirty();
     }
 
@@ -635,11 +634,11 @@ class GameHandler {
         switch (state) {
             case INITIALIZING -> {
                 LOG.info("Game cancelled pre initialization");
-                gameLaunchFailEmitter.send(new GameLaunchFail(gameId, null));
+                gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId, null));
             }
             case LOBBY -> {
                 LOG.info("Game cancelled pre launch");
-                gameLaunchFailEmitter.send(new GameLaunchFail(gameId, null));
+                gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId, null));
             }
             case LIVE -> onFinish();
         }

@@ -84,13 +84,13 @@ mp:
         exchange:
           name: ${faf.lobby-exchange}
           durable: true
-        default-routing-key: gameLaunch.success
+        default-routing-key: game.launch.success
       game-launch-fail:
         connector: smallrye-rabbitmq
         exchange:
           name: ${faf.lobby-exchange}
           durable: true
-        default-routing-key: gameLaunch.failure
+        default-routing-key: game.launch.failure
       game-launch-response:
         connector: smallrye-rabbitmq
         exchange:

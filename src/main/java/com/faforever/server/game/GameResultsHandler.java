@@ -1,5 +1,8 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.GameValidity;
+import com.faforever.server.game.dto.GameFinishStats;
+import com.faforever.server.game.dto.GameLaunchStats;
 import com.faforever.server.game.dto.GamePlayerStats;
 import com.faforever.server.game.dto.TeamResult;
 import com.faforever.server.message.client.GPGMessage;
@@ -20,6 +23,8 @@ import java.util.stream.Gatherer;
 @Slf4j
 @RequiredArgsConstructor
 class GameResultsHandler {
+
+    static final int MAX_DESYNCS = 20;
 
     private static final TeamResult.ArmyResult UNKNOWN_OUTCOME = new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN,
                                                                                            0);
@@ -48,8 +53,40 @@ class GameResultsHandler {
         }
     }
 
-    Set<TeamResult> computeTeamOutcomes(Collection<GamePlayerStats> gamePlayerStats) {
-        return gamePlayerStats.stream().gather(BY_TEAM).map(this::computeTeamResult).collect(Collectors.toSet());
+    /**
+     * Computes each team's result from the reported results and the validity of the finished game. The game keeps the
+     * validity it launched with unless it had too many desyncs or the team results do not agree on a single outcome.
+     */
+    GameFinishStats computeFinishStats(GameLaunchStats launchStats, long desyncs) {
+        Set<TeamResult> teamResults = launchStats.playerStats()
+                                                 .stream()
+                                                 .gather(BY_TEAM)
+                                                 .map(this::computeTeamResult)
+                                                 .collect(Collectors.toSet());
+        return new GameFinishStats(computeValidity(launchStats.validity(), desyncs, teamResults), teamResults);
+    }
+
+    private static GameValidity computeValidity(GameValidity launchValidity, long desyncs,
+                                                Set<TeamResult> teamResults) {
+        Map<TeamResult.Outcome, Set<TeamResult>> teamsByOutcome = teamResults.stream()
+                                                                             .collect(Collectors.groupingBy(
+                                                                                     TeamResult::outcome,
+                                                                                     Collectors.toSet()));
+
+        if (desyncs > MAX_DESYNCS) {
+            LOG.warn("Too many desyncs: {}", desyncs);
+            return GameValidity.TOO_MANY_DESYNCS;
+        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.UNKNOWN)) {
+            LOG.warn("Unknown result for team");
+            return GameValidity.UNKNOWN_RESULT;
+        } else if (teamsByOutcome.getOrDefault(TeamResult.Outcome.VICTORY, Set.of()).size() > 1) {
+            LOG.warn("More than one team declares victory");
+            return GameValidity.UNKNOWN_RESULT;
+        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.DRAW) && teamsByOutcome.size() > 1) {
+            LOG.warn("Not all teams declare draw");
+            return GameValidity.UNKNOWN_RESULT;
+        }
+        return launchValidity;
     }
 
     private TeamResult computeTeamResult(Collection<GamePlayerStats> members) {

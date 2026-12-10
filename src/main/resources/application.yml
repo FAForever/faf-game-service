@@ -43,6 +43,7 @@ faf:
   minimum-database-version: 143
   lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
   client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
+  max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
 
 smallrye:
   messaging:

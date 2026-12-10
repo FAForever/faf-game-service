@@ -9,7 +9,7 @@ public record RatingRange(boolean enforce, @Nullable Integer min, @Nullable Inte
     }
 
     public boolean inRange(double rating) {
-        return enforce() || ((min() == null || rating >= min()) && (max() == null || rating <= max()));
+        return !enforce() || ((min() == null || rating >= min()) && (max() == null || rating <= max()));
     }
 
 }

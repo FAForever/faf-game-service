@@ -2,7 +2,6 @@ package com.faforever.server.message.service;
 
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
-import jakarta.annotation.Nullable;
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
 @JsonSubTypes({
@@ -13,19 +12,12 @@ public sealed interface GameLaunchResult {
 
     int gameId();
 
-    @Nullable
-    String requestId();
-
     record Success(
-            int gameId,
-            @Nullable
-            String requestId
+            int gameId
     ) implements GameLaunchResult {}
 
     record Failure(
-            int gameId,
-            @Nullable
-            String requestId
+            int gameId
     ) implements GameLaunchResult {}
 
 }

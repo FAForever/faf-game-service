@@ -1,13 +1,12 @@
 package com.faforever.server.game;
 
-import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameFinishStats;
 import com.faforever.server.game.dto.GameLaunchStats;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.TeamResult;
 import com.faforever.server.game.dto.Visibility;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.interceptor.cdi.MDCPopulated;
@@ -39,7 +38,6 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
@@ -55,20 +53,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.SplittableRandom;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Dependent
@@ -82,7 +77,7 @@ class GameHandler {
     private final Emitter<GameResultsCreate> gameResultsCreateEmitter;
     private final Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter;
     private final Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter;
-    private final ThreadPoolExecutor gpgMessageExecutor;
+    private final ExecutorService gpgMessageExecutor;
 
     private final ScheduledExecutorService scheduledExecutorService;
 
@@ -101,7 +96,6 @@ class GameHandler {
     private final CompletableFuture<@Nullable Void> hostedFuture = new CompletableFuture<>();
     private final Map<Integer, PlayerDetails> playerDetailsMap = new ConcurrentHashMap<>();
     private final LongAdder desyncs = new LongAdder();
-    private final long threadPrefix = new SplittableRandom().nextLong();
 
     private @Nullable Integer gameId;
     private @Nullable GameDetails details;
@@ -121,7 +115,8 @@ class GameHandler {
                 @Channel("game-results-create") Emitter<GameResultsCreate> gameResultsCreateEmitter,
                 @Channel("game-launch-create") Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter,
                 @Channel("game-launch-fail") Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter,
-                @ConfigProperty(name = "faf.max-message-queue-size", defaultValue = "0") int maxMessageQueueSize,
+                @SuppressWarnings("CdiInjectionPointsInspection") @GpgMessageExecutor
+                ExecutorService gpgMessageExecutor,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettingsHandler gameSettingsHandler, GameHandlerRepository gameHandlerRepository,
                 InstantSource instantSource) {
@@ -132,8 +127,7 @@ class GameHandler {
         this.gameResultsCreateEmitter = gameResultsCreateEmitter;
         this.gameLaunchCreateEmitter = gameLaunchCreateEmitter;
         this.gameLaunchFailEmitter = gameLaunchFailEmitter;
-        this.gpgMessageExecutor = createMessageExecutor(
-                maxMessageQueueSize == 0 ? Integer.MAX_VALUE : maxMessageQueueSize);
+        this.gpgMessageExecutor = gpgMessageExecutor;
         this.scheduledExecutorService = scheduledExecutorService;
         this.gameSettingsHandler = gameSettingsHandler;
         this.gameHandlerRepository = gameHandlerRepository;
@@ -149,33 +143,6 @@ class GameHandler {
                                               .publishPercentileHistogram()
                                               .withRegistry(meterRegistry);
         this.gameEndStateCounterProvider = Counter.builder("faf.game.end").withRegistry(meterRegistry);
-    }
-
-    private ThreadPoolExecutor createMessageExecutor(int queueSize) {
-        ThreadFactory threadFactory = Thread.ofVirtual()
-                                            .name("gpg-" + threadPrefix + "-", 0)
-                                            .uncaughtExceptionHandler((_, _) -> {})
-                                            .factory();
-        return new ThreadPoolExecutor(0, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(queueSize), threadFactory,
-                                      (_, executor) -> {
-                                          MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
-                                          if (executor.isShutdown()) {
-                                              LOG.info("Dropping gpg message queued after game closed");
-                                          } else {
-                                              LOG.warn("Unable to queue gpg message due to full capacity");
-                                              gpgDroppedMessageCounter.increment();
-                                          }
-                                          MDC.remove(MDCInterceptor.GAME_ID);
-                                      }) {
-
-            @Override
-            protected void afterExecute(Runnable r, @Nullable Throwable t) {
-                super.afterExecute(r, t);
-                if (t != null) {
-                    LOG.warn("Unable to process gpg message", t);
-                }
-            }
-        };
     }
 
     int getGameId() {
@@ -279,8 +246,7 @@ class GameHandler {
                                                                                                gameSettingsHandler.getGameTitle(),
                                                                                                details.featuredMod()
                                                                                                       .technicalName(),
-                                                                                               lobbyMode,
-                                                                                               gameType,
+                                                                                               lobbyMode, gameType,
                                                                                                details.leaderboard()
                                                                                                       .technicalName(),
                                                                                                gameSettingsHandler.getMapFolderName(),
@@ -360,20 +326,34 @@ class GameHandler {
 
     @MDCPopulated
     void accept(InboundGPGMessage<GPGMessage.Client> message) {
-        gpgMessageExecutor.execute(() -> {
-            MDC.put(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
-            MDC.put(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
+        try {
+            gpgMessageExecutor.execute(() -> processGPGMessage(message));
+        } catch (RejectedExecutionException e) {
             MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
-            try {
-                gpgMessageProcessTimerProvider.withTag("command",
-                                                       message.message().content().getClass().getSimpleName())
-                                              .record(() -> handleGPGMessage(message));
-            } finally {
-                MDC.remove(MDCInterceptor.SESSION_ID);
-                MDC.remove(MDCInterceptor.PLAYER_ID);
-                MDC.remove(MDCInterceptor.GAME_ID);
+            if (gpgMessageExecutor.isShutdown()) {
+                LOG.info("Dropping gpg message queued after game closed");
+            } else {
+                LOG.warn("Unable to queue gpg message due to full capacity");
+                gpgDroppedMessageCounter.increment();
             }
-        });
+            MDC.remove(MDCInterceptor.GAME_ID);
+        }
+    }
+
+    private void processGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
+        MDC.put(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
+        MDC.put(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
+        MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
+        try {
+            gpgMessageProcessTimerProvider.withTag("command", message.message().content().getClass().getSimpleName())
+                                          .record(() -> handleGPGMessage(message));
+        } catch (RuntimeException e) {
+            LOG.warn("Unable to process gpg message", e);
+        } finally {
+            MDC.remove(MDCInterceptor.SESSION_ID);
+            MDC.remove(MDCInterceptor.PLAYER_ID);
+            MDC.remove(MDCInterceptor.GAME_ID);
+        }
     }
 
     private void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
@@ -512,7 +492,7 @@ class GameHandler {
         launchStats = gameSettingsHandler.createGameStats();
 
         gameHandlerRepository.saveLaunchStats(gameId, instantSource.instant(), launchStats, details);
-        gameLaunchCreateEmitter.send(new GameLaunchResult.Success(gameId, null));
+        gameLaunchCreateEmitter.send(new GameLaunchResult.Success(gameId));
         markDirty();
     }
 
@@ -625,21 +605,20 @@ class GameHandler {
             return;
         }
 
-        if (gameId == null) {
+        if (gameId != null) {
+            switch (state) {
+                case INITIALIZING -> {
+                    LOG.info("Game cancelled pre initialization");
+                    gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId));
+                }
+                case LOBBY -> {
+                    LOG.info("Game cancelled pre launch");
+                    gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId));
+                }
+                case LIVE -> onFinish();
+            }
+        } else {
             LOG.warn("Game closed without id");
-            return;
-        }
-
-        switch (state) {
-            case INITIALIZING -> {
-                LOG.info("Game cancelled pre initialization");
-                gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId, null));
-            }
-            case LOBBY -> {
-                LOG.info("Game cancelled pre launch");
-                gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId, null));
-            }
-            case LIVE -> onFinish();
         }
 
         if (details != null) {
@@ -647,7 +626,10 @@ class GameHandler {
                                                  details.gameType().type(), "leaderboard",
                                                  details.leaderboard().technicalName(), "state", state.name())
                                        .increment();
+        } else {
+            LOG.warn("Game closed without details");
         }
+
         state = State.ENDED;
         if (gameTimerSample != null) {
             gameTimerSample.stop();
@@ -673,31 +655,11 @@ class GameHandler {
             return;
         }
 
-        Set<TeamResult> teamResults = gameResultsHandler.computeTeamOutcomes(launchStats.playerStats());
-
-        Map<TeamResult.Outcome, Set<TeamResult>> teamsByOutcome = teamResults.stream()
-                                                                             .collect(Collectors.groupingBy(
-                                                                                     TeamResult::outcome,
-                                                                                     Collectors.toSet()));
-
         LOG.info("Game finished normally");
-        GameValidity validity;
-        if (desyncs.sum() > 20) {
-            validity = GameValidity.TOO_MANY_DESYNCS;
-        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.UNKNOWN)) {
-            LOG.warn("Unknown result for team");
-            validity = GameValidity.UNKNOWN_RESULT;
-        } else if (teamsByOutcome.getOrDefault(TeamResult.Outcome.VICTORY, Set.of()).size() > 1) {
-            LOG.warn("More than one team declares victory");
-            validity = GameValidity.UNKNOWN_RESULT;
-        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.DRAW) && teamsByOutcome.size() > 1) {
-            LOG.warn("Not all teams declare draw");
-            validity = GameValidity.UNKNOWN_RESULT;
-        } else {
-            validity = launchStats.validity();
-        }
+        GameFinishStats finishStats = gameResultsHandler.computeFinishStats(launchStats, desyncs.sum());
 
-        gameHandlerRepository.saveFinishStats(gameId, instantSource.instant(), validity, teamResults);
+        gameHandlerRepository.saveFinishStats(gameId, instantSource.instant(), finishStats.validity(),
+                                              finishStats.teamResults());
         gameResultsCreateEmitter.send(new GameResultsCreate(gameId, details.leaderboard().technicalName()));
     }
 

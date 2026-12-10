@@ -208,7 +208,7 @@ public class GameTracker {
     }
 
     /**
-     * Launches a game requested by a service. Players' locks are consumed whether or not the launch succeeds: on any
+     * Launches a game requested by a service. Players' locks are always consumed: on any
      * rejection or failure the players' launching state is cleared rather than restored to the lock they held. See
      * {@link ServiceGameRequest} for the contract with the requesting service.
      */
@@ -373,7 +373,7 @@ public class GameTracker {
 
     /**
      * Clears the player's state if they are still launching for {@code launchId}. Any lock the player held before the
-     * launch is not restored, so a cancelled launch consumes it. Does nothing for any other state, so it is safe to call
+     * launch is not restored, so a canceled launch consumes it. Does nothing for any other state, so it is safe to call
      * after the player has moved on to {@link PlayerGameState.Playing}.
      */
     private void cancelLaunch(int playerId, LaunchId launchId) {

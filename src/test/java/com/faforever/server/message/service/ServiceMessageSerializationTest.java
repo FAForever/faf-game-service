@@ -163,37 +163,37 @@ class ServiceMessageSerializationTest {
 
     @Test
     void serializeGameLaunchSuccess() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Success(7, "abc"));
+        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Success(7));
 
         JSONAssert.assertEquals("""
-                                {"@type": "success", "game_id": 7, "request_id": "abc"}
+                                {"@type": "success", "game_id": 7}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
     void serializeGameLaunchSuccessWithoutRequestId() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Success(7, null));
+        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Success(7));
 
         JSONAssert.assertEquals("""
-                                {"@type": "success", "game_id": 7, "request_id": null}
+                                {"@type": "success", "game_id": 7}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
     void serializeGameLaunchFailure() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7, "abc"));
+        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7));
 
         JSONAssert.assertEquals("""
-                                {"@type": "failure", "game_id": 7, "request_id": "abc"}
+                                {"@type": "failure", "game_id": 7}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
     void serializeGameLaunchFailureWithoutRequestId() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7, null));
+        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7));
 
         JSONAssert.assertEquals("""
-                                {"@type": "failure", "game_id": 7, "request_id": null}
+                                {"@type": "failure", "game_id": 7}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 

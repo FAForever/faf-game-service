@@ -24,13 +24,20 @@ import java.util.concurrent.TimeUnit;
 @NullMarked
 public class ManualScheduledExecutorService implements ScheduledExecutorService, InstantSource {
 
-    private final NavigableMap<Duration, Collection<ScheduledTask<?>>> taskMap = new ConcurrentSkipListMap<>();
-    private final Instant start = Instant.EPOCH;
-    private Duration passed = Duration.ZERO;
+    private final NavigableMap<Instant, Collection<ScheduledTask<?>>> taskMap = new ConcurrentSkipListMap<>();
+    private final ManualInstantSource instantSource;
+
+    public ManualScheduledExecutorService() {
+        this(new ManualInstantSource(Instant.EPOCH));
+    }
+
+    public ManualScheduledExecutorService(ManualInstantSource instantSource) {
+        this.instantSource = instantSource;
+    }
 
     private <V extends @Nullable Object> ScheduledTask<V> addTask(ScheduledTask<V> task) {
         taskMap.computeIfAbsent(task.nextExecution, _ -> new ArrayList<>()).add(task);
-        drainThroughAdditional(Duration.ZERO);
+        advance(Duration.ZERO);
         return task;
     }
 
@@ -44,7 +51,7 @@ public class ManualScheduledExecutorService implements ScheduledExecutorService,
 
     @Override
     public <V extends @Nullable Object> ScheduledFuture<V> schedule(Callable<V> callable, long delay, TimeUnit unit) {
-        return addTask(new ScheduledTask<>(callable, passed.plus(Duration.of(delay, unit.toChronoUnit())), null));
+        return addTask(new ScheduledTask<>(callable, instant().plus(delay, unit.toChronoUnit()), null));
     }
 
     @Override
@@ -53,7 +60,7 @@ public class ManualScheduledExecutorService implements ScheduledExecutorService,
         return addTask(new ScheduledTask<@Nullable Void>(() -> {
             command.run();
             return null;
-        }, Duration.of(initialDelay, unit.toChronoUnit()), Duration.of(period, unit.toChronoUnit())));
+        }, instant().plus(initialDelay, unit.toChronoUnit()), Duration.of(period, unit.toChronoUnit())));
     }
 
     @Override
@@ -85,23 +92,27 @@ public class ManualScheduledExecutorService implements ScheduledExecutorService,
     }
 
     public void advance(Duration duration) {
-        drainThroughAdditional(duration);
+        advanceTo(instant().plus(duration));
     }
 
-    private void drainThroughAdditional(Duration duration) {
-        Duration endPassed = passed.plus(duration);
-        NavigableMap<Duration, Collection<ScheduledTask<?>>> passedTasks = taskMap.headMap(endPassed, true);
-        Map.Entry<Duration, Collection<ScheduledTask<?>>> passedEntry;
+    public void advanceTo(Instant end) {
+        if (end.isBefore(instant())) {
+            throw new IllegalArgumentException("Cannot advance time backwards");
+        }
+
+        NavigableMap<Instant, Collection<ScheduledTask<?>>> passedTasks = taskMap.headMap(end, true);
+        Map.Entry<Instant, Collection<ScheduledTask<?>>> passedEntry;
         while ((passedEntry = passedTasks.pollFirstEntry()) != null) {
-            passed = passedEntry.getKey();
+            Instant executionTime = passedEntry.getKey();
+            instantSource.advanceTo(executionTime);
             passedEntry.getValue().stream().filter(task -> !task.isCancelled()).forEach(passedTask -> {
                 passedTask.run();
-                if (passedTask.nextExecution.compareTo(passed) > 0) {
+                if (passedTask.nextExecution.isAfter(executionTime)) {
                     addTask(passedTask);
                 }
             });
         }
-        passed = endPassed;
+        instantSource.advanceTo(end);
     }
 
     @Override
@@ -152,19 +163,19 @@ public class ManualScheduledExecutorService implements ScheduledExecutorService,
 
     @Override
     public Instant instant() {
-        return start.plus(passed);
+        return instantSource.instant();
     }
 
     private class ScheduledTask<T extends @Nullable Object> implements ScheduledFuture<T> {
         private final Callable<T> command;
         private final @Nullable Duration period;
-        private Duration nextExecution;
+        private Instant nextExecution;
         private boolean done;
         private boolean cancelled;
         private @Nullable Exception failure;
         private @Nullable T result;
 
-        private ScheduledTask(Callable<T> command, Duration nextExecution, @Nullable Duration period) {
+        private ScheduledTask(Callable<T> command, Instant nextExecution, @Nullable Duration period) {
             this.command = command;
             this.nextExecution = nextExecution;
             this.period = period;
@@ -172,7 +183,7 @@ public class ManualScheduledExecutorService implements ScheduledExecutorService,
 
         @Override
         public long getDelay(TimeUnit unit) {
-            Duration delay = nextExecution.minus(passed);
+            Duration delay = Duration.between(instant(), nextExecution);
             if (delay.isPositive()) {
                 return unit.convert(delay);
             } else {

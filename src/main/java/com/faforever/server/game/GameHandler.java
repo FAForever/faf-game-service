@@ -112,7 +112,7 @@ class GameHandler {
     @Getter(AccessLevel.PACKAGE)
     private State state = State.INITIALIZING;
     private PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
-    private @Nullable ScheduledFuture<?> allDisconnectedTask;
+    private @Nullable ScheduledFuture<?> allDisconnectedFuture;
     private LongTaskTimer.@Nullable Sample gameTimerSample;
 
     GameHandler(GameTracker gameTracker, PlayerTracker playerTracker, MeterRegistry meterRegistry,
@@ -314,17 +314,14 @@ class GameHandler {
             return false;
         }
 
-        if (playerDetails.getState() != PlayerConnectionState.DISCONNECTED) {
-            LOG.warn("Trying to update session for player that was not disconnected from the game service");
-            return false;
-        }
-
-        if (allDisconnectedTask != null) {
-            allDisconnectedTask.cancel(false);
+        if (allDisconnectedFuture != null) {
+            allDisconnectedFuture.cancel(false);
         }
 
         playerDetails.setSessionId(sessionId);
-        playerDetails.setState(PlayerConnectionState.CONNECTED);
+        if (playerDetails.getState() == PlayerConnectionState.DISCONNECTED) {
+            playerDetails.setState(PlayerConnectionState.CONNECTED);
+        }
         return true;
     }
 
@@ -587,7 +584,7 @@ class GameHandler {
                             .stream()
                             .map(PlayerDetails::getState)
                             .anyMatch(PlayerConnectionState.DISCONNECTED::equals)) {
-            allDisconnectedTask = scheduledExecutorService.schedule(this::closeGame, 5, TimeUnit.MINUTES);
+            allDisconnectedFuture = scheduledExecutorService.schedule(this::closeGame, 5, TimeUnit.MINUTES);
             return;
         }
 
@@ -601,7 +598,9 @@ class GameHandler {
             return;
         }
 
-        gameTracker.removeConnectionToGame(playerId, this);
+        if (gameId != null) {
+            gameTracker.removeConnectionToGame(playerId, gameId);
+        }
 
         if (details != null && playerId == details.host().id()) {
             hostedFuture.cancel(false);
@@ -749,7 +748,11 @@ class GameHandler {
             this.sessionId = sessionId;
         }
 
-        public void setState(PlayerConnectionState state) {
+        private void setState(PlayerConnectionState state) {
+            if (state == this.state) {
+                return;
+            }
+
             this.state = state;
             markDirty();
             switch (state) {

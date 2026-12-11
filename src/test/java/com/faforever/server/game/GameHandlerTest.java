@@ -5,6 +5,7 @@ import com.faforever.server.domain.GameVictory;
 import com.faforever.server.game.dto.FAFMap;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameFinishStats;
 import com.faforever.server.game.dto.GameLaunchStats;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.GamePlayerStats;
@@ -24,8 +25,6 @@ import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.LobbyMode;
 import com.faforever.server.message.client.dto.ResultDetails;
-import com.faforever.server.message.service.GameLaunchResult;
-import com.faforever.server.message.service.GameResultsCreate;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
@@ -34,7 +33,6 @@ import com.faforever.server.player.PlayerRegistry;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.context.Dependent;
@@ -72,6 +70,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -131,11 +130,9 @@ class GameHandlerTest {
     @InjectMock
     Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
     @InjectMock
-    Emitter<GameResultsCreate> gameResultsCreateEmitter;
+    GameEventPublisher gameEventPublisher;
     @InjectMock
-    Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter;
-    @InjectMock
-    Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter;
+    GameMetrics gameMetrics;
 
     @BeforeEach
     void setUp() {
@@ -147,6 +144,10 @@ class GameHandlerTest {
         when(gameSettingsHandler.getSimMods()).thenReturn(Map.of());
         when(gameSettingsHandler.getTeamPlayerMap()).thenReturn(Map.of());
         when(gameSettingsHandler.createGameStats()).thenReturn(launchStats(GameValidity.VALID));
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(gameMetrics).timeGpgMessage(any(), any());
     }
 
     private static GameDetails gameDetails() {
@@ -232,6 +233,15 @@ class GameHandlerTest {
         send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
     }
 
+    /**
+     * Verifies the game was published as finished and returns the finish stats it was published with.
+     */
+    private GameFinishStats publishedFinishStats() {
+        ArgumentCaptor<GameFinishStats> captor = ArgumentCaptor.forClass(GameFinishStats.class);
+        verify(gameEventPublisher).gameFinished(eq(GAME_ID), any(), captor.capture(), eq(gameDetails()));
+        return captor.getValue();
+    }
+
     private GameInfoWithFilter lastStagedUpdate() {
         ArgumentCaptor<GameInfoWithFilter> captor = ArgumentCaptor.forClass(GameInfoWithFilter.class);
         verify(playerRegistry, atLeastOnce()).stageUpdate(captor.capture());
@@ -300,7 +310,7 @@ class GameHandlerTest {
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
             verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
+            verify(gameEventPublisher).gameCancelled(GAME_ID);
             verify(gameRegistry).remove(gameHandler);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
@@ -311,8 +321,7 @@ class GameHandlerTest {
 
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
             verify(gameRegistry).remove(gameHandler);
-            verifyNoInteractions(gameLaunchFailEmitter, gameResultsCreateEmitter, gameHandlerRepository,
-                                 playerRegistry);
+            verifyNoInteractions(gameEventPublisher, gameHandlerRepository, playerRegistry);
         }
 
         @Test
@@ -330,7 +339,7 @@ class GameHandlerTest {
 
             gameHandler.closeGame();
 
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
+            verify(gameEventPublisher).gameCancelled(GAME_ID);
             verify(gameRegistry).remove(gameHandler);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
@@ -728,11 +737,11 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
+            verify(gameEventPublisher).gameCancelled(GAME_ID);
             verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
             verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameRegistry).remove(gameHandler);
-            verify(gameLaunchCreateEmitter, never()).send(any(GameLaunchResult.Success.class));
+            verify(gameEventPublisher, never()).gameLaunched(anyInt(), any(), any(), any());
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
             assertEquals(GameStatus.CLOSED, lastStagedUpdate().gameInfo().state());
         }
@@ -744,7 +753,7 @@ class GameHandlerTest {
             gameHandler.closeGame();
             gameHandler.closeGame();
 
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
+            verify(gameEventPublisher).gameCancelled(GAME_ID);
             verify(gameRegistry).remove(gameHandler);
         }
 
@@ -778,7 +787,7 @@ class GameHandlerTest {
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
-            verifyNoInteractions(gameLaunchCreateEmitter);
+            verify(gameEventPublisher, never()).gameLaunched(anyInt(), any(), any(), any());
         }
 
         @Test
@@ -789,7 +798,7 @@ class GameHandlerTest {
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
             assertEquals(GameHandler.State.INITIALIZING, gameHandler.getState());
-            verifyNoInteractions(gameLaunchCreateEmitter);
+            verify(gameEventPublisher, never()).gameLaunched(anyInt(), any(), any(), any());
         }
     }
 
@@ -980,9 +989,8 @@ class GameHandlerTest {
 
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
             assertFalse(gameHandler.isJoinable());
-            verify(gameHandlerRepository).saveLaunchStats(GAME_ID, launchedAt, launchStats(GameValidity.VALID),
-                                                          gameDetails());
-            verify(gameLaunchCreateEmitter).send(new GameLaunchResult.Success(GAME_ID));
+            verify(gameEventPublisher).gameLaunched(GAME_ID, launchedAt, launchStats(GameValidity.VALID),
+                                                    gameDetails());
             GameInfo gameInfo = lastStagedUpdate().gameInfo();
             assertEquals(GameStatus.PLAYING, gameInfo.state());
             assertEquals(launchedAt.getEpochSecond(), gameInfo.launchedAt());
@@ -994,7 +1002,7 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            verify(gameLaunchCreateEmitter).send(new GameLaunchResult.Success(GAME_ID));
+            verify(gameEventPublisher).gameLaunched(eq(GAME_ID), any(), any(), any());
         }
 
         @Test
@@ -1040,14 +1048,14 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(GAME_ID, endedAt, GameValidity.VALID, Set.of(new TeamResult(
-                    Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))), new TeamResult(
-                    Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.DEFEAT, -10)))));
-            verify(gameResultsCreateEmitter).send(new GameResultsCreate(GAME_ID, GLOBAL.technicalName()));
+            verify(gameEventPublisher).gameFinished(GAME_ID, endedAt, new GameFinishStats(GameValidity.VALID, Set.of(
+                                                            new TeamResult(Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))),
+                                                            new TeamResult(Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.DEFEAT, -10))))),
+                                                    gameDetails());
             verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
             verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameRegistry).remove(gameHandler);
-            verifyNoInteractions(gameLaunchFailEmitter);
+            verify(gameEventPublisher, never()).gameCancelled(anyInt());
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
             assertEquals(GameStatus.CLOSED, lastStagedUpdate().gameInfo().state());
         }
@@ -1058,9 +1066,8 @@ class GameHandlerTest {
 
             gameHandler.closeGame();
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.UNKNOWN_RESULT), any());
-            verify(gameResultsCreateEmitter).send(new GameResultsCreate(GAME_ID, GLOBAL.technicalName()));
-            verifyNoInteractions(gameLaunchFailEmitter);
+            assertEquals(GameValidity.UNKNOWN_RESULT, publishedFinishStats().validity());
+            verify(gameEventPublisher, never()).gameCancelled(anyInt());
         }
 
         @Test
@@ -1111,7 +1118,7 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.HAS_AI_PLAYERS), any());
+            assertEquals(GameValidity.HAS_AI_PLAYERS, publishedFinishStats().validity());
         }
 
         @Test
@@ -1126,7 +1133,7 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.TOO_MANY_DESYNCS), any());
+            assertEquals(GameValidity.TOO_MANY_DESYNCS, publishedFinishStats().validity());
         }
 
         @Test
@@ -1141,12 +1148,9 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.VALID), any());
+            assertEquals(GameValidity.VALID, publishedFinishStats().validity());
         }
     }
-
-    @Singleton
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
 
     static class ExecutorProducer {
         @Produces

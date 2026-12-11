@@ -141,7 +141,7 @@ public class PlayerGameStateRegistry {
         gameHandler.markPlayerDisconnected(sessionId, playerId);
     }
 
-    @Scheduled(every = "1s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
+    @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void cleanUpExpiredStates() {
         removeExpiredLocks();

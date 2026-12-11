@@ -6,12 +6,12 @@ import com.faforever.server.domain._FeaturedModEntity;
 import com.faforever.server.domain._FriendOrFoeEntity;
 import com.faforever.server.game.dto.FeaturedMod;
 import io.quarkus.cache.CacheResult;
-import jakarta.annotation.Nullable;
 import jakarta.data.repository.By;
 import jakarta.data.repository.Find;
 import jakarta.data.repository.Repository;
 import jakarta.data.repository.Select;
 import jakarta.transaction.Transactional;
+import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 

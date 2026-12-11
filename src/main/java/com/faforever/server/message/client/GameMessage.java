@@ -33,6 +33,7 @@ public sealed interface GameMessage {
     @JsonSubTypes({@JsonSubTypes.Type(value = GameInfoList.class, name = GameInfoList.COMMAND),
                    @JsonSubTypes.Type(value = GameLaunchResponse.class, name = GameLaunchResponse.COMMAND),
                    @JsonSubTypes.Type(value = GameJoinFailed.class, name = GameJoinFailed.COMMAND),
+                   @JsonSubTypes.Type(value = GameHostFailed.class, name = GameHostFailed.COMMAND),
 
     })
     sealed interface Server extends GameMessage {}
@@ -45,11 +46,21 @@ public sealed interface GameMessage {
     }
 
     record GameJoinFailed(
+            @Nullable
+            String requestId,
             String reason,
             @JsonProperty("uid") int gameId
     ) implements Server {
 
         public static final String COMMAND = "game_join_failed";
+    }
+
+    record GameHostFailed(
+            String requestId,
+            String reason
+    ) implements Server {
+
+        public static final String COMMAND = "game_host_failed";
     }
 
     record GameLaunchResponse(

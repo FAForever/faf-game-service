@@ -25,7 +25,7 @@ import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.GameInfoWithFilter;
 import com.faforever.server.player.PlayerGameFilter;
-import com.faforever.server.player.PlayerTracker;
+import com.faforever.server.player.PlayerRegistry;
 import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.annotation.Counted;
 import io.micrometer.core.instrument.Counter;
@@ -69,8 +69,9 @@ import java.util.concurrent.atomic.LongAdder;
 @Dependent
 class GameHandler {
 
-    private final GameTracker gameTracker;
-    private final PlayerTracker playerTracker;
+    private final PlayerGameStateRegistry playerGameStates;
+    private final GameRegistry gameRegistry;
+    private final PlayerRegistry playerRegistry;
 
     private final Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
     private final Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
@@ -109,19 +110,21 @@ class GameHandler {
     private @Nullable ScheduledFuture<?> allDisconnectedFuture;
     private LongTaskTimer.@Nullable Sample gameTimerSample;
 
-    GameHandler(GameTracker gameTracker, PlayerTracker playerTracker, MeterRegistry meterRegistry,
+    GameHandler(PlayerGameStateRegistry playerGameStates, GameRegistry gameRegistry, PlayerRegistry playerRegistry,
+                MeterRegistry meterRegistry,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("game-results-create") Emitter<GameResultsCreate> gameResultsCreateEmitter,
                 @Channel("game-launch-create") Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter,
                 @Channel("game-launch-fail") Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter,
-                @SuppressWarnings("CdiInjectionPointsInspection") @GpgMessageExecutor
+                @GpgMessageExecutor
                 ExecutorService gpgMessageExecutor,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettingsHandler gameSettingsHandler, GameHandlerRepository gameHandlerRepository,
                 InstantSource instantSource) {
-        this.gameTracker = gameTracker;
-        this.playerTracker = playerTracker;
+        this.playerGameStates = playerGameStates;
+        this.gameRegistry = gameRegistry;
+        this.playerRegistry = playerRegistry;
         this.gpgEmitter = gpgEmitter;
         this.lobbyEmitter = lobbyEmitter;
         this.gameResultsCreateEmitter = gameResultsCreateEmitter;
@@ -397,7 +400,7 @@ class GameHandler {
                             PlayerDetails hostDetails = playerDetailsMap.get(hostId);
                             if (hostDetails == null) {
                                 lobbyEmitter.send(OutboundGameMessage.forSession(player.getSessionId(),
-                                                                                 new GameMessage.GameJoinFailed(
+                                                                                 new GameMessage.GameJoinFailed(null,
                                                                                          "host_left_game", gameId)));
                             } else {
                                 hostedFuture.thenRun(() -> joinGame(hostDetails, player));
@@ -579,7 +582,7 @@ class GameHandler {
         }
 
         if (gameId != null) {
-            gameTracker.removeConnectionToGame(playerId, gameId);
+            playerGameStates.removePlaying(playerId, gameId);
         }
 
         if (details != null && playerId == details.host().id()) {
@@ -636,7 +639,7 @@ class GameHandler {
         }
 
         Set.copyOf(playerDetailsMap.keySet()).forEach(this::removePlayer);
-        gameTracker.removeGame(this);
+        gameRegistry.remove(this);
         List<Runnable> runnables = gpgMessageExecutor.shutdownNow();
         if (!runnables.isEmpty()) {
             LOG.warn("Game shutdown when gpg messages yet to be processed");
@@ -646,7 +649,7 @@ class GameHandler {
             return;
         }
 
-        playerTracker.stageUpdate(gameInfoWithFilter);
+        playerRegistry.stageUpdate(gameInfoWithFilter);
     }
 
     private void onFinish() {
@@ -685,7 +688,7 @@ class GameHandler {
             return;
         }
 
-        playerTracker.stageUpdate(gameInfo);
+        playerRegistry.stageUpdate(gameInfo);
     }
 
     enum State {

@@ -1,52 +1,100 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
+import com.faforever.server.game.PlayerGameState.LaunchId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.RatingRange;
 import com.faforever.server.game.dto.Visibility;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.InboundGameMessage;
+import com.faforever.server.message.service.OutboundGameMessage;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.enterprise.context.ApplicationScoped;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.eclipse.microprofile.reactive.messaging.Channel;
+import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 
 import java.nio.charset.StandardCharsets;
 
+/**
+ * Handles players hosting, joining and reconnecting to games, moving them through {@link PlayerGameStateRegistry} as
+ * they enter games in the {@link GameRegistry}.
+ */
 @Slf4j
 @ApplicationScoped
-@RequiredArgsConstructor
 public class GameMessageHandler {
 
-    private final GameTracker gameTracker;
-
+    private final Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
+    private final PlayerGameStateRegistry playerGameStates;
+    private final GameRegistry gameRegistry;
     private final GameMessageHandlerRepository gameMessageHandlerRepository;
-    private final GameDetailsRepository gameDetailsRepository;
+    private final GameObjectRepository gameObjectRepository;
+    private final MeterRegistry meterRegistry;
 
+    GameMessageHandler(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
+                       PlayerGameStateRegistry playerGameStates, GameRegistry gameRegistry,
+                       GameMessageHandlerRepository gameMessageHandlerRepository,
+                       GameObjectRepository gameObjectRepository, MeterRegistry meterRegistry) {
+        this.outboundEmitter = outboundEmitter;
+        this.playerGameStates = playerGameStates;
+        this.gameRegistry = gameRegistry;
+        this.gameMessageHandlerRepository = gameMessageHandlerRepository;
+        this.gameObjectRepository = gameObjectRepository;
+        this.meterRegistry = meterRegistry;
+    }
+
+    /**
+     * Handles the request and records it in the {@code faf.games.action} metric, tagged with the action type and
+     * whether it succeeded. A request that throws is recorded as a failure.
+     */
     @Incoming("game-inbound")
-    public void handleRequest(InboundGameMessage<GameMessage.Client> request) {
-        long sessionId = request.sessionId();
-        int playerId = request.playerId();
-        switch (request.message()) {
-            case GameMessage.HostGameRequest hostGameRequest -> hostGame(sessionId, playerId, hostGameRequest);
-            case GameMessage.JoinGameRequest joinGameRequest -> joinGame(sessionId, playerId, joinGameRequest);
-            case GameMessage.RestoreGameSessionRequest restoreGameSessionRequest ->
-                    restoreGameSession(sessionId, playerId, restoreGameSessionRequest);
+    void handleRequest(InboundGameMessage<GameMessage.Client> request) {
+        boolean success = false;
+        try {
+            success = processRequest(request);
+        } finally {
+            meterRegistry.counter("faf.games.action", "type", actionType(request.message()), "result",
+                                  success ? "success" : "failure").increment();
         }
     }
 
-    private void hostGame(long sessionId, int playerId, GameMessage.HostGameRequest hostMessage) {
+    /**
+     * @return whether the player hosted, joined or reconnected to the game
+     */
+    boolean processRequest(InboundGameMessage<GameMessage.Client> request) {
+        long sessionId = request.sessionId();
+        int playerId = request.playerId();
+        return switch (request.message()) {
+            case GameMessage.HostGameRequest hostGameRequest -> hostGame(sessionId, playerId, hostGameRequest);
+            case GameMessage.JoinGameRequest joinGameRequest -> joinGame(sessionId, playerId, joinGameRequest);
+            case GameMessage.RestoreGameSessionRequest restoreGameSessionRequest ->
+                    restoreConnectionToGame(sessionId, playerId, restoreGameSessionRequest.gameId());
+        };
+    }
+
+    private static String actionType(GameMessage.Client message) {
+        return switch (message) {
+            case GameMessage.HostGameRequest _ -> "host";
+            case GameMessage.JoinGameRequest _ -> "join";
+            case GameMessage.RestoreGameSessionRequest _ -> "restore";
+        };
+    }
+
+    private boolean hostGame(long sessionId, int playerId, GameMessage.HostGameRequest hostMessage) {
+        String requestId = hostMessage.requestId();
         String title = hostMessage.title();
         if (title.isBlank()) {
-            throw new IllegalStateException("Title must not be empty");
+            return hostFailed(sessionId, requestId, "title_empty");
         }
 
         if (!StandardCharsets.US_ASCII.newEncoder().canEncode(title)) {
-            throw new IllegalStateException("Title must contain only ascii characters");
+            return hostFailed(sessionId, requestId, "title_not_ascii");
         }
 
         String featuredModTechnicalName = hostMessage.featuredMod();
@@ -55,7 +103,8 @@ public class GameMessageHandler {
         }
         FeaturedMod featuredMod = gameMessageHandlerRepository.loadFeaturedMod(featuredModTechnicalName);
         if (featuredMod == null) {
-            throw new IllegalStateException("Unknown featured mod %s".formatted(featuredModTechnicalName));
+            LOG.warn("Unknown featured mod {}", featuredModTechnicalName);
+            return hostFailed(sessionId, requestId, "unknown_featured_mod");
         }
 
         String mapName = hostMessage.mapName();
@@ -75,35 +124,107 @@ public class GameMessageHandler {
         };
 
 
-        Leaderboard leaderboard = gameDetailsRepository.loadLeaderboard(1);
+        Leaderboard leaderboard = gameObjectRepository.loadLeaderboard(1);
         if (leaderboard == null) {
-            throw new IllegalStateException("Unknown leaderboard id 1");
+            LOG.error("Unknown leaderboard id 1");
+            return hostFailed(sessionId, requestId, "unknown_leaderboard");
         }
 
-        GamePlayer host = gameDetailsRepository.loadPlayer(playerId);
+        GamePlayer host = gameObjectRepository.loadPlayer(playerId);
         if (host == null) {
-            throw new IllegalStateException("Unknown player id");
+            LOG.warn("Unknown host player id {}", playerId);
+            return hostFailed(sessionId, requestId, "unknown_player");
         }
 
-        gameTracker.hostGame(sessionId, title, mapName,
-                             new GameDetails(visibility, hostMessage.password(), leaderboard,
-                                             GameType.PlayerControlled.CUSTOM,
-                                             featuredMod, host,
-                                             new RatingRange(enforceRatingRange, ratingMin, ratingMax)),
-                             hostMessage.requestId());
+        GameDetails gameDetails = new GameDetails(visibility, hostMessage.password(), leaderboard,
+                                                  GameType.PlayerControlled.CUSTOM, featuredMod, host,
+                                                  new RatingRange(enforceRatingRange, ratingMin, ratingMax));
+        LaunchId launchId = new LaunchId.Host(requestId);
+        if (!playerGameStates.tryPrepareLaunch(host.id(), gameDetails.gameType(), launchId)) {
+            return hostFailed(sessionId, requestId, "player_not_ready");
+        }
+
+        GameHandler gameHandler = gameRegistry.create(title, mapName, gameDetails);
+        if (!playerGameStates.launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, host), launchId)) {
+            gameHandler.closeGame();
+            return hostFailed(sessionId, requestId, "player_not_ready");
+        }
+
+        return true;
     }
 
-    private void joinGame(long sessionId, int playerId, GameMessage.JoinGameRequest joinMessage) {
-        GamePlayer player = gameDetailsRepository.loadPlayer(playerId);
+    /**
+     * Tells the session its host request failed.
+     *
+     * @return false, so callers can return it as the outcome of the request
+     */
+    private boolean hostFailed(long sessionId, String requestId, String reason) {
+        outboundEmitter.send(
+                OutboundGameMessage.forSession(sessionId, new GameMessage.GameHostFailed(requestId, reason)));
+        return false;
+    }
+
+    private boolean joinGame(long sessionId, int playerId, GameMessage.JoinGameRequest joinMessage) {
+        String requestId = joinMessage.requestId();
+        int gameId = joinMessage.gameId();
+        GamePlayer player = gameObjectRepository.loadPlayer(playerId);
         if (player == null) {
-            throw new IllegalStateException("Unknown player id");
+            LOG.warn("Unknown joining player id {}", playerId);
+            return joinFailed(sessionId, requestId, "unknown_player", gameId);
         }
 
-        gameTracker.joinGame(sessionId, player, joinMessage.gameId(), joinMessage.password(), joinMessage.requestId());
+        GameHandler gameHandler = gameRegistry.get(gameId);
+        if (gameHandler == null) {
+            return joinFailed(sessionId, requestId, "host_left_game", gameId);
+        }
+
+        if (!gameHandler.isJoinable()) {
+            return joinFailed(sessionId, requestId, "game_not_ready", gameId);
+        }
+
+        if (!gameHandler.passwordMatches(joinMessage.password())) {
+            return joinFailed(sessionId, requestId, "bad_password", gameId);
+        }
+
+        if (!gameHandler.isVisibleToPlayer(player)) {
+            return joinFailed(sessionId, requestId, "not_eligible", gameId);
+        }
+
+        if (!playerGameStates.launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), null)) {
+            return joinFailed(sessionId, requestId, "player_not_ready", gameId);
+        }
+
+        return true;
     }
 
-    private void restoreGameSession(long sessionId, int playerId,
-                                    GameMessage.RestoreGameSessionRequest restoreMessage) {
-        gameTracker.restoreConnectionToGame(sessionId, playerId, restoreMessage.gameId());
+    /**
+     * Tells the session its join request failed.
+     *
+     * @return false, so callers can return it as the outcome of the request
+     */
+    private boolean joinFailed(long sessionId, String requestId, String reason, int gameId) {
+        outboundEmitter.send(
+                OutboundGameMessage.forSession(sessionId, new GameMessage.GameJoinFailed(requestId, reason, gameId)));
+        return false;
+    }
+
+    boolean restoreConnectionToGame(long sessionId, int playerId, int gameId) {
+        GameHandler gameHandler = gameRegistry.get(gameId);
+        if (gameHandler == null) {
+            LOG.warn("Trying to restore connection to game that no longer exists");
+            return false;
+        }
+
+        if (!playerGameStates.tryRestore(playerId, gameId)) {
+            LOG.warn("Trying to reconnect player to game they are not a part of: game id {}", gameId);
+            return false;
+        }
+
+        if (!gameHandler.updatePlayerSession(playerId, sessionId)) {
+            playerGameStates.removePlaying(playerId, gameId);
+            return false;
+        }
+
+        return true;
     }
 }

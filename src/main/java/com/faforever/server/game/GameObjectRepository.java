@@ -11,19 +11,16 @@ import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import io.quarkus.cache.CacheInvalidate;
 import io.quarkus.cache.CacheResult;
-import jakarta.annotation.Nullable;
 import jakarta.data.repository.By;
 import jakarta.data.repository.Find;
 import jakarta.data.repository.Repository;
 import jakarta.data.repository.Select;
 import jakarta.transaction.Transactional;
-
-import java.util.Collection;
-import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 @Transactional
 @Repository
-interface GameDetailsRepository {
+interface GameObjectRepository {
 
     @Find(FeaturedModEntity.class)
     @Select("id")
@@ -31,7 +28,6 @@ interface GameDetailsRepository {
     @CacheResult(cacheName = "featured-mod")
     @Nullable
     FeaturedMod loadFeaturedMod(@By(_FeaturedModEntity.ID) int id);
-
 
     @Find(LeaderboardEntity.class)
     @Select("id")
@@ -46,11 +42,6 @@ interface GameDetailsRepository {
     @Nullable
     @CacheResult(cacheName = "player")
     GamePlayer loadPlayer(@By(By.ID) int id);
-
-    @Find(PlayerEntity.class)
-    @Select("id")
-    @Select("name")
-    List<GamePlayer> loadPlayers(@By(By.ID) Collection<Integer> ids);
 
     @Transactional(Transactional.TxType.SUPPORTS)
     @CacheInvalidate(cacheName = "player")

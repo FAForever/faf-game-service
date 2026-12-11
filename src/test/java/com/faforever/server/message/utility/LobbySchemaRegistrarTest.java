@@ -44,6 +44,7 @@ public class LobbySchemaRegistrarTest {
 
         assertEquals(Set.of(key(Direction.OUTBOUND, "game", "game_info"),
                             key(Direction.OUTBOUND, "game", "game_join_failed"),
+                            key(Direction.OUTBOUND, "game", "game_host_failed"),
                             key(Direction.OUTBOUND, "game", "game_launch"), key(Direction.INBOUND, "game", "game_host"),
                             key(Direction.INBOUND, "game", "game_join"),
                             key(Direction.INBOUND, "game", "restore_game_session")), registered);
@@ -53,7 +54,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithAllFieldsIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_host", """
+        assertValid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -74,7 +75,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithNullableFieldsNullIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_host", """
+        assertValid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-2",
@@ -95,7 +96,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithNullableFieldsAbsentIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_host", """
+        assertValid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-3",
@@ -111,7 +112,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithPasswordAccessAndPublicVisibilityIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_host", """
+        assertValid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-4",
@@ -128,7 +129,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithPublicAccessAndFriendsVisibilityIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_host", """
+        assertValid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-5",
@@ -146,21 +147,21 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameJoinWithPasswordIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_join", """
+        assertValid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-6", "uid": 42, "password": "secret"}
                 """);
     }
 
     @Test
     void testGameJoinWithNullPasswordIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_join", """
+        assertValid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-7", "uid": 42, "password": null}
                 """);
     }
 
     @Test
     void testGameJoinWithoutPasswordIsValid() {
-        assertValid(Direction.INBOUND, "game", "game_join", """
+        assertValid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-8", "uid": 42}
                 """);
     }
@@ -169,7 +170,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testRestoreGameSessionIsValid() {
-        assertValid(Direction.INBOUND, "game", "restore_game_session", """
+        assertValid(Direction.INBOUND, "restore_game_session", """
                 {"command": "restore_game_session", "request_id": "req-9", "game_id": 42}
                 """);
     }
@@ -178,7 +179,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithoutCommandIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "request_id": "req-1",
                   "title": "Test Game",
@@ -193,7 +194,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithWrongCommandIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_join",
                   "request_id": "req-1",
@@ -209,7 +210,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithoutRequestIdIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "title": "Test Game",
@@ -224,7 +225,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithoutTitleIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -239,7 +240,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithNullTitleIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -255,7 +256,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithoutAccessIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -270,7 +271,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithUnknownAccessIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -286,7 +287,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithoutVisibilityIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -301,7 +302,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithUnknownVisibilityIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -317,7 +318,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithoutEnforceRatingRangeIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -332,7 +333,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithStringRatingMinIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -349,7 +350,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithNonBooleanOptionsIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -365,7 +366,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithUnknownPropertyIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "request_id": "req-1",
@@ -382,7 +383,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameHostWithCamelCasePropertyIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_host", """
+        assertInvalid(Direction.INBOUND, "game_host", """
                 {
                   "command": "game_host",
                   "requestId": "req-1",
@@ -400,56 +401,56 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameJoinWithWrongCommandIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_host", "request_id": "req-1", "uid": 42}
                 """);
     }
 
     @Test
     void testGameJoinWithoutRequestIdIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "uid": 42}
                 """);
     }
 
     @Test
     void testGameJoinWithoutUidIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-1"}
                 """);
     }
 
     @Test
     void testGameJoinWithNullUidIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-1", "uid": null}
                 """);
     }
 
     @Test
     void testGameJoinWithStringUidIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-1", "uid": "42"}
                 """);
     }
 
     @Test
     void testGameJoinWithGameIdInsteadOfUidIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-1", "game_id": 42}
                 """);
     }
 
     @Test
     void testGameJoinWithNonStringPasswordIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-1", "uid": 42, "password": 1234}
                 """);
     }
 
     @Test
     void testGameJoinWithUnknownPropertyIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "game_join", """
+        assertInvalid(Direction.INBOUND, "game_join", """
                 {"command": "game_join", "request_id": "req-1", "uid": 42, "faction": "uef"}
                 """);
     }
@@ -458,42 +459,42 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testRestoreGameSessionWithWrongCommandIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "restore_game_session", """
+        assertInvalid(Direction.INBOUND, "restore_game_session", """
                 {"command": "game_join", "request_id": "req-1", "game_id": 42}
                 """);
     }
 
     @Test
     void testRestoreGameSessionWithoutRequestIdIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "restore_game_session", """
+        assertInvalid(Direction.INBOUND, "restore_game_session", """
                 {"command": "restore_game_session", "game_id": 42}
                 """);
     }
 
     @Test
     void testRestoreGameSessionWithoutGameIdIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "restore_game_session", """
+        assertInvalid(Direction.INBOUND, "restore_game_session", """
                 {"command": "restore_game_session", "request_id": "req-1"}
                 """);
     }
 
     @Test
     void testRestoreGameSessionWithStringGameIdIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "restore_game_session", """
+        assertInvalid(Direction.INBOUND, "restore_game_session", """
                 {"command": "restore_game_session", "request_id": "req-1", "game_id": "42"}
                 """);
     }
 
     @Test
     void testRestoreGameSessionWithUidInsteadOfGameIdIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "restore_game_session", """
+        assertInvalid(Direction.INBOUND, "restore_game_session", """
                 {"command": "restore_game_session", "request_id": "req-1", "uid": 42}
                 """);
     }
 
     @Test
     void testRestoreGameSessionWithUnknownPropertyIsInvalid() {
-        assertInvalid(Direction.INBOUND, "game", "restore_game_session", """
+        assertInvalid(Direction.INBOUND, "restore_game_session", """
                 {"command": "restore_game_session", "request_id": "req-1", "game_id": 42, "password": "secret"}
                 """);
     }
@@ -502,16 +503,32 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameJoinFailedIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_join_failed", """
+        assertValid(Direction.OUTBOUND, "game_join_failed", """
                 {"command": "game_join_failed", "reason": "Game is full", "uid": 42}
                 """);
+    }
+
+    // ---- Outbound: game_host_failed ----
+
+    @Test
+    void testGameHostFailedIsValid() {
+        assertValid(Direction.OUTBOUND, "game_host_failed", """
+                                                            {"command": "game_host_failed", "request_id": "1234", "reason": "title_empty"}
+                                                            """);
+    }
+
+    @Test
+    void testGameHostFailedWithUnknownPropertyIsInvalid() {
+        assertInvalid(Direction.OUTBOUND, "game_host_failed", """
+                                                              {"command": "game_host_failed", "request_id": "1234", "reason": "title_empty", "uid": 42}
+                                                              """);
     }
 
     // ---- Outbound: game_launch ----
 
     @Test
     void testGameLaunchWithAllFieldsIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", """
+        assertValid(Direction.OUTBOUND, "game_launch", """
                 {
                   "command": "game_launch",
                   "uid": 7,
@@ -533,7 +550,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameLaunchWithNullableFieldsNullIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", """
+        assertValid(Direction.OUTBOUND, "game_launch", """
                 {
                   "command": "game_launch",
                   "uid": 7,
@@ -555,7 +572,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameLaunchWithNullableFieldsAbsentIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", """
+        assertValid(Direction.OUTBOUND, "game_launch", """
                 {
                   "command": "game_launch",
                   "uid": 7,
@@ -573,76 +590,76 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameLaunchWithDefaultLobbyInitModeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "uef"));
     }
 
     @Test
     void testGameLaunchWithAutoLobbyInitModeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("1", "custom", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("1", "custom", "uef"));
     }
 
     @Test
     void testGameLaunchWithCustomGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "uef"));
     }
 
     @Test
     void testGameLaunchWithCoopGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "coop", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "coop", "uef"));
     }
 
     @Test
     void testGameLaunchWithMatchmakerGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "matchmaker", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "matchmaker", "uef"));
     }
 
     @Test
     void testGameLaunchWithArbitraryGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "tournament", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "tournament", "uef"));
     }
 
     @Test
     void testGameLaunchWithUefFactionIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "uef"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "uef"));
     }
 
     @Test
     void testGameLaunchWithAeonFactionIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "aeon"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "aeon"));
     }
 
     @Test
     void testGameLaunchWithCybranFactionIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "cybran"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "cybran"));
     }
 
     @Test
     void testGameLaunchWithSeraphimFactionIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "seraphim"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "seraphim"));
     }
 
     @Test
     void testGameLaunchWithRandomFactionIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "random"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "random"));
     }
 
     @Test
     void testGameLaunchWithCivilianFactionIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_launch", gameLaunch("0", "custom", "civilian"));
+        assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "civilian"));
     }
 
     // ---- Outbound: game_info ----
 
     @Test
     void testGameInfoWithEmptyListIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", """
+        assertValid(Direction.OUTBOUND, "game_info", """
                 {"command": "game_info", "games": []}
                 """);
     }
 
     @Test
     void testGameInfoWithAllFieldsIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", """
+        assertValid(Direction.OUTBOUND, "game_info", """
                 {
                   "command": "game_info",
                   "games": [
@@ -677,7 +694,7 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameInfoWithNullableFieldsNullIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", """
+        assertValid(Direction.OUTBOUND, "game_info", """
                 {
                   "command": "game_info",
                   "games": [
@@ -712,47 +729,47 @@ public class LobbySchemaRegistrarTest {
 
     @Test
     void testGameInfoWithCustomGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "public", "open"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "open"));
     }
 
     @Test
     void testGameInfoWithCoopGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("coop", "public", "open"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("coop", "public", "open"));
     }
 
     @Test
     void testGameInfoWithMatchmakerGameTypeIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("matchmaker", "public", "open"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("matchmaker", "public", "open"));
     }
 
     @Test
     void testGameInfoWithPublicVisibilityIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "public", "open"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "open"));
     }
 
     @Test
     void testGameInfoWithFriendsVisibilityIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "friends", "open"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "friends", "open"));
     }
 
     @Test
     void testGameInfoWithUnknownStateIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "public", "unknown"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "unknown"));
     }
 
     @Test
     void testGameInfoWithPlayingStateIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "public", "playing"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "playing"));
     }
 
     @Test
     void testGameInfoWithOpenStateIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "public", "open"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "open"));
     }
 
     @Test
     void testGameInfoWithClosedStateIsValid() {
-        assertValid(Direction.OUTBOUND, "game", "game_info", gameInfo("custom", "public", "closed"));
+        assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "closed"));
     }
 
     private static String gameLaunch(String initMode, String gameType, String faction) {
@@ -803,16 +820,16 @@ public class LobbySchemaRegistrarTest {
                 """.formatted(gameType, visibility, state);
     }
 
-    private void assertValid(Direction direction, String route, String command, String json) {
-        Schema schema = getSchema(direction, route, command);
+    private void assertValid(Direction direction, String command, String json) {
+        Schema schema = getSchema(direction, "game", command);
 
         List<Error> errors = schema.validate(json, InputFormat.JSON);
 
         assertTrue(errors.isEmpty(), () -> "Schema validation failed: " + errors + "\nSchema: " + schema);
     }
 
-    private void assertInvalid(Direction direction, String route, String command, String json) {
-        Schema schema = getSchema(direction, route, command);
+    private void assertInvalid(Direction direction, String command, String json) {
+        Schema schema = getSchema(direction, "game", command);
 
         List<Error> errors = schema.validate(json, InputFormat.JSON);
 

@@ -1,0 +1,218 @@
+package com.faforever.server.game;
+
+import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.Launching;
+import com.faforever.server.game.PlayerGameState.Locked;
+import com.faforever.server.game.PlayerGameState.Playing;
+import com.faforever.server.game.dto.PlayerLaunchDetails;
+import com.faforever.server.message.client.dto.GameType;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.scheduler.Scheduled;
+import jakarta.enterprise.context.ApplicationScoped;
+import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
+
+/**
+ * Tracks what each player is doing with respect to games and owns every transition between those states. A player
+ * with no entry is free, and an expired {@link Locked} state is treated as free. Expired locks and
+ * playing states for games no longer in the {@link GameRegistry} are cleaned up periodically.
+ */
+@Slf4j
+@ApplicationScoped
+public class PlayerGameStateRegistry {
+
+    private final InstantSource instantSource;
+    private final GameRegistry gameRegistry;
+    private final GameObjectRepository gameObjectRepository;
+    private final Map<Integer, PlayerGameState> states = new ConcurrentHashMap<>();
+
+    PlayerGameStateRegistry(InstantSource instantSource, GameRegistry gameRegistry,
+                            GameObjectRepository gameObjectRepository, MeterRegistry meterRegistry) {
+        this.instantSource = instantSource;
+        this.gameRegistry = gameRegistry;
+        this.gameObjectRepository = gameObjectRepository;
+        meterRegistry.gauge("faf.player.game", states,
+                            stateMap -> stateMap.values().stream().filter(state -> state instanceof Playing).count());
+    }
+
+    @Nullable GameHandler getGame(int playerId) {
+        if (!(states.get(playerId) instanceof Playing(int gameId))) {
+            return null;
+        }
+
+        GameHandler gameHandler = gameRegistry.get(gameId);
+        if (gameHandler == null) {
+            states.remove(playerId, new Playing(gameId));
+        }
+
+        return gameHandler;
+    }
+
+    /**
+     * Locks the player for {@code gameType}. A lock the player already holds for the same game type is extended.
+     */
+    boolean tryLock(int playerId, GameType.ServiceControlled gameType, Duration expiry) {
+        return transition(playerId, new Locked(gameType, instantSource.instant().plus(expiry)),
+                          free().or(lockedFor(gameType)));
+    }
+
+    void releaseLock(int playerId, GameType.ServiceControlled gameType) {
+        removeIf(playerId, state -> state instanceof Locked locked && Objects.equals(locked.gameType(), gameType));
+    }
+
+    /**
+     * Prepares a free player, or one locked for {@code gameType}, to be launched by moving them to {@link Launching} for
+     * {@code launchId}. A lock held for {@code gameType} is consumed.
+     */
+    boolean tryPrepareLaunch(int playerId, GameType gameType, LaunchId launchId) {
+        return transition(playerId, new Launching(launchId), free().or(lockedFor(gameType)));
+    }
+
+    /**
+     * Clears the player's state if they are still launching for {@code launchId}. Any lock the player held before the
+     * launch is not restored, so a canceled launch consumes it. Does nothing for any other state, so it is safe to call
+     * after the player has moved on to {@link Playing}.
+     */
+    void cancelLaunch(int playerId, LaunchId launchId) {
+        removeIf(playerId, state -> state instanceof Launching(LaunchId id) && Objects.equals(id, launchId));
+    }
+
+    /**
+     * Moves the player to {@link Playing} and launches them into the game. With a {@code launchId} the player must be
+     * in the {@link Launching} state it owns; without one the player must be free. If the launch is unsuccessful the
+     * playing state is removed.
+     *
+     * @return whether the player was launched
+     */
+    boolean launch(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails, @Nullable LaunchId launchId) {
+        int playerId = playerLaunchDetails.player().id();
+        int gameId = gameHandler.getGameId();
+        if (!transition(playerId, new Playing(gameId), launchingFor(launchId))) {
+            LOG.warn("Player {} not able to launch for request {}, not launching into game {}", playerId, launchId,
+                     gameId);
+            return false;
+        }
+
+        if (!gameHandler.launch(playerLaunchDetails)) {
+            removePlaying(playerId, gameId);
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Puts a free player, or one already playing {@code gameId}, back into {@link Playing} {@code gameId}.
+     */
+    boolean tryRestore(int playerId, int gameId) {
+        return transition(playerId, new Playing(gameId),
+                          free().or(playing(gameId)));
+    }
+
+    void removePlaying(int playerId, int gameId) {
+        states.remove(playerId, new Playing(gameId));
+    }
+
+    /**
+     * Clears whatever state the player was in when their session ended, and marks them disconnected from the game they
+     * were playing.
+     */
+    public void onSessionGone(long sessionId, int playerId) {
+        gameObjectRepository.evictPlayerFromCache(playerId);
+        if (!(states.remove(playerId) instanceof Playing(int gameId))) {
+            LOG.debug("Disconnected player not in game");
+            return;
+        }
+
+        GameHandler gameHandler = gameRegistry.get(gameId);
+        if (gameHandler == null) {
+            LOG.warn("Game no longer exists");
+            return;
+        }
+
+        gameHandler.markPlayerDisconnected(sessionId, playerId);
+    }
+
+    @Scheduled(every = "1s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
+               concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    void cleanUpExpiredStates() {
+        removeExpiredLocks();
+        removePlayingNonExistentGames();
+    }
+
+    /**
+     * Removes locks at or past their expiration time.
+     */
+    private void removeExpiredLocks() {
+        Instant now = instantSource.instant();
+        removeAllMatching(state -> state instanceof Locked locked && !now.isBefore(locked.expirationTime()),
+                          "expired locks");
+    }
+
+    private void removePlayingNonExistentGames() {
+        removeAllMatching(state -> state instanceof Playing(int gameId) && !gameRegistry.contains(gameId),
+                          "playing states of non existent games");
+    }
+
+    Map<Integer, PlayerGameState> getStates() {
+        return Map.copyOf(states);
+    }
+
+    /**
+     * Atomically moves the player to {@code next} if their current state, which is null for a player with no state,
+     * matches {@code allowedFrom}.
+     *
+     * @return whether the player moved to {@code next}
+     */
+    private boolean transition(int playerId, PlayerGameState next, Predicate<@Nullable PlayerGameState> allowedFrom) {
+        return states.compute(playerId, (_, current) -> allowedFrom.test(current) ? next : current) == next;
+    }
+
+    /**
+     * Matches a player with no state or an expired lock. The predicate is also given null for a player with no state.
+     */
+    private Predicate<@Nullable PlayerGameState> free() {
+        Instant now = instantSource.instant();
+        return state -> state == null || state instanceof Locked locked && locked.isExpired(now);
+    }
+
+    private Predicate<@Nullable PlayerGameState> lockedFor(GameType gameType) {
+        return state -> state instanceof Locked locked && Objects.equals(locked.gameType(), gameType);
+    }
+
+    private Predicate<@Nullable PlayerGameState> launchingFor(@Nullable LaunchId launchId) {
+        return launchId == null ? free() : new Launching(launchId)::equals;
+    }
+
+    private Predicate<@Nullable PlayerGameState> playing(int gameId) {
+        return state -> state instanceof Playing(int playingGameId) && playingGameId == gameId;
+    }
+
+    private void removeIf(int playerId, Predicate<PlayerGameState> predicate) {
+        states.computeIfPresent(playerId, (_, current) -> predicate.test(current) ? null : current);
+    }
+
+    private void removeAllMatching(Predicate<PlayerGameState> predicate, String description) {
+        int removed = 0;
+        for (Map.Entry<Integer, PlayerGameState> entry : states.entrySet()) {
+            // conditional remove so a state changed since it was tested is kept
+            if (predicate.test(entry.getValue()) && states.remove(entry.getKey(), entry.getValue())) {
+                removed++;
+            }
+        }
+
+        if (removed == 0) {
+            LOG.debug("No {} to remove", description);
+        } else {
+            LOG.info("Removed {} {}", removed, description);
+        }
+    }
+}

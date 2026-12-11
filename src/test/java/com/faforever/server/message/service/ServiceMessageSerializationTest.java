@@ -315,12 +315,12 @@ class ServiceMessageSerializationTest {
     @Test
     void serializeOutboundGameMessageForSession() throws JSONException {
         String json = jsonMapper.writeValueAsString(
-                OutboundGameMessage.forSession(100, new GameMessage.GameJoinFailed("Game is full", 7)));
+                OutboundGameMessage.forSession(100, new GameMessage.GameJoinFailed("1234", "Game is full", 7)));
 
         JSONAssert.assertEquals("""
                                 {
                                   "target": {"@type": "session", "session_id": 100},
-                                  "message": {"command": "game_join_failed", "reason": "Game is full", "uid": 7}
+                                  "message": {"command": "game_join_failed", "request_id": "1234", "reason": "Game is full", "uid": 7}
                                 }
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
@@ -328,12 +328,12 @@ class ServiceMessageSerializationTest {
     @Test
     void serializeOutboundGameMessageForPlayer() throws JSONException {
         String json = jsonMapper.writeValueAsString(
-                OutboundGameMessage.forPlayer(42, new GameMessage.GameJoinFailed("Game is full", 7)));
+                OutboundGameMessage.forPlayer(42, new GameMessage.GameJoinFailed("1234", "Game is full", 7)));
 
         JSONAssert.assertEquals("""
                                 {
                                   "target": {"@type": "player", "player_id": 42},
-                                  "message": {"command": "game_join_failed", "reason": "Game is full", "uid": 7}
+                                  "message": {"command": "game_join_failed", "request_id": "1234", "reason": "Game is full", "uid": 7}
                                 }
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
@@ -341,12 +341,12 @@ class ServiceMessageSerializationTest {
     @Test
     void serializeOutboundGameMessageForAll() throws JSONException {
         String json = jsonMapper.writeValueAsString(
-                OutboundGameMessage.forAll(new GameMessage.GameJoinFailed("Game is full", 7)));
+                OutboundGameMessage.forAll(new GameMessage.GameJoinFailed("1234", "Game is full", 7)));
 
         JSONAssert.assertEquals("""
                                 {
                                   "target": {"@type": "all"},
-                                  "message": {"command": "game_join_failed", "reason": "Game is full", "uid": 7}
+                                  "message": {"command": "game_join_failed", "request_id": "1234", "reason": "Game is full", "uid": 7}
                                 }
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }

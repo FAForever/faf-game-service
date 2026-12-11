@@ -30,7 +30,7 @@ import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.GameInfoWithFilter;
-import com.faforever.server.player.PlayerTracker;
+import com.faforever.server.player.PlayerRegistry;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
@@ -117,9 +117,11 @@ class GameHandlerTest {
     ManualScheduledExecutorService scheduledExecutorService;
 
     @InjectMock
-    GameTracker gameTracker;
+    PlayerGameStateRegistry playerGameStates;
     @InjectMock
-    PlayerTracker playerTracker;
+    GameRegistry gameRegistry;
+    @InjectMock
+    PlayerRegistry playerRegistry;
     @InjectMock
     GameSettingsHandler gameSettingsHandler;
     @InjectMock
@@ -232,7 +234,7 @@ class GameHandlerTest {
 
     private GameInfoWithFilter lastStagedUpdate() {
         ArgumentCaptor<GameInfoWithFilter> captor = ArgumentCaptor.forClass(GameInfoWithFilter.class);
-        verify(playerTracker, atLeastOnce()).stageUpdate(captor.capture());
+        verify(playerRegistry, atLeastOnce()).stageUpdate(captor.capture());
         return captor.getValue();
     }
 
@@ -297,9 +299,9 @@ class GameHandlerTest {
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
-            verify(gameTracker).removeConnectionToGame(HOST.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
             verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameTracker).removeGame(gameHandler);
+            verify(gameRegistry).remove(gameHandler);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
 
@@ -308,8 +310,9 @@ class GameHandlerTest {
             gameHandler.closeGame();
 
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
-            verify(gameTracker).removeGame(gameHandler);
-            verifyNoInteractions(gameLaunchFailEmitter, gameResultsCreateEmitter, gameHandlerRepository, playerTracker);
+            verify(gameRegistry).remove(gameHandler);
+            verifyNoInteractions(gameLaunchFailEmitter, gameResultsCreateEmitter, gameHandlerRepository,
+                                 playerRegistry);
         }
 
         @Test
@@ -328,7 +331,7 @@ class GameHandlerTest {
             gameHandler.closeGame();
 
             verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameTracker).removeGame(gameHandler);
+            verify(gameRegistry).remove(gameHandler);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
     }
@@ -425,7 +428,7 @@ class GameHandlerTest {
 
             assertFalse(launch(HOST));
 
-            verify(gameTracker).removeConnectionToGame(HOST.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
         }
 
         @Test
@@ -571,7 +574,8 @@ class GameHandlerTest {
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
             verify(lobbyEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
-                                                                     new GameMessage.GameJoinFailed("host_left_game",
+                                                                     new GameMessage.GameJoinFailed(null,
+                                                                                                    "host_left_game",
                                                                                                     GAME_ID)));
         }
 
@@ -651,7 +655,7 @@ class GameHandlerTest {
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameSettingsHandler, never()).removePlayer(PLAYER.id());
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
         }
@@ -663,7 +667,7 @@ class GameHandlerTest {
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
 
-            verify(gameTracker, never()).removeConnectionToGame(anyInt(), anyInt());
+            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
         }
 
         @Test
@@ -674,7 +678,7 @@ class GameHandlerTest {
             gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameSettingsHandler).removePlayer(PLAYER.id());
         }
 
@@ -687,7 +691,7 @@ class GameHandlerTest {
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
 
-            verify(gameTracker, never()).removeConnectionToGame(anyInt(), anyInt());
+            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
         }
 
         @Test
@@ -699,7 +703,7 @@ class GameHandlerTest {
             gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
             scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
 
-            verify(gameTracker, never()).removeConnectionToGame(anyInt(), anyInt());
+            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
         }
 
         @Test
@@ -710,7 +714,7 @@ class GameHandlerTest {
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameSettingsHandler).removePlayer(PLAYER.id());
             verify(gpgEmitter).send(gpgTo(HOST_SESSION_ID, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
             verify(gpgEmitter).send(gpgTo(OTHER_SESSION_ID, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
@@ -725,9 +729,9 @@ class GameHandlerTest {
             send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
             verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameTracker).removeConnectionToGame(HOST.id(), GAME_ID);
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
-            verify(gameTracker).removeGame(gameHandler);
+            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
+            verify(gameRegistry).remove(gameHandler);
             verify(gameLaunchCreateEmitter, never()).send(any(GameLaunchResult.Success.class));
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
             assertEquals(GameStatus.CLOSED, lastStagedUpdate().gameInfo().state());
@@ -741,7 +745,7 @@ class GameHandlerTest {
             gameHandler.closeGame();
 
             verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameTracker).removeGame(gameHandler);
+            verify(gameRegistry).remove(gameHandler);
         }
 
         @Test
@@ -1008,7 +1012,7 @@ class GameHandlerTest {
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameSettingsHandler, never()).removePlayer(anyInt());
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
         }
@@ -1020,7 +1024,7 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
 
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
-            verify(gameTracker, never()).removeGame(any());
+            verify(gameRegistry, never()).remove(any());
         }
 
         @Test
@@ -1040,9 +1044,9 @@ class GameHandlerTest {
                     Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))), new TeamResult(
                     Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.DEFEAT, -10)))));
             verify(gameResultsCreateEmitter).send(new GameResultsCreate(GAME_ID, GLOBAL.technicalName()));
-            verify(gameTracker).removeConnectionToGame(HOST.id(), GAME_ID);
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
-            verify(gameTracker).removeGame(gameHandler);
+            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
+            verify(gameRegistry).remove(gameHandler);
             verifyNoInteractions(gameLaunchFailEmitter);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
             assertEquals(GameStatus.CLOSED, lastStagedUpdate().gameInfo().state());
@@ -1066,7 +1070,7 @@ class GameHandlerTest {
 
             gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
 
-            verify(gameTracker).removeConnectionToGame(PLAYER.id(), GAME_ID);
+            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
         }
 
@@ -1076,11 +1080,11 @@ class GameHandlerTest {
             gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
             send(HOST, new GPGMessage.GameEnded());
 
-            verify(gameTracker, never()).removeGame(any());
+            verify(gameRegistry, never()).remove(any());
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
-            verify(gameTracker).removeGame(gameHandler);
+            verify(gameRegistry).remove(gameHandler);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
 
@@ -1093,7 +1097,7 @@ class GameHandlerTest {
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(Duration.ofMinutes(10));
 
-            verify(gameTracker, never()).removeGame(any());
+            verify(gameRegistry, never()).remove(any());
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
         }
 

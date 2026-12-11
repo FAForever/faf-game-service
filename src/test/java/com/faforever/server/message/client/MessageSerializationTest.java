@@ -72,13 +72,27 @@ class MessageSerializationTest {
 
     @Test
     void serializeGameJoinFailed() throws JSONException {
-        String json = serializeGameServer(new GameMessage.GameJoinFailed("Game is full", 42));
+        String json = serializeGameServer(new GameMessage.GameJoinFailed("1234", "Game is full", 42));
 
         JSONAssert.assertEquals("""
                                 {
                                   "command": "game_join_failed",
+                                  "request_id": "1234",
                                   "reason": "Game is full",
                                   "uid": 42
+                                }
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void serializeGameHostFailed() throws JSONException {
+        String json = serializeGameServer(new GameMessage.GameHostFailed("1234", "title_empty"));
+
+        JSONAssert.assertEquals("""
+                                {
+                                  "command": "game_host_failed",
+                                  "request_id": "1234",
+                                  "reason": "title_empty"
                                 }
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }

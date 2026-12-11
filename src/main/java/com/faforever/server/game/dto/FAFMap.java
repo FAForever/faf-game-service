@@ -1,6 +1,6 @@
 package com.faforever.server.game.dto;
 
-import jakarta.annotation.Nullable;
+import org.jspecify.annotations.Nullable;
 
 public sealed interface FAFMap {
 

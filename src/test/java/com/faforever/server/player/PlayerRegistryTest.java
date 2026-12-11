@@ -1,6 +1,7 @@
 package com.faforever.server.player;
 
-import com.faforever.server.game.GameTracker;
+import com.faforever.server.game.GameRegistry;
+import com.faforever.server.game.PlayerGameStateRegistry;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
@@ -53,7 +54,7 @@ import static org.mockito.Mockito.when;
 
 @NullMarked
 @QuarkusComponentTest
-class PlayerTrackerTest {
+class PlayerRegistryTest {
 
     private static final int PLAYER_ID = 1;
     private static final long SESSION_ID = 0;
@@ -67,10 +68,12 @@ class PlayerTrackerTest {
     private static final Instant INSTANT = Instant.now();
 
     @Inject
-    PlayerTracker playerTracker;
+    PlayerRegistry playerRegistry;
 
     @InjectMock
-    private GameTracker gameTracker;
+    private GameRegistry gameRegistry;
+    @InjectMock
+    private PlayerGameStateRegistry playerGameStates;
     @InjectMock
     private PlayerTrackerRepository playerTrackerRepository;
     @InjectMock
@@ -90,7 +93,7 @@ class PlayerTrackerTest {
 
     @Test
     void testExistingPlayersRegistered() {
-        ClientProxy.unwrap(playerTracker);
+        ClientProxy.unwrap(playerRegistry);
         verify(playerConnectionsRequestEmitter).send(Map.of());
     }
 
@@ -102,15 +105,15 @@ class PlayerTrackerTest {
             Player player = new Player(PLAYER_ID, PLAYER_NAME);
             when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
             GameInfo gameInfo = createGameInfo(1);
-            when(gameTracker.getActiveGames()).thenReturn(
+            when(gameRegistry.getActiveGames()).thenReturn(
                     Set.of(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL)));
 
             Duration secondsToExpiry = Duration.ofSeconds(1);
-            playerTracker.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
-                                                                           new PlayerSessionState.State.New(
+            playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
+                                                                            new PlayerSessionState.State.New(
                                                                                    secondsToExpiry)));
 
-            PlayerTracker.SessionDetails sessionDetails = playerTracker.getSessionMap().get(SESSION_ID);
+            PlayerRegistry.SessionDetails sessionDetails = playerRegistry.getSessionMap().get(SESSION_ID);
             assertNotNull(sessionDetails);
             assertEquals(INSTANT.plus(secondsToExpiry),
                          sessionDetails.getExpirationTime());
@@ -122,27 +125,27 @@ class PlayerTrackerTest {
 
         @Test
         void testRegisterSessionBadId() {
-            assertThrows(IllegalStateException.class, () -> playerTracker.handlePlayerSessionStatus(
+            assertThrows(IllegalStateException.class, () -> playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
                                            new PlayerSessionState.State.New(Duration.ofSeconds(1)))));
         }
 
         @Test
         void testUnregisterSession() {
-            playerTracker.handlePlayerSessionStatus(
+            playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS, new PlayerSessionState.State.Gone()));
 
-            assertThat(playerTracker.getSessionMap().keySet(), hasSize(0));
+            assertThat(playerRegistry.getSessionMap().keySet(), hasSize(0));
         }
 
         @Test
         void testSendDirtyGamesSelectiveGameNoPlayers() {
-            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(1), (_, _) -> true));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(1), (_, _) -> true));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verifyNoInteractions(outboundEmitter);
-            assertTrue(playerTracker.getDirtyGames().isEmpty());
+            assertTrue(playerRegistry.getDirtyGames().isEmpty());
         }
     }
 
@@ -157,8 +160,8 @@ class PlayerTrackerTest {
             when(playerTrackerRepository.loadPlayerRatings(PLAYER_ID)).thenReturn(
                     List.of(LEADERBOARD_RATING));
 
-            playerTracker.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
-                                                                           new PlayerSessionState.State.Existing(
+            playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
+                                                                            new PlayerSessionState.State.Existing(
                                                                                    Duration.ofSeconds(1))));
         }
 
@@ -166,55 +169,55 @@ class PlayerTrackerTest {
         void testDoubleRegistrationThrowsWhenDifferentPlayers() {
             when(playerTrackerRepository.loadPlayer(2)).thenReturn(
                     Optional.of(new Player(PLAYER_ID + 2, "other")));
-            assertThrows(IllegalStateException.class, () -> playerTracker.handlePlayerSessionStatus(
+            assertThrows(IllegalStateException.class, () -> playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(2, SESSION_ID, IP_ADDRESS,
                                            new PlayerSessionState.State.New(Duration.ofSeconds(1)))));
-            assertThrows(IllegalStateException.class, () -> playerTracker.handlePlayerSessionStatus(
+            assertThrows(IllegalStateException.class, () -> playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(2, SESSION_ID, IP_ADDRESS,
                                            new PlayerSessionState.State.Existing(Duration.ofSeconds(1)))));
         }
 
         @Test
         void testDoubleRegistrationDoesNotThrowWhenSamePlayer() {
-            assertDoesNotThrow(() -> playerTracker.handlePlayerSessionStatus(
+            assertDoesNotThrow(() -> playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
                                            new PlayerSessionState.State.New(Duration.ofSeconds(1)))));
-            assertDoesNotThrow(() -> playerTracker.handlePlayerSessionStatus(
+            assertDoesNotThrow(() -> playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
                                            new PlayerSessionState.State.Existing(Duration.ofSeconds(1)))));
         }
 
         @Test
         void testUnregisterSession() {
-            playerTracker.handlePlayerSessionStatus(
+            playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS, new PlayerSessionState.State.Gone()));
 
             assertFalse(player.hasSession(SESSION_ID));
-            assertFalse(playerTracker.getSessionMap().containsKey(SESSION_ID));
-            verify(gameTracker).onSessionGone(SESSION_ID, PLAYER_ID);
+            assertFalse(playerRegistry.getSessionMap().containsKey(SESSION_ID));
+            verify(playerGameStates).onSessionGone(SESSION_ID, PLAYER_ID);
         }
 
         @Test
         void testUnregisterNonRegisteredSession() {
-            playerTracker.handlePlayerSessionStatus(
+            playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, 2, IP_ADDRESS, new PlayerSessionState.State.Gone()));
 
-            assertTrue(playerTracker.getSessionMap().containsKey(SESSION_ID));
+            assertTrue(playerRegistry.getSessionMap().containsKey(SESSION_ID));
             assertTrue(player.hasSession(SESSION_ID));
-            verify(gameTracker, never()).onSessionGone(SESSION_ID, PLAYER_ID);
+            verify(playerGameStates, never()).onSessionGone(SESSION_ID, PLAYER_ID);
         }
 
         @Test
         void testUnregisterSessionMultipleSessions() {
             Duration secondsToExpiry = Duration.ofSeconds(1);
             long newSessionId = 2;
-            playerTracker.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, newSessionId, IP_ADDRESS,
-                                                                           new PlayerSessionState.State.New(
+            playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, newSessionId, IP_ADDRESS,
+                                                                            new PlayerSessionState.State.New(
                                                                                    secondsToExpiry)));
 
             Instant expirationTime = INSTANT.plus(secondsToExpiry);
-            PlayerTracker.SessionDetails sessionDetails = playerTracker.getSessionMap().get(SESSION_ID);
-            PlayerTracker.SessionDetails newSessionDetailsBefore = playerTracker.getSessionMap().get(newSessionId);
+            PlayerRegistry.SessionDetails sessionDetails = playerRegistry.getSessionMap().get(SESSION_ID);
+            PlayerRegistry.SessionDetails newSessionDetailsBefore = playerRegistry.getSessionMap().get(newSessionId);
             assertNotNull(sessionDetails);
             assertNotNull(newSessionDetailsBefore);
             assertEquals(expirationTime, sessionDetails.getExpirationTime());
@@ -224,19 +227,19 @@ class PlayerTrackerTest {
             assertTrue(player.hasSession(SESSION_ID));
             assertTrue(player.hasSession(newSessionId));
 
-            playerTracker.handlePlayerSessionStatus(
+            playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS, new PlayerSessionState.State.Gone()));
 
-            PlayerTracker.SessionDetails newSessionDetailsAfter = playerTracker.getSessionMap().get(newSessionId);
+            PlayerRegistry.SessionDetails newSessionDetailsAfter = playerRegistry.getSessionMap().get(newSessionId);
             assertNotNull(newSessionDetailsAfter);
             assertEquals(expirationTime, newSessionDetailsAfter.getExpirationTime());
-            assertFalse(playerTracker.getSessionMap().containsKey(SESSION_ID));
-            assertFalse(playerTracker.getSessionMap().containsKey(SESSION_ID));
+            assertFalse(playerRegistry.getSessionMap().containsKey(SESSION_ID));
+            assertFalse(playerRegistry.getSessionMap().containsKey(SESSION_ID));
             assertEquals(PLAYER_ID, newSessionDetailsAfter.getPlayerId());
             assertTrue(player.hasSession(newSessionId));
             assertFalse(player.hasSession(SESSION_ID));
-            verify(gameTracker).onSessionGone(SESSION_ID, PLAYER_ID);
-            verify(gameTracker, never()).onSessionGone(newSessionId, PLAYER_ID);
+            verify(playerGameStates).onSessionGone(SESSION_ID, PLAYER_ID);
+            verify(playerGameStates, never()).onSessionGone(newSessionId, PLAYER_ID);
         }
 
         @Test
@@ -248,41 +251,41 @@ class PlayerTrackerTest {
                     List.of(new PlayerLeaderboardRating(PLAYER_ID, new LeaderboardRating(LEADERBOARD.id(), mean,
                                                                                          deviation))));
 
-            playerTracker.updatePlayerLeaderboardRatings();
+            playerRegistry.updatePlayerLeaderboardRatings();
 
             assertEquals(Optional.of(new LeaderboardRating(LEADERBOARD.id(), mean, deviation)), player.getRating(LEADERBOARD));
         }
 
         @Test
         void testUpdateLeaderboardsNoUpdates() {
-            playerTracker.updatePlayerLeaderboardRatings();
+            playerRegistry.updatePlayerLeaderboardRatings();
 
             assertEquals(Optional.of(LEADERBOARD_RATING), player.getRating(LEADERBOARD));
         }
 
         @Test
         void testExpiredSession() {
-            playerTracker.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
-                                                                           new PlayerSessionState.State.Existing(
+            playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
+                                                                            new PlayerSessionState.State.Existing(
                                                                                    Duration.ofNanos(-1))));
 
-            playerTracker.removeExpiredSessions();
+            playerRegistry.removeExpiredSessions();
 
             assertFalse(player.hasSession(SESSION_ID));
-            assertThat(playerTracker.getSessionMap().keySet(), hasSize(0));
+            assertThat(playerRegistry.getSessionMap().keySet(), hasSize(0));
         }
 
         @Test
         void testNoExpiredSession() {
-            playerTracker.removeExpiredSessions();
+            playerRegistry.removeExpiredSessions();
 
-            assertThat(playerTracker.getSessionMap().keySet(), contains(SESSION_ID));
+            assertThat(playerRegistry.getSessionMap().keySet(), contains(SESSION_ID));
             assertTrue(player.hasSession(SESSION_ID));
         }
 
         @Test
         void testSendDirtyGamesNoDirtyGames() {
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verifyNoInteractions(outboundEmitter);
         }
@@ -290,59 +293,59 @@ class PlayerTrackerTest {
         @Test
         void testSendDirtyGamesVisibleToAll() {
             GameInfo gameInfo = createGameInfo(1);
-            playerTracker.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(gameInfo))));
             verifyNoMoreInteractions(outboundEmitter);
-            assertTrue(playerTracker.getDirtyGames().isEmpty());
+            assertTrue(playerRegistry.getDirtyGames().isEmpty());
         }
 
         @Test
         void testSendDirtyGamesVisibleToNone() {
-            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_NONE));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_NONE));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verifyNoInteractions(outboundEmitter);
-            assertTrue(playerTracker.getDirtyGames().isEmpty());
+            assertTrue(playerRegistry.getDirtyGames().isEmpty());
         }
 
         @Test
         void testSendDirtyGamesSelectiveVisible() {
             GameInfo gameInfo = createGameInfo(1);
-            playerTracker.stageUpdate(new GameInfoWithFilter(gameInfo, (playerId, _) -> playerId == PLAYER_ID));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(gameInfo, (playerId, _) -> playerId == PLAYER_ID));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verify(outboundEmitter).send(
                     OutboundGameMessage.forPlayer(PLAYER_ID, new GameMessage.GameInfoList(Set.of(gameInfo))));
             verifyNoMoreInteractions(outboundEmitter);
-            assertTrue(playerTracker.getDirtyGames().isEmpty());
+            assertTrue(playerRegistry.getDirtyGames().isEmpty());
         }
 
         @Test
         void testSendDirtyGamesSelectiveNotVisible() {
-            playerTracker.stageUpdate(
+            playerRegistry.stageUpdate(
                     new GameInfoWithFilter(createGameInfo(1), (playerId, _) -> playerId != PLAYER_ID));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verifyNoInteractions(outboundEmitter);
-            assertTrue(playerTracker.getDirtyGames().isEmpty());
+            assertTrue(playerRegistry.getDirtyGames().isEmpty());
         }
 
         @Test
         void testSendDirtyGamesSelectiveUsesPlayerRating() {
             GameInfo visibleGame = createGameInfo(1);
             GameInfo hiddenGame = createGameInfo(2);
-            playerTracker.stageUpdate(new GameInfoWithFilter(visibleGame, (_, ratingFunction) -> ratingFunction.apply(
+            playerRegistry.stageUpdate(new GameInfoWithFilter(visibleGame, (_, ratingFunction) -> ratingFunction.apply(
                     LEADERBOARD).map(rating -> rating.mean() >= LEADERBOARD_MEAN).orElse(false)));
-            playerTracker.stageUpdate(new GameInfoWithFilter(hiddenGame, (_, ratingFunction) -> ratingFunction.apply(
+            playerRegistry.stageUpdate(new GameInfoWithFilter(hiddenGame, (_, ratingFunction) -> ratingFunction.apply(
                     LEADERBOARD).map(rating -> rating.mean() > LEADERBOARD_MEAN).orElse(false)));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verify(outboundEmitter).send(
                     OutboundGameMessage.forPlayer(PLAYER_ID, new GameMessage.GameInfoList(Set.of(visibleGame))));
@@ -353,26 +356,26 @@ class PlayerTrackerTest {
         void testSendDirtyGamesMixedFilters() {
             GameInfo publicGame = createGameInfo(1);
             GameInfo selectiveGame = createGameInfo(2);
-            playerTracker.stageUpdate(new GameInfoWithFilter(publicGame, PlayerGameFilter.VISIBLE_TO_ALL));
-            playerTracker.stageUpdate(new GameInfoWithFilter(selectiveGame, (playerId, _) -> playerId == PLAYER_ID));
-            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(3), PlayerGameFilter.VISIBLE_TO_NONE));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(publicGame, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(selectiveGame, (playerId, _) -> playerId == PLAYER_ID));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(3), PlayerGameFilter.VISIBLE_TO_NONE));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(publicGame))));
             verify(outboundEmitter).send(
                     OutboundGameMessage.forPlayer(PLAYER_ID, new GameMessage.GameInfoList(Set.of(selectiveGame))));
             verifyNoMoreInteractions(outboundEmitter);
-            assertTrue(playerTracker.getDirtyGames().isEmpty());
+            assertTrue(playerRegistry.getDirtyGames().isEmpty());
         }
 
         @Test
         void testSendDirtyGamesOnlyLatestUpdateSent() {
             GameInfo latestGame = createGameInfo(1, "Updated");
-            playerTracker.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_ALL));
-            playerTracker.stageUpdate(new GameInfoWithFilter(latestGame, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(latestGame, PlayerGameFilter.VISIBLE_TO_ALL));
 
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(latestGame))));
             verifyNoMoreInteractions(outboundEmitter);
@@ -381,10 +384,10 @@ class PlayerTrackerTest {
         @Test
         void testSendDirtyGamesClearsSentGames() {
             GameInfo gameInfo = createGameInfo(1);
-            playerTracker.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
 
-            playerTracker.sendDirtyGames();
-            playerTracker.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
+            playerRegistry.sendDirtyGames();
 
             verify(outboundEmitter).send(OutboundGameMessage.forAll(new GameMessage.GameInfoList(Set.of(gameInfo))));
             verifyNoMoreInteractions(outboundEmitter);

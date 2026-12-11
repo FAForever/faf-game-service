@@ -8,7 +8,7 @@ import java.util.Optional;
 
 @Repository
 @Transactional
-interface GameTrackerRepository {
+interface GameRegistryRepository {
 
     @Query("select max(g.id) from GameEntity g")
     Optional<Integer> findMaxGameId();

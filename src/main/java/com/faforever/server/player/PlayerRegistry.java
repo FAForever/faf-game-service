@@ -1,6 +1,7 @@
 package com.faforever.server.player;
 
-import com.faforever.server.game.GameTracker;
+import com.faforever.server.game.GameRegistry;
+import com.faforever.server.game.PlayerGameStateRegistry;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.GameMessage;
@@ -42,9 +43,10 @@ import java.util.stream.Collectors;
 @Slf4j
 @ApplicationScoped
 @RunOnVirtualThread
-public class PlayerTracker {
+public class PlayerRegistry {
 
-    private final GameTracker gameTracker;
+    private final GameRegistry gameRegistry;
+    private final PlayerGameStateRegistry playerGameStates;
 
     private final Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
 
@@ -63,12 +65,13 @@ public class PlayerTracker {
 
     private Instant lastRatingUpdateTime = Instant.now();
 
-    PlayerTracker(GameTracker gameTracker,
-                  @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
-                  @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
-                  InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository,
-                  MeterRegistry meterRegistry) {
-        this.gameTracker = gameTracker;
+    PlayerRegistry(GameRegistry gameRegistry, PlayerGameStateRegistry playerGameStates,
+                   @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
+                   @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
+                   InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository,
+                   MeterRegistry meterRegistry) {
+        this.gameRegistry = gameRegistry;
+        this.playerGameStates = playerGameStates;
         this.outboundEmitter = outboundEmitter;
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
         this.instantSource = instantSource;
@@ -118,7 +121,7 @@ public class PlayerTracker {
     }
 
     private void sendActiveGames(long sessionId, Player player) {
-        GameMessage.GameInfoList visibleGames = gameTracker.getActiveGames()
+        GameMessage.GameInfoList visibleGames = gameRegistry.getActiveGames()
                                                            .stream()
                                                            .filter(gameInfoWithFilter -> gameInfoWithFilter.filter()
                                                                                                            .isVisible(
@@ -169,7 +172,7 @@ public class PlayerTracker {
             return;
         }
 
-        gameTracker.onSessionGone(sessionId, sessionDetails.getPlayerId());
+        playerGameStates.onSessionGone(sessionId, sessionDetails.getPlayerId());
         playerIdMap.computeIfPresent(sessionDetails.getPlayerId(), (_, player) -> {
             player.removeSession(sessionId);
             return player.hasAnySession() ? player : null;

@@ -1,9 +1,9 @@
 package com.faforever.server.game;
 
-import com.faforever.server.game.PlayerGameState.LaunchId;
-import com.faforever.server.game.PlayerGameState.Launching;
 import com.faforever.server.game.PlayerGameState.Locked;
 import com.faforever.server.game.PlayerGameState.Playing;
+import com.faforever.server.game.PlayerGameState.StartId;
+import com.faforever.server.game.PlayerGameState.Starting;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.message.client.dto.GameType;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -69,11 +69,11 @@ public class PlayerGameStateRegistry {
     }
 
     /**
-     * Prepares a free player, or one locked for {@code gameType}, to be launched by moving them to {@link Launching} for
+     * Prepares a free player, or one locked for {@code gameType}, to be launched by moving them to {@link Starting} for
      * {@code launchId}. A lock held for {@code gameType} is consumed.
      */
-    boolean tryPrepareLaunch(int playerId, GameType gameType, LaunchId launchId) {
-        return transition(playerId, new Launching(launchId), free().or(lockedFor(gameType)));
+    boolean tryPrepareStart(int playerId, GameType gameType, StartId startId) {
+        return transition(playerId, new Starting(startId), free().or(lockedFor(gameType)));
     }
 
     /**
@@ -81,27 +81,28 @@ public class PlayerGameStateRegistry {
      * launch is not restored, so a canceled launch consumes it. Does nothing for any other state, so it is safe to call
      * after the player has moved on to {@link Playing}.
      */
-    void cancelLaunch(int playerId, LaunchId launchId) {
-        removeIf(playerId, state -> state instanceof Launching(LaunchId id) && Objects.equals(id, launchId));
+    void cancelStart(int playerId, StartId startId) {
+        removeIf(playerId, state -> state instanceof Starting(StartId id) && Objects.equals(id, startId));
     }
 
     /**
-     * Moves the player to {@link Playing} and launches them into the game. With a {@code launchId} the player must be
-     * in the {@link Launching} state it owns; without one the player must be free. If the launch is unsuccessful the
+     * Moves the player to {@link Playing} and launches them into the game. With a {@code startId} the player must be
+     * in the {@link Starting} state it owns; without one the player must be free. If the launch is unsuccessful the
      * playing state is removed.
      *
      * @return whether the player was launched
      */
-    boolean launch(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails, @Nullable LaunchId launchId) {
+    boolean start(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails,
+                  PlayerGameState.@Nullable StartId startId) {
         int playerId = playerLaunchDetails.player().id();
         int gameId = gameHandler.getGameId();
-        if (!transition(playerId, new Playing(gameId), launchingFor(launchId))) {
-            LOG.warn("Player {} not able to launch for request {}, not launching into game {}", playerId, launchId,
+        if (!transition(playerId, new Playing(gameId), startingFor(startId))) {
+            LOG.warn("Player {} not able to launch for request {}, not launching into game {}", playerId, startId,
                      gameId);
             return false;
         }
 
-        if (!gameHandler.launch(playerLaunchDetails)) {
+        if (!gameHandler.startPlayer(playerLaunchDetails)) {
             removePlaying(playerId, gameId);
             return false;
         }
@@ -138,7 +139,7 @@ public class PlayerGameStateRegistry {
             return;
         }
 
-        gameHandler.markPlayerDisconnected(sessionId, playerId);
+        gameHandler.removePlayerSession(sessionId, playerId);
     }
 
     @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
@@ -188,8 +189,8 @@ public class PlayerGameStateRegistry {
         return state -> state instanceof Locked locked && Objects.equals(locked.gameType(), gameType);
     }
 
-    private Predicate<@Nullable PlayerGameState> launchingFor(@Nullable LaunchId launchId) {
-        return launchId == null ? free() : new Launching(launchId)::equals;
+    private Predicate<@Nullable PlayerGameState> startingFor(PlayerGameState.@Nullable StartId startId) {
+        return startId == null ? free() : new Starting(startId)::equals;
     }
 
     private Predicate<@Nullable PlayerGameState> playing(int gameId) {

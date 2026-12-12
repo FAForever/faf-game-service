@@ -33,11 +33,11 @@ final class GameListings {
     /**
      * Creates the lobby listing of a game.
      *
-     * @param connectedPlayer looks up a player of the game by id, returning null if they are not connected to it
+     * @param connectedPlayerProvider looks up a player of the game by id, returning null if they are not connected to it
      */
     static GameInfoWithFilter createGameInfo(int gameId, GameDetails details, GameHandler.State state,
                                              GameSettingsHandler settings,
-                                             IntFunction<@Nullable GamePlayer> connectedPlayer,
+                                             IntFunction<@Nullable GamePlayer> connectedPlayerProvider,
                                              @Nullable Instant hostedAt, @Nullable Instant launchedAt,
                                              PlayerGameFilter filter) {
         GameStatus gameStatus = switch (state) {
@@ -52,7 +52,7 @@ final class GameListings {
             Set<String> teamPlayerNames = new HashSet<>(playerIds.size());
             Set<Integer> teamPlayerIds = new HashSet<>(playerIds.size());
             playerIds.stream()
-                     .map(connectedPlayer::apply)
+                     .map(connectedPlayerProvider::apply)
                      .filter(Objects::nonNull)
                      .forEach(player -> {
                          teamPlayerNames.add(player.name());

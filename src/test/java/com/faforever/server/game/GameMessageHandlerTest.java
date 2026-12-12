@@ -1,7 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
-import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
@@ -57,7 +57,7 @@ class GameMessageHandlerTest {
     private static final FeaturedMod FAF_MOD = new FeaturedMod(1, "faf");
     private static final String PASSWORD = "password";
     private static final String REQUEST_ID = "request";
-    private static final LaunchId HOST_LAUNCH_ID = new LaunchId.Host(REQUEST_ID);
+    private static final StartId HOST_LAUNCH_ID = new StartId.Host(REQUEST_ID);
     private static final PlayerLaunchDetails HOST_LAUNCH_DETAILS = new PlayerLaunchDetails.Manual(HOST_SESSION_ID,
                                                                                                   HOST);
     private static final PlayerLaunchDetails PLAYER_LAUNCH_DETAILS = new PlayerLaunchDetails.Manual(PLAYER_SESSION_ID,
@@ -126,10 +126,10 @@ class GameMessageHandlerTest {
     }
 
     private void stubHostSucceeds() {
-        when(playerGameStates.tryPrepareLaunch(HOST.id(), GameType.PlayerControlled.CUSTOM, HOST_LAUNCH_ID))
+        when(playerGameStates.tryPrepareStart(HOST.id(), GameType.PlayerControlled.CUSTOM, HOST_LAUNCH_ID))
                 .thenReturn(true);
         when(gameRegistry.create(any(), any(), any())).thenReturn(gameHandler);
-        when(playerGameStates.launch(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID)).thenReturn(true);
+        when(playerGameStates.start(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID)).thenReturn(true);
     }
 
     private void stubJoinSucceeds() {
@@ -137,7 +137,7 @@ class GameMessageHandlerTest {
         when(gameHandler.isJoinable()).thenReturn(true);
         when(gameHandler.passwordMatches(PASSWORD)).thenReturn(true);
         when(gameHandler.isVisibleToPlayer(PLAYER)).thenReturn(true);
-        when(playerGameStates.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null)).thenReturn(true);
+        when(playerGameStates.start(gameHandler, PLAYER_LAUNCH_DETAILS, null)).thenReturn(true);
     }
 
     private void stubRestoreSucceeds() {
@@ -171,7 +171,7 @@ class GameMessageHandlerTest {
             assertFalse(host(request));
 
             verifyHostFailed(reason);
-            verify(playerGameStates, never()).tryPrepareLaunch(anyInt(), any(), any());
+            verify(playerGameStates, never()).tryPrepareStart(anyInt(), any(), any());
             verify(gameRegistry, never()).create(any(), any(), any());
         }
 
@@ -180,7 +180,7 @@ class GameMessageHandlerTest {
             assertTrue(host(hostRequest()));
 
             verify(gameRegistry).create(TITLE, MAP_NAME, gameDetails(new Visibility.Public(Set.of())));
-            verify(playerGameStates).launch(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID);
+            verify(playerGameStates).start(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID);
             verify(gameHandler, never()).closeGame();
             verifyNoInteractions(outboundEmitter);
         }
@@ -256,19 +256,19 @@ class GameMessageHandlerTest {
 
         @Test
         void testHostNotReadyRejected() {
-            when(playerGameStates.tryPrepareLaunch(HOST.id(), GameType.PlayerControlled.CUSTOM, HOST_LAUNCH_ID))
+            when(playerGameStates.tryPrepareStart(HOST.id(), GameType.PlayerControlled.CUSTOM, HOST_LAUNCH_ID))
                     .thenReturn(false);
 
             assertFalse(host(hostRequest()));
 
             verifyHostFailed("player_not_ready");
             verify(gameRegistry, never()).create(any(), any(), any());
-            verify(playerGameStates, never()).launch(any(), any(), any());
+            verify(playerGameStates, never()).start(any(), any(), any());
         }
 
         @Test
         void testLaunchFailureClosesGame() {
-            when(playerGameStates.launch(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID)).thenReturn(false);
+            when(playerGameStates.start(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID)).thenReturn(false);
 
             assertFalse(host(hostRequest()));
 
@@ -292,14 +292,14 @@ class GameMessageHandlerTest {
             assertFalse(player(joinRequest()));
 
             verifyJoinFailed(reason);
-            verify(playerGameStates, never()).launch(any(), any(), any());
+            verify(playerGameStates, never()).start(any(), any(), any());
         }
 
         @Test
         void testJoinGame() {
             assertTrue(player(joinRequest()));
 
-            verify(playerGameStates).launch(gameHandler, PLAYER_LAUNCH_DETAILS, null);
+            verify(playerGameStates).start(gameHandler, PLAYER_LAUNCH_DETAILS, null);
             verifyNoInteractions(outboundEmitter);
         }
 
@@ -340,7 +340,7 @@ class GameMessageHandlerTest {
 
         @Test
         void testPlayerNotReadyRejected() {
-            when(playerGameStates.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null)).thenReturn(false);
+            when(playerGameStates.start(gameHandler, PLAYER_LAUNCH_DETAILS, null)).thenReturn(false);
 
             assertFalse(player(joinRequest()));
 

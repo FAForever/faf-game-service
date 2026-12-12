@@ -150,6 +150,10 @@ class GameSettingsHandler {
     void removePlayer(int playerId) {
         SlotHolder.Player slotHolder = new SlotHolder.Player(playerId);
         SlotProperties removedSlotProperties = slotHolderProperties.remove(slotHolder);
+        if (removedSlotProperties == null) {
+            LOG.warn("Removed player with no slot properties");
+            return;
+        }
         slotHolderMap.replace(removedSlotProperties.getSlot(), slotHolder, SlotHolder.Empty.INSTANCE);
     }
 

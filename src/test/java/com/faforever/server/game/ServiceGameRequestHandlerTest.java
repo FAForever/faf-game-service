@@ -1,6 +1,6 @@
 package com.faforever.server.game;
 
-import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
@@ -57,7 +57,7 @@ class ServiceGameRequestHandlerTest {
     private static final Map<String, String> GAME_OPTIONS = Map.of("Share", "ShareUntilDeath");
     private static final String LOCK_REQUEST_ID = "lock-request";
     private static final String SERVICE_REQUEST_ID = "service-request";
-    private static final LaunchId SERVICE_LAUNCH_ID = new LaunchId.Service(SERVICE_REQUEST_ID);
+    private static final StartId SERVICE_LAUNCH_ID = new StartId.Service(SERVICE_REQUEST_ID);
 
     @Inject
     ServiceGameRequestHandler serviceGameRequestHandler;
@@ -165,10 +165,10 @@ class ServiceGameRequestHandlerTest {
             when(gameObjectRepository.loadFeaturedMod(FAF_MOD.id())).thenReturn(FAF_MOD);
             when(gameObjectRepository.loadPlayer(HOST.id())).thenReturn(HOST);
             when(gameObjectRepository.loadPlayer(PLAYER.id())).thenReturn(PLAYER);
-            when(playerGameStates.tryPrepareLaunch(anyInt(), any(), any())).thenReturn(true);
+            when(playerGameStates.tryPrepareStart(anyInt(), any(), any())).thenReturn(true);
             when(gameRegistry.create(any(), any(), any())).thenReturn(gameHandler);
             when(gameHandler.getGameId()).thenReturn(GAME_ID);
-            when(playerGameStates.launch(any(), any(), any())).thenReturn(true);
+            when(playerGameStates.start(any(), any(), any())).thenReturn(true);
         }
 
         private static long sessionId(GamePlayer player) {
@@ -210,7 +210,7 @@ class ServiceGameRequestHandlerTest {
             verify(gameRegistry, never()).create(any(), any(), any());
             for (GamePlayer player : players) {
                 verify(playerGameStates).releaseLock(player.id(), MATCHMAKER);
-                verify(playerGameStates).cancelLaunch(player.id(), SERVICE_LAUNCH_ID);
+                verify(playerGameStates).cancelStart(player.id(), SERVICE_LAUNCH_ID);
             }
         }
 
@@ -219,7 +219,7 @@ class ServiceGameRequestHandlerTest {
          */
         private void assertRejectedBeforeLaunching(Message<ServiceGameResponse> response, GamePlayer... players) {
             assertRejected(response, players);
-            verify(playerGameStates, never()).tryPrepareLaunch(anyInt(), any(), any());
+            verify(playerGameStates, never()).tryPrepareStart(anyInt(), any(), any());
         }
 
         @Test
@@ -229,8 +229,8 @@ class ServiceGameRequestHandlerTest {
             assertEquals(new ServiceGameResponse(SERVICE_REQUEST_ID, new ServiceGameResponse.State.Accepted(GAME_ID)),
                          response.getPayload());
             assertEquals("game.launch.accepted", routingKey(response));
-            verify(playerGameStates).tryPrepareLaunch(HOST.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
-            verify(playerGameStates).tryPrepareLaunch(PLAYER.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
+            verify(playerGameStates).tryPrepareStart(HOST.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
+            verify(playerGameStates).tryPrepareStart(PLAYER.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
             verify(gameRegistry).create(TITLE, MAP_NAME, serviceGameDetails());
         }
 
@@ -238,7 +238,7 @@ class ServiceGameRequestHandlerTest {
         void testPlayersNotLaunchedUntilResponseAcked() {
             launch(serviceGameRequest(HOST, PLAYER));
 
-            verify(playerGameStates, never()).launch(any(), any(), any());
+            verify(playerGameStates, never()).start(any(), any(), any());
             verify(gameHandler, never()).closeGame();
         }
 
@@ -248,34 +248,34 @@ class ServiceGameRequestHandlerTest {
 
             response.ack().toCompletableFuture().join();
 
-            verify(playerGameStates).launch(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID);
-            verify(playerGameStates).launch(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).start(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).start(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID);
             verify(gameHandler, never()).closeGame();
-            verify(playerGameStates, never()).cancelLaunch(anyInt(), any());
+            verify(playerGameStates, never()).cancelStart(anyInt(), any());
         }
 
         @Test
         void testAckWithFailedPlayerLaunchClosesGame() {
             Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
-            when(playerGameStates.launch(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID)).thenReturn(
+            when(playerGameStates.start(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID)).thenReturn(
                     false);
 
             response.ack().toCompletableFuture().join();
 
             verify(gameHandler).closeGame();
-            verify(playerGameStates).cancelLaunch(HOST.id(), SERVICE_LAUNCH_ID);
-            verify(playerGameStates).cancelLaunch(PLAYER.id(), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).cancelStart(HOST.id(), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).cancelStart(PLAYER.id(), SERVICE_LAUNCH_ID);
         }
 
         @Test
         void testAckStopsLaunchingAfterFailedPlayerLaunch() {
             Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
-            when(playerGameStates.launch(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID)).thenReturn(
+            when(playerGameStates.start(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID)).thenReturn(
                     false);
 
             response.ack().toCompletableFuture().join();
 
-            verify(playerGameStates, never()).launch(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID);
+            verify(playerGameStates, never()).start(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID);
             verify(gameHandler).closeGame();
         }
 
@@ -285,15 +285,15 @@ class ServiceGameRequestHandlerTest {
 
             response.nack(new RuntimeException("not delivered")).toCompletableFuture().join();
 
-            verify(playerGameStates, never()).launch(any(), any(), any());
+            verify(playerGameStates, never()).start(any(), any(), any());
             verify(gameHandler).closeGame();
-            verify(playerGameStates).cancelLaunch(HOST.id(), SERVICE_LAUNCH_ID);
-            verify(playerGameStates).cancelLaunch(PLAYER.id(), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).cancelStart(HOST.id(), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).cancelStart(PLAYER.id(), SERVICE_LAUNCH_ID);
         }
 
         @Test
         void testLaunchRejectedWhenPlayerCannotPrepareLaunch() {
-            when(playerGameStates.tryPrepareLaunch(PLAYER.id(), MATCHMAKER, SERVICE_LAUNCH_ID)).thenReturn(false);
+            when(playerGameStates.tryPrepareStart(PLAYER.id(), MATCHMAKER, SERVICE_LAUNCH_ID)).thenReturn(false);
 
             assertRejected(launch(serviceGameRequest(HOST, PLAYER)), HOST, PLAYER);
         }

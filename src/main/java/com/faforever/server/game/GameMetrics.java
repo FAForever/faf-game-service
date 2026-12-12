@@ -44,8 +44,8 @@ class GameMetrics {
     /**
      * Runs the processing of an inbound gpg message, timing it under the message's type.
      */
-    void timeGpgMessage(Class<?> messageType, Runnable processing) {
-        gpgMessageProcessTimerProvider.withTag("command", messageType.getSimpleName()).record(processing);
+    void timeGpgMessage(String command, Runnable processing) {
+        gpgMessageProcessTimerProvider.withTag("command", command).record(processing);
     }
 
     /**

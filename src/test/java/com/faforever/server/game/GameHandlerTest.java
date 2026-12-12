@@ -26,7 +26,6 @@ import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.LobbyMode;
 import com.faforever.server.message.client.dto.ResultDetails;
 import com.faforever.server.message.service.InboundGPGMessage;
-import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.GameInfoWithFilter;
 import com.faforever.server.player.PlayerRegistry;
@@ -50,6 +49,7 @@ import org.mockito.ArgumentMatchers;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -126,7 +126,7 @@ class GameHandlerTest {
     @InjectMock
     GameHandlerRepository gameHandlerRepository;
     @InjectMock
-    Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
+    PeerConnector peerConnector;
     @InjectMock
     Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
     @InjectMock
@@ -178,8 +178,8 @@ class GameHandlerTest {
         return OTHER_SESSION_ID;
     }
 
-    private static OutboundGPGMessage<GPGMessage.Server> gpgTo(long sessionId, GPGMessage.Server message) {
-        return OutboundGPGMessage.forSession(sessionId, message);
+    private static PeerConnector.Peer peer(GamePlayer player) {
+        return new PeerConnector.Peer(player, sessionId(player));
     }
 
     private static GPGMessage.GameState gameState(GPGMessage.GameState.Value.Known value) {
@@ -199,7 +199,7 @@ class GameHandlerTest {
     }
 
     private boolean launch(GamePlayer player) {
-        return gameHandler.launch(new PlayerLaunchDetails.Manual(sessionId(player), player));
+        return gameHandler.startPlayer(new PlayerLaunchDetails.Manual(sessionId(player), player));
     }
 
     /**
@@ -240,6 +240,24 @@ class GameHandlerTest {
         ArgumentCaptor<GameFinishStats> captor = ArgumentCaptor.forClass(GameFinishStats.class);
         verify(gameEventPublisher).gameFinished(eq(GAME_ID), any(), captor.capture(), eq(gameDetails()));
         return captor.getValue();
+    }
+
+    /**
+     * Verifies the player was joined to the host and returns the peers they were to be connected to.
+     */
+    private Set<PeerConnector.Peer> peersJoinedBy(GamePlayer joiner) {
+        ArgumentCaptor<Collection<PeerConnector.Peer>> captor = ArgumentCaptor.captor();
+        verify(peerConnector).join(eq(peer(HOST)), eq(peer(joiner)), captor.capture());
+        return Set.copyOf(captor.getValue());
+    }
+
+    /**
+     * Verifies the peers were told to disconnect from the leaving player and returns which peers were told.
+     */
+    private Set<PeerConnector.Peer> peersDisconnectedFrom(GamePlayer leaver) {
+        ArgumentCaptor<Collection<PeerConnector.Peer>> captor = ArgumentCaptor.captor();
+        verify(peerConnector).disconnect(eq(leaver.id()), captor.capture());
+        return Set.copyOf(captor.getValue());
     }
 
     private GameInfoWithFilter lastStagedUpdate() {
@@ -405,7 +423,7 @@ class GameHandlerTest {
                                        NO_RATING_RANGE));
             Map<String, String> gameOptions = Map.of("Share", "ShareUntilDeath");
 
-            assertTrue(gameHandler.launch(
+            assertTrue(gameHandler.startPlayer(
                     new PlayerLaunchDetails.Automatic(HOST_SESSION_ID, HOST, gameOptions, 1, 2, TEAM_1, Faction.UEF)));
 
             verify(lobbyEmitter).send(OutboundGameMessage.forSession(HOST_SESSION_ID,
@@ -465,7 +483,7 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            verify(gpgEmitter).send(gpgTo(HOST_SESSION_ID, new GPGMessage.HostGame(MAP_FOLDER_NAME)));
+            verify(peerConnector).host(HOST_SESSION_ID, MAP_FOLDER_NAME);
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
             assertTrue(gameHandler.isJoinable());
             GameInfo gameInfo = lastStagedUpdate().gameInfo();
@@ -517,9 +535,7 @@ class GameHandlerTest {
 
             joinLobby(PLAYER);
 
-            verify(gpgEmitter).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
-            verify(gpgEmitter).send(
-                    gpgTo(HOST_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
+            assertEquals(Set.of(peer(HOST), peer(PLAYER)), peersJoinedBy(PLAYER));
         }
 
         @Test
@@ -529,11 +545,11 @@ class GameHandlerTest {
             launch(PLAYER);
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            verify(gpgEmitter, never()).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(peerConnector, never()).join(any(), any(), any());
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            verify(gpgEmitter).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(peerConnector).join(eq(peer(HOST)), eq(peer(PLAYER)), any());
         }
 
         @Test
@@ -543,21 +559,7 @@ class GameHandlerTest {
 
             joinLobby(OTHER);
 
-            verify(gpgEmitter).send(gpgTo(OTHER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
-            verify(gpgEmitter).send(
-                    gpgTo(HOST_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), true)));
-            verify(gpgEmitter).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
-            verify(gpgEmitter).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), false)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), false)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), false)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), true)));
+            assertEquals(Set.of(peer(HOST), peer(PLAYER), peer(OTHER)), peersJoinedBy(OTHER));
         }
 
         @Test
@@ -567,10 +569,7 @@ class GameHandlerTest {
 
             joinLobby(OTHER);
 
-            verify(gpgEmitter, never()).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), false)));
+            assertEquals(Set.of(peer(HOST), peer(OTHER)), peersJoinedBy(OTHER));
         }
 
         @Test
@@ -625,18 +624,16 @@ class GameHandlerTest {
 
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verify(gpgEmitter).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.IceMsg(HOST.id(), "candidate")));
+            verify(peerConnector).relayIce(HOST.id(), peer(PLAYER), "candidate");
         }
 
         @Test
-        @SuppressWarnings("unchecked")
         void testIceMessageForUnknownReceiverIgnored() {
             hostLobby();
-            clearInvocations(gpgEmitter);
 
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verifyNoInteractions(gpgEmitter);
+            verify(peerConnector, never()).relayIce(anyInt(), any(), any());
         }
 
         @Test
@@ -647,7 +644,7 @@ class GameHandlerTest {
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verify(gpgEmitter).send(gpgTo(NEW_SESSION_ID, new GPGMessage.IceMsg(HOST.id(), "candidate")));
+            verify(peerConnector).relayIce(HOST.id(), new PeerConnector.Peer(PLAYER, NEW_SESSION_ID), "candidate");
         }
 
         @Test
@@ -684,7 +681,7 @@ class GameHandlerTest {
             hostLobby();
             joinLobby(PLAYER);
 
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
+            gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id());
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
             verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
@@ -696,7 +693,7 @@ class GameHandlerTest {
             hostLobby();
             joinLobby(PLAYER);
 
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
+            gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id());
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
 
@@ -709,7 +706,7 @@ class GameHandlerTest {
             joinLobby(PLAYER);
             gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID);
 
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
+            gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id());
             scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
 
             verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
@@ -725,8 +722,7 @@ class GameHandlerTest {
 
             verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             verify(gameSettingsHandler).removePlayer(PLAYER.id());
-            verify(gpgEmitter).send(gpgTo(HOST_SESSION_ID, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
-            verify(gpgEmitter).send(gpgTo(OTHER_SESSION_ID, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+            assertEquals(Set.of(peer(HOST), peer(OTHER)), peersDisconnectedFrom(PLAYER));
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
         }
 
@@ -1075,7 +1071,7 @@ class GameHandlerTest {
             startLiveGame();
             send(PLAYER, new GPGMessage.GameEnded());
 
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
+            gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id());
 
             verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
@@ -1084,7 +1080,7 @@ class GameHandlerTest {
         @Test
         void testGameClosesWhenRemainingPlayerTimesOutAfterOthersEnded() {
             startLiveGame();
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
+            gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id());
             send(HOST, new GPGMessage.GameEnded());
 
             verify(gameRegistry, never()).remove(any());
@@ -1098,7 +1094,7 @@ class GameHandlerTest {
         @Test
         void testReconnectingPlayerKeepsGameOpenAfterOthersEnded() {
             startLiveGame();
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
+            gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id());
             send(HOST, new GPGMessage.GameEnded());
 
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));

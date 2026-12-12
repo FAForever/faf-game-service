@@ -1,7 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
-import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
@@ -139,13 +139,13 @@ public class GameMessageHandler {
         GameDetails gameDetails = new GameDetails(visibility, hostMessage.password(), leaderboard,
                                                   GameType.PlayerControlled.CUSTOM, featuredMod, host,
                                                   new RatingRange(enforceRatingRange, ratingMin, ratingMax));
-        LaunchId launchId = new LaunchId.Host(requestId);
-        if (!playerGameStates.tryPrepareLaunch(host.id(), gameDetails.gameType(), launchId)) {
+        StartId startId = new StartId.Host(requestId);
+        if (!playerGameStates.tryPrepareStart(host.id(), gameDetails.gameType(), startId)) {
             return hostFailed(sessionId, requestId, "player_not_ready");
         }
 
         GameHandler gameHandler = gameRegistry.create(title, mapName, gameDetails);
-        if (!playerGameStates.launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, host), launchId)) {
+        if (!playerGameStates.start(gameHandler, new PlayerLaunchDetails.Manual(sessionId, host), startId)) {
             gameHandler.closeGame();
             return hostFailed(sessionId, requestId, "player_not_ready");
         }
@@ -190,7 +190,7 @@ public class GameMessageHandler {
             return joinFailed(sessionId, requestId, "not_eligible", gameId);
         }
 
-        if (!playerGameStates.launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), null)) {
+        if (!playerGameStates.start(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), null)) {
             return joinFailed(sessionId, requestId, "player_not_ready", gameId);
         }
 

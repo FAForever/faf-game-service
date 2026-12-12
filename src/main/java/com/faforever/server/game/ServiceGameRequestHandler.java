@@ -1,6 +1,6 @@
 package com.faforever.server.game;
 
-import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
@@ -83,7 +83,7 @@ class ServiceGameRequestHandler {
     Message<ServiceGameResponse> handleServiceLaunchRequest(Message<ServiceGameRequest> message) {
         ServiceGameRequest request = message.getPayload();
         GameType.ServiceControlled gameType = request.gameType();
-        LaunchId launchId = new LaunchId.Service(request.requestId());
+        StartId startId = new StartId.Service(request.requestId());
         Set<Integer> playerIds = request.playerLaunchParameters()
                                         .stream()
                                         .map(ServiceGameRequest.LaunchParameters::playerId)
@@ -91,10 +91,10 @@ class ServiceGameRequestHandler {
 
         ServiceGame serviceGame = prepareServiceGame(request, playerIds);
         if (serviceGame == null ||
-            !playerIds.stream().allMatch(playerId -> playerGameStates.tryPrepareLaunch(playerId, gameType, launchId))) {
+            !playerIds.stream().allMatch(playerId -> playerGameStates.tryPrepareStart(playerId, gameType, startId))) {
             playerIds.forEach(playerId -> {
                 playerGameStates.releaseLock(playerId, gameType);
-                playerGameStates.cancelLaunch(playerId, launchId);
+                playerGameStates.cancelStart(playerId, startId);
             });
             return message.withPayload(new ServiceGameResponse(request.requestId(),
                                                                new ServiceGameResponse.State.Rejected()))
@@ -105,7 +105,7 @@ class ServiceGameRequestHandler {
                                                       serviceGame.gameDetails());
         Runnable abortLaunch = () -> {
             gameHandler.closeGame();
-            playerIds.forEach(playerId -> playerGameStates.cancelLaunch(playerId, launchId));
+            playerIds.forEach(playerId -> playerGameStates.cancelStart(playerId, startId));
         };
 
         return message.withPayload(new ServiceGameResponse(request.requestId(),
@@ -115,7 +115,7 @@ class ServiceGameRequestHandler {
                           if (!serviceGame.launchDetails()
                                           .stream()
                                           .allMatch(
-                                                  details -> playerGameStates.launch(gameHandler, details, launchId))) {
+                                                  details -> playerGameStates.start(gameHandler, details, startId))) {
                               abortLaunch.run();
                           }
                           return message.ack();

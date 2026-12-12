@@ -1,9 +1,9 @@
 package com.faforever.server.game;
 
-import com.faforever.server.game.PlayerGameState.LaunchId;
-import com.faforever.server.game.PlayerGameState.Launching;
 import com.faforever.server.game.PlayerGameState.Locked;
 import com.faforever.server.game.PlayerGameState.Playing;
+import com.faforever.server.game.PlayerGameState.StartId;
+import com.faforever.server.game.PlayerGameState.Starting;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.message.client.dto.GameType;
@@ -42,8 +42,8 @@ class PlayerGameStateRegistryTest {
     private static final Duration LOCK_DURATION = Duration.ofSeconds(30);
     private static final GameType.ServiceControlled MATCHMAKER = new GameType.ServiceControlled("matchmaker");
     private static final GameType.ServiceControlled TOURNAMENT = new GameType.ServiceControlled("tournament");
-    private static final LaunchId LAUNCH_ID = new LaunchId.Service("request");
-    private static final LaunchId OTHER_LAUNCH_ID = new LaunchId.Service("other-request");
+    private static final StartId LAUNCH_ID = new StartId.Service("request");
+    private static final StartId OTHER_LAUNCH_ID = new StartId.Service("other-request");
     private static final long SESSION_ID = 10;
     private static final PlayerLaunchDetails PLAYER_LAUNCH_DETAILS =
             new PlayerLaunchDetails.Manual(SESSION_ID, new GamePlayer(PLAYER_ID, "player"));
@@ -71,8 +71,8 @@ class PlayerGameStateRegistryTest {
         return registry.tryLock(PLAYER_ID, gameType, LOCK_DURATION);
     }
 
-    private boolean prepareLaunch(LaunchId launchId) {
-        return registry.tryPrepareLaunch(PLAYER_ID, MATCHMAKER, launchId);
+    private boolean prepareLaunch(StartId startId) {
+        return registry.tryPrepareStart(PLAYER_ID, MATCHMAKER, startId);
     }
 
     /**
@@ -81,7 +81,7 @@ class PlayerGameStateRegistryTest {
     private static GameHandler gameHandler() {
         GameHandler gameHandler = Mockito.mock(GameHandler.class);
         when(gameHandler.getGameId()).thenReturn(GAME_ID);
-        when(gameHandler.launch(any())).thenReturn(true);
+        when(gameHandler.startPlayer(any())).thenReturn(true);
         return gameHandler;
     }
 
@@ -154,7 +154,7 @@ class PlayerGameStateRegistryTest {
 
             assertFalse(lock(MATCHMAKER));
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
@@ -211,7 +211,7 @@ class PlayerGameStateRegistryTest {
 
             registry.releaseLock(PLAYER_ID, MATCHMAKER);
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
@@ -231,7 +231,7 @@ class PlayerGameStateRegistryTest {
         void testPrepareLaunchFreePlayer() {
             assertTrue(prepareLaunch(LAUNCH_ID));
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
@@ -240,7 +240,7 @@ class PlayerGameStateRegistryTest {
 
             assertTrue(prepareLaunch(LAUNCH_ID));
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
@@ -256,7 +256,7 @@ class PlayerGameStateRegistryTest {
         void testPreparePlayerControlledLaunchWhileLockedRejected() {
             lock(MATCHMAKER);
 
-            assertFalse(registry.tryPrepareLaunch(PLAYER_ID, GameType.PlayerControlled.CUSTOM, LAUNCH_ID));
+            assertFalse(registry.tryPrepareStart(PLAYER_ID, GameType.PlayerControlled.CUSTOM, LAUNCH_ID));
 
             assertState(lockedFromNow(MATCHMAKER));
         }
@@ -268,7 +268,7 @@ class PlayerGameStateRegistryTest {
 
             assertTrue(prepareLaunch(LAUNCH_ID));
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
@@ -277,7 +277,7 @@ class PlayerGameStateRegistryTest {
 
             assertFalse(prepareLaunch(OTHER_LAUNCH_ID));
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
@@ -297,7 +297,7 @@ class PlayerGameStateRegistryTest {
         void testCancelLaunch() {
             prepareLaunch(LAUNCH_ID);
 
-            registry.cancelLaunch(PLAYER_ID, LAUNCH_ID);
+            registry.cancelStart(PLAYER_ID, LAUNCH_ID);
 
             assertNoState();
         }
@@ -307,7 +307,7 @@ class PlayerGameStateRegistryTest {
             lock(MATCHMAKER);
             prepareLaunch(LAUNCH_ID);
 
-            registry.cancelLaunch(PLAYER_ID, LAUNCH_ID);
+            registry.cancelStart(PLAYER_ID, LAUNCH_ID);
 
             assertNoState();
         }
@@ -316,17 +316,17 @@ class PlayerGameStateRegistryTest {
         void testCancelOtherLaunchKeepsLaunching() {
             prepareLaunch(LAUNCH_ID);
 
-            registry.cancelLaunch(PLAYER_ID, OTHER_LAUNCH_ID);
+            registry.cancelStart(PLAYER_ID, OTHER_LAUNCH_ID);
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
         void testCancelLaunchAfterLaunchCompletedKeepsPlaying() {
             prepareLaunch(LAUNCH_ID);
-            registry.launch(gameHandler(), PLAYER_LAUNCH_DETAILS, LAUNCH_ID);
+            registry.start(gameHandler(), PLAYER_LAUNCH_DETAILS, LAUNCH_ID);
 
-            registry.cancelLaunch(PLAYER_ID, LAUNCH_ID);
+            registry.cancelStart(PLAYER_ID, LAUNCH_ID);
 
             assertState(new Playing(GAME_ID));
         }
@@ -335,7 +335,7 @@ class PlayerGameStateRegistryTest {
         void testCancelLaunchKeepsLock() {
             lock(MATCHMAKER);
 
-            registry.cancelLaunch(PLAYER_ID, LAUNCH_ID);
+            registry.cancelStart(PLAYER_ID, LAUNCH_ID);
 
             assertState(lockedFromNow(MATCHMAKER));
         }
@@ -350,9 +350,9 @@ class PlayerGameStateRegistryTest {
         void testLaunch() {
             prepareLaunch(LAUNCH_ID);
 
-            assertTrue(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
+            assertTrue(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
 
-            verify(gameHandler).launch(PLAYER_LAUNCH_DETAILS);
+            verify(gameHandler).startPlayer(PLAYER_LAUNCH_DETAILS);
             assertState(new Playing(GAME_ID));
         }
 
@@ -360,17 +360,17 @@ class PlayerGameStateRegistryTest {
         void testLaunchForOtherLaunchRejected() {
             prepareLaunch(LAUNCH_ID);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, OTHER_LAUNCH_ID));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, OTHER_LAUNCH_ID));
 
-            verify(gameHandler, never()).launch(any());
-            assertState(new Launching(LAUNCH_ID));
+            verify(gameHandler, never()).startPlayer(any());
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
         void testLaunchFreePlayerWithLaunchIdRejected() {
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
 
-            verify(gameHandler, never()).launch(any());
+            verify(gameHandler, never()).startPlayer(any());
             assertNoState();
         }
 
@@ -378,9 +378,9 @@ class PlayerGameStateRegistryTest {
         void testLaunchWhileLockedRejected() {
             lock(MATCHMAKER);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
 
-            verify(gameHandler, never()).launch(any());
+            verify(gameHandler, never()).startPlayer(any());
             assertState(lockedFromNow(MATCHMAKER));
         }
 
@@ -388,27 +388,27 @@ class PlayerGameStateRegistryTest {
         void testLaunchWhilePlayingRejected() {
             play(OTHER_GAME_ID);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
 
-            verify(gameHandler, never()).launch(any());
+            verify(gameHandler, never()).startPlayer(any());
             assertState(new Playing(OTHER_GAME_ID));
         }
 
         @Test
         void testLaunchFailureRemovesPlayingState() {
             prepareLaunch(LAUNCH_ID);
-            when(gameHandler.launch(PLAYER_LAUNCH_DETAILS)).thenReturn(false);
+            when(gameHandler.startPlayer(PLAYER_LAUNCH_DETAILS)).thenReturn(false);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, LAUNCH_ID));
 
             assertNoState();
         }
 
         @Test
         void testLaunchFreePlayerWithoutLaunchId() {
-            assertTrue(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+            assertTrue(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
 
-            verify(gameHandler).launch(PLAYER_LAUNCH_DETAILS);
+            verify(gameHandler).startPlayer(PLAYER_LAUNCH_DETAILS);
             assertState(new Playing(GAME_ID));
         }
 
@@ -417,7 +417,7 @@ class PlayerGameStateRegistryTest {
             lock(MATCHMAKER);
             instantSource.advance(LOCK_DURATION.plusMillis(1));
 
-            assertTrue(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+            assertTrue(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
 
             assertState(new Playing(GAME_ID));
         }
@@ -426,9 +426,9 @@ class PlayerGameStateRegistryTest {
         void testLaunchWhileLockedWithoutLaunchIdRejected() {
             lock(MATCHMAKER);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
 
-            verify(gameHandler, never()).launch(any());
+            verify(gameHandler, never()).startPlayer(any());
             assertState(lockedFromNow(MATCHMAKER));
         }
 
@@ -436,27 +436,27 @@ class PlayerGameStateRegistryTest {
         void testLaunchWhileLaunchingWithoutLaunchIdRejected() {
             prepareLaunch(LAUNCH_ID);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
 
-            verify(gameHandler, never()).launch(any());
-            assertState(new Launching(LAUNCH_ID));
+            verify(gameHandler, never()).startPlayer(any());
+            assertState(new Starting(LAUNCH_ID));
         }
 
         @Test
         void testLaunchWhilePlayingWithoutLaunchIdRejected() {
             play(OTHER_GAME_ID);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
 
-            verify(gameHandler, never()).launch(any());
+            verify(gameHandler, never()).startPlayer(any());
             assertState(new Playing(OTHER_GAME_ID));
         }
 
         @Test
         void testLaunchFailureWithoutLaunchIdRemovesPlayingState() {
-            when(gameHandler.launch(PLAYER_LAUNCH_DETAILS)).thenReturn(false);
+            when(gameHandler.startPlayer(PLAYER_LAUNCH_DETAILS)).thenReturn(false);
 
-            assertFalse(registry.launch(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+            assertFalse(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
 
             assertNoState();
         }
@@ -515,7 +515,7 @@ class PlayerGameStateRegistryTest {
 
             assertFalse(registry.tryRestore(PLAYER_ID, GAME_ID));
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
     }
 
@@ -555,7 +555,7 @@ class PlayerGameStateRegistryTest {
 
             registry.removePlaying(PLAYER_ID, GAME_ID);
 
-            assertState(new Launching(LAUNCH_ID));
+            assertState(new Starting(LAUNCH_ID));
         }
     }
 
@@ -613,7 +613,7 @@ class PlayerGameStateRegistryTest {
             registry.onSessionGone(SESSION_ID, PLAYER_ID);
 
             verify(gameObjectRepository).evictPlayerFromCache(PLAYER_ID);
-            verify(gameHandler).markPlayerDisconnected(SESSION_ID, PLAYER_ID);
+            verify(gameHandler).removePlayerSession(SESSION_ID, PLAYER_ID);
             assertNoState();
         }
 
@@ -726,11 +726,11 @@ class PlayerGameStateRegistryTest {
         @Test
         void testCleanUpKeepsUnexpiredLocksAndLaunchingStates() {
             lock(MATCHMAKER);
-            registry.tryPrepareLaunch(OTHER_PLAYER_ID, MATCHMAKER, LAUNCH_ID);
+            registry.tryPrepareStart(OTHER_PLAYER_ID, MATCHMAKER, LAUNCH_ID);
 
             registry.cleanUpExpiredStates();
 
-            assertEquals(Map.of(PLAYER_ID, lockedFromNow(MATCHMAKER), OTHER_PLAYER_ID, new Launching(LAUNCH_ID)),
+            assertEquals(Map.of(PLAYER_ID, lockedFromNow(MATCHMAKER), OTHER_PLAYER_ID, new Starting(LAUNCH_ID)),
                          registry.getStates());
         }
     }

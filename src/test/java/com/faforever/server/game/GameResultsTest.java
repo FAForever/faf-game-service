@@ -2,12 +2,12 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
-import com.faforever.server.game.dto.FAFMap;
-import com.faforever.server.game.dto.GameFinishStats;
-import com.faforever.server.game.dto.GameLaunchStats;
-import com.faforever.server.game.dto.GamePlayerStats;
-import com.faforever.server.game.dto.SlotHolder;
-import com.faforever.server.game.dto.TeamResult;
+import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
+import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.dto.ResultDetails;
 import org.junit.jupiter.api.Test;
@@ -22,7 +22,7 @@ import java.util.Set;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 
-class GameResultsHandlerTest {
+class GameResultsTest {
 
     static final int PLAYER_1 = 1;
     static final int PLAYER_2 = 2;
@@ -50,7 +50,7 @@ class GameResultsHandlerTest {
      */
     static final List<GamePlayerStats> ONE_VS_ONE = List.of(stats(HOLDER_1, TEAM_1, 1), stats(HOLDER_2, TEAM_2, 2));
 
-    private final GameResultsHandler gameResultsHandler = new GameResultsHandler();
+    private final GameResults gameResults = new GameResults();
 
     /**
      * Creates the stats for a slot holder, using the army as the slot and color and {@link #DEFAULT_FACTION} as the
@@ -65,12 +65,12 @@ class GameResultsHandlerTest {
                                    Set.copyOf(playerStats));
     }
 
-    private GameFinishStats computeFinishStats(GameValidity launchValidity, long desyncs) {
-        return gameResultsHandler.computeFinishStats(launchStats(ONE_VS_ONE, launchValidity), desyncs);
+    private GameFinishStats computeFinishStats(long desyncs) {
+        return gameResults.computeFinishStats(ONE_VS_ONE, desyncs);
     }
 
     private Set<TeamResult> computeTeamResults(Collection<GamePlayerStats> playerStats) {
-        return gameResultsHandler.computeFinishStats(launchStats(playerStats, GameValidity.VALID), 0).teamResults();
+        return gameResults.computeFinishStats(playerStats, 0).teamResults();
     }
 
     /**
@@ -96,7 +96,7 @@ class GameResultsHandlerTest {
     }
 
     private void report(int playerId, int army, ResultDetails resultDetails) {
-        gameResultsHandler.handleGameResults(playerId, new GPGMessage.GameResult(army, resultDetails));
+        gameResults.handleGameResults(playerId, new GPGMessage.GameResult(army, resultDetails));
     }
 
     /**
@@ -176,7 +176,7 @@ class GameResultsHandlerTest {
     @ParameterizedTest
     @FieldSource("ARMY_VOTES")
     void computeArmyOutcomeFromVotes(ArmyVoteCase armyVoteCase) {
-        assertThat(GameResultsHandler.computeArmyOutcome(armyVoteCase.reports()), is(armyVoteCase.expected()));
+        assertThat(GameResults.computeArmyOutcome(armyVoteCase.reports()), is(armyVoteCase.expected()));
     }
 
     record OutcomeConversionCase(
@@ -195,7 +195,7 @@ class GameResultsHandlerTest {
     @ParameterizedTest
     @FieldSource("OUTCOME_CONVERSIONS")
     void convertToOutcomeResultMapsOutcome(OutcomeConversionCase outcomeConversionCase) {
-        assertThat(GameResultsHandler.convertToOutcomeResult(outcomeConversionCase.outcome()),
+        assertThat(GameResults.convertToOutcomeResult(outcomeConversionCase.outcome()),
                    is(outcomeConversionCase.expected()));
     }
 
@@ -260,9 +260,9 @@ class GameResultsHandlerTest {
 
     @Test
     void ffaPlayersHaveOwnTeamResults() {
-        List<GamePlayerStats> ffa = List.of(stats(HOLDER_1, GameSettingsHandler.FFA_TEAM, 1),
-                                            stats(HOLDER_2, GameSettingsHandler.FFA_TEAM, 2),
-                                            stats(HOLDER_3, GameSettingsHandler.FFA_TEAM, 3));
+        List<GamePlayerStats> ffa = List.of(stats(HOLDER_1, GameSettings.FFA_TEAM, 1),
+                                            stats(HOLDER_2, GameSettings.FFA_TEAM, 2),
+                                            stats(HOLDER_3, GameSettings.FFA_TEAM, 3));
         report(PLAYER_1, 1, VICTORY, 10);
         report(PLAYER_2, 2, DEFEAT, 5);
 
@@ -274,7 +274,7 @@ class GameResultsHandlerTest {
 
     @Test
     void ffaPlayersAndTeamsAreComputedTogether() {
-        List<GamePlayerStats> mixed = List.of(stats(HOLDER_1, GameSettingsHandler.FFA_TEAM, 1),
+        List<GamePlayerStats> mixed = List.of(stats(HOLDER_1, GameSettings.FFA_TEAM, 1),
                                               stats(HOLDER_2, TEAM_1, 2), stats(HOLDER_3, TEAM_1, 3));
         report(PLAYER_1, 1, DEFEAT, 1);
         report(PLAYER_2, 2, VICTORY, 2);
@@ -371,30 +371,23 @@ class GameResultsHandlerTest {
     void finishedGameValidityFromResults(FinishCase finishCase) {
         finishCase.reports().forEach(report -> report(report.reporter(), report.army(), report.outcome(), 0));
 
-        assertThat(computeFinishStats(GameValidity.VALID, 0).validity(), is(finishCase.expected()));
+        assertThat(computeFinishStats(0).validity(), is(finishCase.expected()));
     }
 
     @Test
     void finishStatsIncludeTeamResults() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameValidity.VALID, 0), is(new GameFinishStats(GameValidity.VALID, Set.of(
+        assertThat(computeFinishStats(0), is(new GameFinishStats(GameValidity.VALID, Set.of(
                 new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.VICTORY, 10))),
                 new TeamResult(Map.of(HOLDER_2, armyResult(TeamResult.Outcome.DEFEAT, -10)))))));
     }
 
     @Test
-    void launchValidityIsKeptWhenResultsAgree() {
+    void desyncsAtLimitAreValid() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameValidity.HAS_AI_PLAYERS, 0).validity(), is(GameValidity.HAS_AI_PLAYERS));
-    }
-
-    @Test
-    void desyncsAtLimitKeepLaunchValidity() {
-        reportAgreedVictory();
-
-        assertThat(computeFinishStats(GameValidity.VALID, GameResultsHandler.MAX_DESYNCS).validity(),
+        assertThat(computeFinishStats(GameResults.MAX_DESYNCS).validity(),
                    is(GameValidity.VALID));
     }
 
@@ -402,13 +395,13 @@ class GameResultsHandlerTest {
     void tooManyDesyncsOverridesResults() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameValidity.VALID, GameResultsHandler.MAX_DESYNCS + 1).validity(),
+        assertThat(computeFinishStats(GameResults.MAX_DESYNCS + 1).validity(),
                    is(GameValidity.TOO_MANY_DESYNCS));
     }
 
     @Test
     void tooManyDesyncsTakesPrecedenceOverUnknownResult() {
-        assertThat(computeFinishStats(GameValidity.VALID, GameResultsHandler.MAX_DESYNCS + 1).validity(),
+        assertThat(computeFinishStats(GameResults.MAX_DESYNCS + 1).validity(),
                    is(GameValidity.TOO_MANY_DESYNCS));
     }
 
@@ -416,7 +409,7 @@ class GameResultsHandlerTest {
     void tooManyDesyncsStillComputesTeamResults() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameValidity.VALID, GameResultsHandler.MAX_DESYNCS + 1).teamResults(),
+        assertThat(computeFinishStats(GameResults.MAX_DESYNCS + 1).teamResults(),
                    is(computeTeamResults(ONE_VS_ONE)));
     }
 

@@ -2,11 +2,11 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
-import com.faforever.server.game.dto.FAFMap;
-import com.faforever.server.game.dto.GameLaunchStats;
-import com.faforever.server.game.dto.GamePlayerStats;
-import com.faforever.server.game.dto.SimMod;
-import com.faforever.server.game.dto.SlotHolder;
+import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.SimMod;
+import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.OptionValue;
@@ -30,7 +30,7 @@ import java.util.stream.IntStream;
 @Slf4j
 @Dependent
 @RequiredArgsConstructor
-class GameSettingsHandler {
+class GameSettings {
 
     public static final int FFA_TEAM = 1;
 
@@ -55,9 +55,8 @@ class GameSettingsHandler {
     private GameOption.Victory.Value victory = new GameOption.Unknown("");
     private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
-    private FAFMap map = FAFMap.Unknown.INSTANCE;
 
-    void handleGameSetup(GPGMessage.Client.GameSetting gameSetting) {
+    void processGameSetup(GPGMessage.Client.GameSetting gameSetting) {
         switch (gameSetting) {
             case GPGMessage.AIOption aiOption -> handleAIOption(aiOption);
             case GPGMessage.PlayerOption playerOption -> handlePlayerOption(playerOption);
@@ -184,8 +183,8 @@ class GameSettingsHandler {
     }
 
     GameLaunchStats createGameStats() {
-        map = gameSettingsHandlerRepository.findMap(mapFolderName);
-        GameValidity validity = computePrelaunchValidity();
+        FAFMap map = gameSettingsHandlerRepository.findMap(mapFolderName);
+        GameValidity validity = computePrelaunchValidity(map);
         GameVictory victory = switch (this.victory) {
             case GameOption.Victory.Known.DEMORALIZATION -> GameVictory.DEMORALIZATION;
             case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
@@ -198,29 +197,30 @@ class GameSettingsHandler {
             }
         };
 
-        Set<GamePlayerStats> gamePlayerStats = new HashSet<>();
-
-        slotHolderMap.values()
-                     .stream()
-                     .filter(SlotHolder.Occupied.class::isInstance)
-                     .map(SlotHolder.Occupied.class::cast)
-                     .map(slotHolder -> {
-                         SlotProperties slotProperties = slotHolderProperties.get(slotHolder);
-                         if (slotProperties == null) {
-                             return null;
-                         }
-                         return new GamePlayerStats(slotHolder, slotProperties.getFactionIndex(),
-                                                    slotProperties.getColorIndex(), slotProperties.getTeamIndex(),
-                                                    slotProperties.getArmy(),
-                                                    slotProperties.getSlot());
-                     })
-                     .filter(Objects::nonNull)
-                     .forEach(gamePlayerStats::add);
-
-        return new GameLaunchStats(gameTitle, map, validity, victory, gamePlayerStats);
+        return new GameLaunchStats(gameTitle, map, validity, victory, getGamePlayerStats());
     }
 
-    private GameValidity computePrelaunchValidity() {
+    Set<GamePlayerStats> getGamePlayerStats() {
+        return slotHolderMap.values()
+                            .stream()
+                            .filter(SlotHolder.Occupied.class::isInstance)
+                            .map(SlotHolder.Occupied.class::cast)
+                            .map(slotHolder -> {
+                                SlotProperties slotProperties = slotHolderProperties.get(slotHolder);
+                                if (slotProperties == null) {
+                                    return null;
+                                }
+                                return new GamePlayerStats(slotHolder, slotProperties.getFactionIndex(),
+                                                           slotProperties.getColorIndex(),
+                                                           slotProperties.getTeamIndex(),
+                                                           slotProperties.getArmy(),
+                                                           slotProperties.getSlot());
+                            })
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toSet());
+    }
+
+    private GameValidity computePrelaunchValidity(FAFMap map) {
         if (!simMods.stream().allMatch(SimMod::ranked)) {
             return GameValidity.BAD_MOD;
         }

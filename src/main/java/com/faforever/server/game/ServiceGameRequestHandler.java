@@ -6,13 +6,14 @@ import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
-import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.Visibility;
+import com.faforever.server.game.dto.setting.RatingRange;
+import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.PlayerLockRequest;
 import com.faforever.server.message.service.PlayerLockResponse;
 import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.message.service.ServiceGameResponse;
+import io.micrometer.core.annotation.Counted;
 import io.micrometer.core.annotation.Timed;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata;
@@ -79,7 +80,8 @@ class ServiceGameRequestHandler {
      */
     @Incoming("game-launch-request")
     @Outgoing("game-launch-response")
-    @Timed(value = "faf.game.launch.handle", histogram = true)
+    @Timed(value = "faf.game.launch", histogram = true)
+    @Counted(value = "faf.games.action", extraTags = {"type", "service-launch"})
     Message<ServiceGameResponse> handleServiceLaunchRequest(Message<ServiceGameRequest> message) {
         ServiceGameRequest request = message.getPayload();
         GameType.ServiceControlled gameType = request.gameType();

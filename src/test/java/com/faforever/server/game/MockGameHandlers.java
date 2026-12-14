@@ -47,7 +47,7 @@ class MockGameHandlers {
         doAnswer(invocation -> {
             gameId.set(invocation.getArgument(0));
             return null;
-        }).when(gameHandler).initializeDetails(anyInt(), any(), any(), any());
+        }).when(gameHandler).initialize(anyInt(), any(), any(), any());
         when(gameHandler.getGameId()).thenAnswer(_ -> gameId.get());
         created.add(gameHandler);
         return gameHandler;

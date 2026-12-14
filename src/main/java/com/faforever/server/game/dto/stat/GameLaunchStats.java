@@ -1,7 +1,8 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.game.dto.stat;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
+import com.faforever.server.game.dto.setting.FAFMap;
 
 import java.util.Set;
 

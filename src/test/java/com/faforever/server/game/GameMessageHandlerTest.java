@@ -7,8 +7,9 @@ import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
-import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.Visibility;
+import com.faforever.server.game.dto.setting.RatingRange;
+import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameAccess;
 import com.faforever.server.message.client.dto.GameType;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -136,7 +138,7 @@ class GameMessageHandlerTest {
         when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
         when(gameHandler.isJoinable()).thenReturn(true);
         when(gameHandler.passwordMatches(PASSWORD)).thenReturn(true);
-        when(gameHandler.isVisibleToPlayer(PLAYER)).thenReturn(true);
+        when(gameHandler.isVisibleToPlayer(eq(PLAYER.id()), any())).thenReturn(true);
         when(playerGameStates.start(gameHandler, PLAYER_LAUNCH_DETAILS, null)).thenReturn(true);
     }
 
@@ -333,7 +335,7 @@ class GameMessageHandlerTest {
 
         @Test
         void testNotVisibleRejected() {
-            when(gameHandler.isVisibleToPlayer(PLAYER)).thenReturn(false);
+            when(gameHandler.isVisibleToPlayer(eq(PLAYER.id()), any())).thenReturn(false);
 
             assertRejectedBeforeLaunching("not_eligible");
         }
@@ -362,7 +364,7 @@ class GameMessageHandlerTest {
             assertTrue(player(restoreRequest()));
 
             verify(gameHandler).updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID);
-            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
+            verify(playerGameStates, never()).onPlayerLeftGame(any());
         }
 
         @Test
@@ -389,7 +391,7 @@ class GameMessageHandlerTest {
 
             assertFalse(player(restoreRequest()));
 
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
+            verify(playerGameStates).onPlayerLeftGame(new GamePlayerEvent.Left(GAME_ID, PLAYER.id()));
         }
     }
 

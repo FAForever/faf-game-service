@@ -20,7 +20,7 @@ sealed interface PlayerGameState {
          * time.
          */
         boolean isExpired(Instant now) {
-            return now.isAfter(expirationTime);
+            return !now.isBefore(expirationTime);
         }
     }
 

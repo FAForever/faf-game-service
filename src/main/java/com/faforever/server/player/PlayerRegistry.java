@@ -1,7 +1,6 @@
 package com.faforever.server.player;
 
-import com.faforever.server.game.GameRegistry;
-import com.faforever.server.game.PlayerGameStateRegistry;
+import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.GameMessage;
@@ -11,6 +10,8 @@ import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.micrometer.PlayerSessionStateResolver;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
+import com.faforever.server.player.event.PlayerEvent;
+import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.aop.MeterTag;
 import io.micrometer.core.instrument.Gauge;
@@ -20,6 +21,8 @@ import io.quarkus.scheduler.Scheduled;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
+import jakarta.enterprise.event.Observes;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -43,13 +46,10 @@ import java.util.stream.Collectors;
 @Slf4j
 @ApplicationScoped
 @RunOnVirtualThread
-public class PlayerRegistry {
+class PlayerRegistry {
 
-    private final GameRegistry gameRegistry;
-    private final PlayerGameStateRegistry playerGameStates;
-
-    private final Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
-
+    private final Event<PlayerEvent> playerEvent;
+    private final Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter;
     private final Emitter<Map<String, String>> playerConnectionsRequestEmitter;
 
     private final InstantSource instantSource;
@@ -57,7 +57,6 @@ public class PlayerRegistry {
     private final PlayerTrackerRepository playerTrackerRepository;
 
     private final Map<Integer, Player> playerIdMap;
-
     @Getter(AccessLevel.PACKAGE)
     private final Map<Long, SessionDetails> sessionMap;
     @Getter(AccessLevel.PACKAGE)
@@ -65,13 +64,12 @@ public class PlayerRegistry {
 
     private Instant lastRatingUpdateTime = Instant.now();
 
-    PlayerRegistry(GameRegistry gameRegistry, PlayerGameStateRegistry playerGameStates,
-                   @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
+    PlayerRegistry(Event<PlayerEvent> playerEvent,
+                   @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
                    @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
                    InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository,
                    MeterRegistry meterRegistry) {
-        this.gameRegistry = gameRegistry;
-        this.playerGameStates = playerGameStates;
+        this.playerEvent = playerEvent;
         this.outboundEmitter = outboundEmitter;
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
         this.instantSource = instantSource;
@@ -109,7 +107,8 @@ public class PlayerRegistry {
             case PlayerSessionState.State.New(Duration secondsToExpiry) -> {
                 Player player = registerPlayerSession(playerSessionStatus.sessionId(), playerSessionStatus.playerId(),
                                                       secondsToExpiry);
-                sendActiveGames(playerSessionStatus.sessionId(), player);
+                playerEvent.fire(new PlayerSessionLifecycleEvent.New(player.getId(), playerSessionStatus.sessionId(),
+                                                                     player.getLeaderboardRatings()));
                 LOG.info("Registered new session");
             }
 
@@ -118,19 +117,6 @@ public class PlayerRegistry {
                                           secondsToExpiry);
             case PlayerSessionState.State.Gone() -> unregisterSession(playerSessionStatus.sessionId());
         }
-    }
-
-    private void sendActiveGames(long sessionId, Player player) {
-        GameMessage.GameInfoList visibleGames = gameRegistry.getActiveGames()
-                                                           .stream()
-                                                           .filter(gameInfoWithFilter -> gameInfoWithFilter.filter()
-                                                                                                           .isVisible(
-                                                                                                                   player.getId(),
-                                                                                                                   player::getRating))
-                                                           .map(GameInfoWithFilter::gameInfo)
-                                                           .collect(Collectors.collectingAndThen(Collectors.toSet(),
-                                                                                                 GameMessage.GameInfoList::new));
-        outboundEmitter.send(OutboundGameMessage.forSession(sessionId, visibleGames));
     }
 
     private Player registerPlayerSession(long sessionId, int playerId, Duration secondsToExpiry) {
@@ -172,7 +158,7 @@ public class PlayerRegistry {
             return;
         }
 
-        playerGameStates.onSessionGone(sessionId, sessionDetails.getPlayerId());
+        playerEvent.fire(new PlayerSessionLifecycleEvent.Gone(sessionDetails.getPlayerId(), sessionId));
         playerIdMap.computeIfPresent(sessionDetails.getPlayerId(), (_, player) -> {
             player.removeSession(sessionId);
             return player.hasAnySession() ? player : null;
@@ -292,9 +278,15 @@ public class PlayerRegistry {
         frozenDirtyGames.forEach(dirtyGames::remove);
     }
 
-    public void stageUpdate(GameInfoWithFilter gameInfoWithFilter) {
-        dirtyGames.put(gameInfoWithFilter.gameInfo().uid(), gameInfoWithFilter);
+    void onGameUpdate(@Observes GameUpdateEvent gameUpdateEvent) {
+        dirtyGames.put(gameUpdateEvent.gameId(),
+                       new GameInfoWithFilter(gameUpdateEvent.gameInfo(), gameUpdateEvent.playerGameFilter()));
     }
+
+    private record GameInfoWithFilter(
+            GameInfo gameInfo,
+            PlayerGameFilter filter
+    ) {}
 
     @AllArgsConstructor
     @Setter

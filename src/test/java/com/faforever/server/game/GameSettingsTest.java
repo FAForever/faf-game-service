@@ -2,10 +2,10 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
-import com.faforever.server.game.dto.FAFMap;
-import com.faforever.server.game.dto.GamePlayerStats;
-import com.faforever.server.game.dto.SimMod;
-import com.faforever.server.game.dto.SlotHolder;
+import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.SimMod;
+import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.SlotOption;
@@ -29,7 +29,7 @@ import static org.hamcrest.Matchers.is;
 import static org.mockito.Mockito.when;
 
 @QuarkusComponentTest
-class GameSettingsHandlerTest {
+class GameSettingsTest {
 
     static final int NUM_SLOTS = 8;
     static final String MAP_FOLDER_NAME = "scmp_001";
@@ -42,7 +42,7 @@ class GameSettingsHandlerTest {
     static final int OBSERVER_ARMY = -1;
 
     @Inject
-    GameSettingsHandler gameSettingsHandler;
+    GameSettings gameSettings;
     @InjectMock
     GameSettingsRepository gameSettingsRepository;
 
@@ -83,11 +83,11 @@ class GameSettingsHandlerTest {
     }
 
     private void apply(List<? extends GPGMessage.Client.GameSetting> settings) {
-        settings.forEach(gameSettingsHandler::handleGameSetup);
+        settings.forEach(gameSettings::processGameSetup);
     }
 
     private GameValidity computeValidity() {
-        return gameSettingsHandler.createGameStats().validity();
+        return gameSettings.createGameStats().validity();
     }
 
     /**
@@ -260,25 +260,25 @@ class GameSettingsHandlerTest {
 
     @Test
     void threePlayerFfaIsMultiTeam() {
-        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
-              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
-        apply(playerOptions(3, 3, GameSettingsHandler.FFA_TEAM));
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettings.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettings.FFA_TEAM)));
+        apply(playerOptions(3, 3, GameSettings.FFA_TEAM));
 
         assertThat(computeValidity(), is(GameValidity.MULTI_TEAM));
     }
 
     @Test
     void twoPlayerFfaIsValid() {
-        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
-              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettings.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettings.FFA_TEAM)));
 
         assertThat(computeValidity(), is(GameValidity.VALID));
     }
 
     @Test
     void ffaAgainstTeamIsFfaNotRanked() {
-        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
-              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettings.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettings.FFA_TEAM)));
         apply(playerOptions(3, 3, TEAM_2));
         apply(playerOptions(4, 4, TEAM_2));
 
@@ -302,7 +302,7 @@ class GameSettingsHandlerTest {
 
     @Test
     void singlePlayerIsSinglePlayer() {
-        gameSettingsHandler.removePlayer(PLAYER_2);
+        gameSettings.removePlayer(PLAYER_2);
 
         assertThat(computeValidity(), is(GameValidity.SINGLE_PLAYER));
     }
@@ -341,7 +341,7 @@ class GameSettingsHandlerTest {
 
     @Test
     void teamPlayerMapContainsDefaultPlayers() {
-        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+        assertThat(gameSettings.getTeamPlayerMap(),
                    is(Map.of(TEAM_1, Set.of(PLAYER_1), TEAM_2, Set.of(PLAYER_2))));
     }
 
@@ -350,7 +350,7 @@ class GameSettingsHandlerTest {
         apply(playerOptions(3, 3, TEAM_1));
         apply(playerOptions(4, 4, TEAM_2));
 
-        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+        assertThat(gameSettings.getTeamPlayerMap(),
                    is(Map.of(TEAM_1, Set.of(PLAYER_1, 3), TEAM_2, Set.of(PLAYER_2, 4))));
     }
 
@@ -358,16 +358,16 @@ class GameSettingsHandlerTest {
     void teamPlayerMapReflectsTeamChange() {
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(TEAM_1)));
 
-        assertThat(gameSettingsHandler.getTeamPlayerMap(), is(Map.of(TEAM_1, Set.of(PLAYER_1, PLAYER_2))));
+        assertThat(gameSettings.getTeamPlayerMap(), is(Map.of(TEAM_1, Set.of(PLAYER_1, PLAYER_2))));
     }
 
     @Test
     void teamPlayerMapPutsFfaPlayersInFfaTeam() {
-        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)),
-              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettingsHandler.FFA_TEAM)));
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Team(GameSettings.FFA_TEAM)),
+              new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Team(GameSettings.FFA_TEAM)));
 
-        assertThat(gameSettingsHandler.getTeamPlayerMap(),
-                   is(Map.of(GameSettingsHandler.FFA_TEAM, Set.of(PLAYER_1, PLAYER_2))));
+        assertThat(gameSettings.getTeamPlayerMap(),
+                   is(Map.of(GameSettings.FFA_TEAM, Set.of(PLAYER_1, PLAYER_2))));
     }
 
     @Test
@@ -375,15 +375,15 @@ class GameSettingsHandlerTest {
         apply(new GPGMessage.AIOption("AI: Easy", new SlotOption.Slot(3)),
               new GPGMessage.AIOption("AI: Easy", new SlotOption.Team(TEAM_2)));
 
-        assertThat(gameSettingsHandler.getTeamPlayerMap(),
+        assertThat(gameSettings.getTeamPlayerMap(),
                    is(Map.of(TEAM_1, Set.of(PLAYER_1), TEAM_2, Set.of(PLAYER_2))));
     }
 
     @Test
     void teamPlayerMapExcludesRemovedPlayer() {
-        gameSettingsHandler.removePlayer(PLAYER_2);
+        gameSettings.removePlayer(PLAYER_2);
 
-        assertThat(gameSettingsHandler.getTeamPlayerMap(), is(Map.of(TEAM_1, Set.of(PLAYER_1))));
+        assertThat(gameSettings.getTeamPlayerMap(), is(Map.of(TEAM_1, Set.of(PLAYER_1))));
     }
 
     @Test
@@ -397,7 +397,7 @@ class GameSettingsHandlerTest {
     void observerIsNotInGamePlayerStats() {
         apply(observerOptions(3));
 
-        assertThat(gameSettingsHandler.createGameStats().playerStats().size(), is(2));
+        assertThat(gameSettings.createGameStats().playerStats().size(), is(2));
     }
 
     @Test
@@ -412,7 +412,7 @@ class GameSettingsHandlerTest {
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(3)));
 
         assertThat(computeValidity(), is(GameValidity.VALID));
-        assertThat(gameSettingsHandler.createGameStats().playerStats().size(), is(2));
+        assertThat(gameSettings.createGameStats().playerStats().size(), is(2));
     }
 
     record VictoryCase(
@@ -433,7 +433,7 @@ class GameSettingsHandlerTest {
     void gameStatsHaveVictory(@SkipInject VictoryCase victoryCase) {
         apply(new GameOption.Victory(victoryCase.victory()));
 
-        assertThat(gameSettingsHandler.createGameStats().victory(), is(victoryCase.expected()));
+        assertThat(gameSettings.createGameStats().victory(), is(victoryCase.expected()));
     }
 
     static final GamePlayerStats PLAYER_1_STATS = expectedStats(new SlotHolder.Player(PLAYER_1), 1, TEAM_1);
@@ -442,7 +442,7 @@ class GameSettingsHandlerTest {
     /**
      * @param description shown as the test name
      * @param settings    applied on top of the default state
-     * @param expected    the player stats expected from {@link GameSettingsHandler#createGameStats()}
+     * @param expected    the player stats expected from {@link GameSettings#createGameStats()}
      */
     record PlayerStatsCase(
             String description,
@@ -535,71 +535,71 @@ class GameSettingsHandlerTest {
     void gameStatsHavePlayerStats(@SkipInject PlayerStatsCase playerStatsCase) {
         apply(playerStatsCase.settings());
 
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(playerStatsCase.expected()));
+        assertThat(gameSettings.createGameStats().playerStats(), is(playerStatsCase.expected()));
     }
 
     @Test
     void numSlotsIsDefault() {
-        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
     }
 
     @Test
     void numSlotsIncreases() {
         apply(new GameOption.Slots(12));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(12));
+        assertThat(gameSettings.getNumSlots(), is(12));
     }
 
     @Test
     void numSlotsDecreases() {
         apply(new GameOption.Slots(4));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(4));
+        assertThat(gameSettings.getNumSlots(), is(4));
     }
 
     @Test
     void numSlotsUnchangedByClearSlot() {
         apply(new GPGMessage.ClearSlot(1));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
     }
 
     @Test
     void decreasingSlotsKeepsPlayersInRemainingSlots() {
         apply(new GameOption.Slots(2));
 
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 
     @Test
     void decreasingSlotsRemovesPlayersInRemovedSlots() {
         apply(new GameOption.Slots(1));
 
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
     }
 
     @Test
     void playerInSlotAboveLimitDoesNotAddSlot() {
         apply(playerOptions(3, NUM_SLOTS + 1, TEAM_1));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 
     @Test
     void aiInSlotAboveLimitDoesNotAddSlot() {
         apply(aiOptions("AI: Easy", NUM_SLOTS + 1, TEAM_2));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 
     @Test
     void playerMovedAboveLimitLeavesSlot() {
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(NUM_SLOTS + 1)));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
     }
 
     @Test
@@ -607,20 +607,20 @@ class GameSettingsHandlerTest {
         apply(new GameOption.Slots(1));
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(2)));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(1));
-        assertThat(gameSettingsHandler.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+        assertThat(gameSettings.getNumSlots(), is(1));
+        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
     }
 
     @Test
     void clearSlotAboveLimitDoesNotAddSlot() {
         apply(new GPGMessage.ClearSlot(NUM_SLOTS + 1));
 
-        assertThat(gameSettingsHandler.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
     }
 
     @Test
     void simModsEmptyByDefault() {
-        assertThat(gameSettingsHandler.getSimMods(), is(Map.of()));
+        assertThat(gameSettings.getSimMods(), is(Map.of()));
     }
 
     @Test
@@ -630,7 +630,7 @@ class GameSettingsHandlerTest {
 
         apply(new GPGMessage.GameMods.Uids(List.of("mod-1", "mod-2")));
 
-        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-1", "Mod 1", "mod-2", "Mod 2")));
+        assertThat(gameSettings.getSimMods(), is(Map.of("mod-1", "Mod 1", "mod-2", "Mod 2")));
     }
 
     @Test
@@ -639,7 +639,7 @@ class GameSettingsHandlerTest {
 
         apply(new GPGMessage.GameMods.Uids(List.of("mod-1")));
 
-        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-1", "Unknown Sim Mod")));
+        assertThat(gameSettings.getSimMods(), is(Map.of("mod-1", "Unknown Sim Mod")));
     }
 
     @Test
@@ -649,7 +649,7 @@ class GameSettingsHandlerTest {
 
         apply(new GPGMessage.GameMods.Uids(List.of("mod-1")), new GPGMessage.GameMods.Uids(List.of("mod-2")));
 
-        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-2", "Mod 2")));
+        assertThat(gameSettings.getSimMods(), is(Map.of("mod-2", "Mod 2")));
     }
 
     @Test
@@ -658,7 +658,7 @@ class GameSettingsHandlerTest {
 
         apply(new GPGMessage.GameMods.Uids(List.of("mod-1")), new GPGMessage.GameMods.Activated(0));
 
-        assertThat(gameSettingsHandler.getSimMods(), is(Map.of()));
+        assertThat(gameSettings.getSimMods(), is(Map.of()));
     }
 
     @Test
@@ -667,7 +667,7 @@ class GameSettingsHandlerTest {
 
         apply(new GPGMessage.GameMods.Uids(List.of("mod-1")), new GPGMessage.GameMods.Activated(1));
 
-        assertThat(gameSettingsHandler.getSimMods(), is(Map.of("mod-1", "Mod 1")));
+        assertThat(gameSettings.getSimMods(), is(Map.of("mod-1", "Mod 1")));
     }
 
     private static List<GPGMessage.Client.GameSetting> concat(List<GPGMessage.Client.GameSetting> first,

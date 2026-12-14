@@ -1,5 +1,6 @@
 package com.faforever.server.game.dto;
 
+import com.faforever.server.game.dto.setting.RatingRange;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;

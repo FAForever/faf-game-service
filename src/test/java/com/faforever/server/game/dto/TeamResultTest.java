@@ -1,5 +1,7 @@
 package com.faforever.server.game.dto;
 
+import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.stat.TeamResult;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 

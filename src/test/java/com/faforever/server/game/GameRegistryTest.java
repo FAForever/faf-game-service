@@ -1,22 +1,28 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
-import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.Visibility;
+import com.faforever.server.game.dto.setting.RatingRange;
+import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameStatus;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
-import com.faforever.server.player.GameInfoWithFilter;
-import com.faforever.server.player.PlayerGameFilter;
+import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.player.dto.LeaderboardRating;
+import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -24,17 +30,16 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.contains;
-import static org.hamcrest.Matchers.containsInAnyOrder;
-import static org.hamcrest.Matchers.empty;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +48,8 @@ class GameRegistryTest {
 
     private static final int MAX_GAME_ID = 100;
     private static final GamePlayer HOST = new GamePlayer(1, "host");
+    private static final int PLAYER_ID = 2;
+    private static final long SESSION_ID = 20;
     private static final String TITLE = "title";
     private static final String MAP_NAME = "scmp_007";
     private static final Leaderboard GLOBAL = new Leaderboard(1, "global");
@@ -58,6 +65,8 @@ class GameRegistryTest {
 
     @InjectMock
     GameRegistryRepository gameRegistryRepository;
+    @InjectMock
+    Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter;
 
     @BeforeEach
     void setUp() {
@@ -69,12 +78,33 @@ class GameRegistryTest {
                                FAF_MOD, HOST, new RatingRange(false, null, null));
     }
 
-    private static GameInfoWithFilter gameInfo(int gameId) {
-        return new GameInfoWithFilter(new GameInfo(gameId, "Game " + gameId, HOST.name(),
-                                                   GameType.PlayerControlled.CUSTOM, 8, 1, GameVisibility.PUBLIC,
-                                                   false, GameStatus.OPEN, "faf", "global", Map.of(), MAP_NAME,
-                                                   Instant.EPOCH, null, null, null, false, Map.of(), Set.of()),
-                                      PlayerGameFilter.VISIBLE_TO_ALL);
+    private static GameInfo gameInfo(int gameId) {
+        return new GameInfo(gameId, "Game " + gameId, HOST.name(), GameType.PlayerControlled.CUSTOM, 8, 1,
+                            GameVisibility.PUBLIC, false, GameStatus.OPEN, "faf", "global", Map.of(), MAP_NAME,
+                            Instant.EPOCH, null, null, null, false, Map.of(), Set.of());
+    }
+
+    /**
+     * Creates a game that reports {@code gameInfo} and is visible to a player only when {@code visible}.
+     */
+    private GameHandler createListed(GameInfo gameInfo, boolean visible) {
+        GameHandler gameHandler = create();
+        when(gameHandler.getGameInfo()).thenReturn(gameInfo);
+        when(gameHandler.isVisibleToPlayer(anyInt(), any())).thenReturn(visible);
+        return gameHandler;
+    }
+
+    private void close(int gameId) {
+        gameRegistry.onGameClosed(new GameLifecycleEvent.Cancelled(gameId));
+    }
+
+    private void newSession() {
+        gameRegistry.onPlayerNewSession(new PlayerSessionLifecycleEvent.New(PLAYER_ID, SESSION_ID, Map.of()));
+    }
+
+    private void verifyGamesSent(GameInfo... gameInfos) {
+        verify(outboundEmitter).send(
+                OutboundGameMessage.forSession(SESSION_ID, new GameMessage.GameInfoList(Set.of(gameInfos))));
     }
 
     private GameHandler create() {
@@ -103,7 +133,7 @@ class GameRegistryTest {
         GameHandler gameHandler = create();
 
         assertSame(gameHandlers.getLastCreated(), gameHandler);
-        verify(gameHandler).initializeDetails(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        verify(gameHandler).initialize(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails(GLOBAL));
         assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 1));
         assertTrue(gameRegistry.contains(MAX_GAME_ID + 1));
     }
@@ -113,8 +143,8 @@ class GameRegistryTest {
         GameHandler first = create();
         GameHandler second = create();
 
-        verify(first).initializeDetails(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails(GLOBAL));
-        verify(second).initializeDetails(MAX_GAME_ID + 2, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        verify(first).initialize(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        verify(second).initialize(MAX_GAME_ID + 2, TITLE, MAP_NAME, gameDetails(GLOBAL));
         assertSame(first, gameRegistry.get(MAX_GAME_ID + 1));
         assertSame(second, gameRegistry.get(MAX_GAME_ID + 2));
     }
@@ -125,7 +155,7 @@ class GameRegistryTest {
 
         GameHandler gameHandler = create();
 
-        verify(gameHandler).initializeDetails(2, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        verify(gameHandler).initialize(2, TITLE, MAP_NAME, gameDetails(GLOBAL));
     }
 
     @Test
@@ -135,10 +165,10 @@ class GameRegistryTest {
     }
 
     @Test
-    void testRemove() {
+    void testClosedGameIsRemovedAndDestroyed() {
         GameHandler gameHandler = create();
 
-        gameRegistry.remove(gameHandler);
+        close(MAX_GAME_ID + 1);
 
         assertTrue(gameHandlers.wasDestroyed(gameHandler));
         assertNull(gameRegistry.get(MAX_GAME_ID + 1));
@@ -146,67 +176,86 @@ class GameRegistryTest {
     }
 
     @Test
-    void testRemoveTwiceDestroysOnce() {
+    void testFinishedGameIsRemovedAndDestroyed() {
         GameHandler gameHandler = create();
 
-        gameRegistry.remove(gameHandler);
-        gameRegistry.remove(gameHandler);
+        gameRegistry.onGameClosed(new GameLifecycleEvent.Finished(MAX_GAME_ID + 1, gameDetails(GLOBAL), Instant.EPOCH,
+                                                                  new GameFinishStats(GameValidity.VALID,
+                                                                                      Set.of())));
+
+        assertTrue(gameHandlers.wasDestroyed(gameHandler));
+        assertNull(gameRegistry.get(MAX_GAME_ID + 1));
+    }
+
+    @Test
+    void testClosingTwiceDestroysOnce() {
+        GameHandler gameHandler = create();
+
+        close(MAX_GAME_ID + 1);
+        close(MAX_GAME_ID + 1);
 
         assertEquals(1, gameHandlers.getDestroyedCount(gameHandler));
     }
 
     @Test
-    void testRemoveHandlerNotRegistered() {
+    void testClosingUnknownGameLeavesOthers() {
         GameHandler gameHandler = create();
-        GameHandler otherHandler = mock();
-        when(otherHandler.getGameId()).thenReturn(MAX_GAME_ID + 1);
 
-        gameRegistry.remove(otherHandler);
+        close(MAX_GAME_ID + 2);
 
-        assertFalse(gameHandlers.wasDestroyed(otherHandler));
         assertFalse(gameHandlers.wasDestroyed(gameHandler));
         assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 1));
     }
 
     @Test
-    void testGetActiveGamesNoGames() {
-        assertThat(gameRegistry.getActiveGames(), empty());
+    void testNewSessionWithoutGamesGetsEmptyList() {
+        newSession();
+
+        verifyGamesSent();
     }
 
     @Test
-    void testGetActiveGames() {
-        GameHandler gameHandler = create();
-        when(gameHandler.createGameInfo()).thenReturn(gameInfo(MAX_GAME_ID + 1));
+    void testNewSessionGetsVisibleGames() {
+        createListed(gameInfo(MAX_GAME_ID + 1), true);
+        createListed(gameInfo(MAX_GAME_ID + 2), true);
 
-        assertThat(gameRegistry.getActiveGames(), contains(gameInfo(MAX_GAME_ID + 1)));
+        newSession();
+
+        verifyGamesSent(gameInfo(MAX_GAME_ID + 1), gameInfo(MAX_GAME_ID + 2));
     }
 
     @Test
-    void testGetActiveGamesFiltersNullGameInfo() {
-        create();
+    void testNewSessionSkipsHiddenGames() {
+        createListed(gameInfo(MAX_GAME_ID + 1), true);
+        createListed(gameInfo(MAX_GAME_ID + 2), false);
 
-        assertThat(gameRegistry.getActiveGames(), empty());
+        newSession();
+
+        verifyGamesSent(gameInfo(MAX_GAME_ID + 1));
     }
 
     @Test
-    void testGetActiveGamesMultipleGames() {
-        GameHandler first = create();
-        GameHandler second = create();
-        when(first.createGameInfo()).thenReturn(gameInfo(MAX_GAME_ID + 1));
-        when(second.createGameInfo()).thenReturn(gameInfo(MAX_GAME_ID + 2));
+    void testNewSessionChecksVisibilityWithInitialRatings() {
+        LeaderboardRating rating = new LeaderboardRating(GLOBAL.id(), 1500, 50);
+        GameHandler gameHandler = createListed(gameInfo(MAX_GAME_ID + 1), true);
+        when(gameHandler.isVisibleToPlayer(eq(PLAYER_ID), any())).thenAnswer(
+                invocation -> rating.equals(
+                        invocation.<Function<Leaderboard, LeaderboardRating>>getArgument(1).apply(GLOBAL)));
 
-        assertThat(gameRegistry.getActiveGames(),
-                   containsInAnyOrder(gameInfo(MAX_GAME_ID + 1), gameInfo(MAX_GAME_ID + 2)));
+        gameRegistry.onPlayerNewSession(
+                new PlayerSessionLifecycleEvent.New(PLAYER_ID, SESSION_ID, Map.of(GLOBAL.id(), rating)));
+
+        verifyGamesSent(gameInfo(MAX_GAME_ID + 1));
     }
 
     @Test
-    void testGetActiveGamesExcludesRemovedGames() {
-        GameHandler gameHandler = create();
-        when(gameHandler.createGameInfo()).thenReturn(gameInfo(MAX_GAME_ID + 1));
+    void testNewSessionExcludesClosedGames() {
+        createListed(gameInfo(MAX_GAME_ID + 1), true);
+        close(MAX_GAME_ID + 1);
 
-        gameRegistry.remove(gameHandler);
+        newSession();
 
-        assertThat(gameRegistry.getActiveGames(), empty());
+        verifyGamesSent();
     }
 
     @Test
@@ -228,7 +277,7 @@ class GameRegistryTest {
         createForGauge(GameHandler.State.LOBBY, GLOBAL);
         gameRegistry.updateGameMultiGauge();
 
-        gameRegistry.remove(gameHandlers.getLastCreated());
+        close(MAX_GAME_ID + 1);
         gameRegistry.updateGameMultiGauge();
 
         assertTrue(meterRegistry.find("faf.games.active").gauges().isEmpty());

@@ -5,10 +5,13 @@ import com.faforever.server.game.PlayerGameState.Playing;
 import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.PlayerGameState.Starting;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
+import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.message.client.dto.GameType;
+import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
@@ -50,7 +53,7 @@ public class PlayerGameStateRegistry {
 
         GameHandler gameHandler = gameRegistry.get(gameId);
         if (gameHandler == null) {
-            states.remove(playerId, new Playing(gameId));
+            removePlaying(playerId, gameId);
         }
 
         return gameHandler;
@@ -87,8 +90,8 @@ public class PlayerGameStateRegistry {
 
     /**
      * Moves the player to {@link Playing} and launches them into the game. With a {@code startId} the player must be
-     * in the {@link Starting} state it owns; without one the player must be free. If the launch is unsuccessful the
-     * playing state is removed.
+     * in the {@link Starting} state it owns; without one the player must be free. If the game rejects the player the
+     * playing state is removed; if the player is already part of the game it is kept, since they are still playing it.
      *
      * @return whether the player was launched
      */
@@ -102,12 +105,17 @@ public class PlayerGameStateRegistry {
             return false;
         }
 
-        if (!gameHandler.startPlayer(playerLaunchDetails)) {
-            removePlaying(playerId, gameId);
-            return false;
-        }
-
-        return true;
+        return switch (gameHandler.startPlayer(playerLaunchDetails)) {
+            case STARTED -> true;
+            case ALREADY_IN_GAME -> {
+                LOG.warn("Player {} is already part of game {}, not launching again", playerId, gameId);
+                yield false;
+            }
+            case REJECTED -> {
+                removePlaying(playerId, gameId);
+                yield false;
+            }
+        };
     }
 
     /**
@@ -118,7 +126,14 @@ public class PlayerGameStateRegistry {
                           free().or(playing(gameId)));
     }
 
-    void removePlaying(int playerId, int gameId) {
+    @SuppressWarnings("unused")
+    void onPlayerLeftGame(@Observes GamePlayerEvent.Left event) {
+        int playerId = event.playerId();
+        int gameId = event.gameId();
+        removePlaying(playerId, gameId);
+    }
+
+    private void removePlaying(int playerId, int gameId) {
         states.remove(playerId, new Playing(gameId));
     }
 
@@ -126,20 +141,23 @@ public class PlayerGameStateRegistry {
      * Clears whatever state the player was in when their session ended, and marks them disconnected from the game they
      * were playing.
      */
-    public void onSessionGone(long sessionId, int playerId) {
-        gameObjectRepository.evictPlayerFromCache(playerId);
-        if (!(states.remove(playerId) instanceof Playing(int gameId))) {
+    void onSessionGone(@Observes PlayerSessionLifecycleEvent.Gone event) {
+        gameObjectRepository.evictPlayerFromCache(event.playerId());
+
+        if (!(states.get(event.playerId()) instanceof Playing playingState)) {
             LOG.debug("Disconnected player not in game");
             return;
         }
 
-        GameHandler gameHandler = gameRegistry.get(gameId);
+        GameHandler gameHandler = gameRegistry.get(playingState.gameId());
         if (gameHandler == null) {
             LOG.warn("Game no longer exists");
             return;
         }
 
-        gameHandler.removePlayerSession(sessionId, playerId);
+        if (gameHandler.removePlayerSession(event.sessionId(), event.playerId())) {
+            states.remove(event.playerId(), playingState);
+        }
     }
 
     @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,

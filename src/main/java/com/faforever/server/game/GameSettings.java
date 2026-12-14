@@ -13,7 +13,6 @@ import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import jakarta.enterprise.context.Dependent;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.file.Path;
@@ -29,7 +28,6 @@ import java.util.stream.IntStream;
 
 @Slf4j
 @Dependent
-@RequiredArgsConstructor
 class GameSettings {
 
     public static final int FFA_TEAM = 1;
@@ -40,9 +38,9 @@ class GameSettings {
     private final Map<SlotHolder.Occupied, SlotProperties> slotHolderProperties = new ConcurrentHashMap<>();
 
     @Getter
-    private String gameTitle = "";
+    private String gameTitle;
     @Getter
-    private String mapFolderName = "";
+    private String mapFolderName;
     private GameOption.AIReplacement.Value aiReplacement = new GameOption.Unknown("");
     private GameOption.RestrictedCategories.Value restrictionsEnabled = new GameOption.Unknown("");
     private GameOption.CheatsEnabled.Value cheatsEnabled = new GameOption.Unknown("");
@@ -56,7 +54,13 @@ class GameSettings {
     private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
 
-    void processGameSetup(GPGMessage.Client.GameSetting gameSetting) {
+    GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
+        this.gameSettingsHandlerRepository = gameSettingsHandlerRepository;
+        this.gameTitle = gameSetup.title();
+        this.mapFolderName = gameSetup.mapName();
+    }
+
+    void processGameSetting(GPGMessage.Client.GameSetting gameSetting) {
         switch (gameSetting) {
             case GPGMessage.AIOption aiOption -> handleAIOption(aiOption);
             case GPGMessage.PlayerOption playerOption -> handlePlayerOption(playerOption);
@@ -79,7 +83,7 @@ class GameSettings {
             case GameOption.RestrictedCategories(GameOption.RestrictedCategories.Value value) ->
                     restrictionsEnabled = value;
             case GameOption.AIReplacement(GameOption.AIReplacement.Value value) -> aiReplacement = value;
-            case GameOption.ScenarioFile(Path value) -> setMapName(value.getName(1).toString());
+            case GameOption.ScenarioFile(Path value) -> mapFolderName = value.getName(1).toString();
             case GameOption.FogOfWar(GameOption.FogOfWar.Value value) -> fogOfWar = value;
             case GameOption.GameSpeed(GameOption.GameSpeed.Value value) -> gameSpeed = value;
             case GameOption.NoRushOption(GameOption.NoRushOption.Value value) -> noRush = value;
@@ -164,14 +168,6 @@ class GameSettings {
             }
         });
         return map;
-    }
-
-    void setMapName(String mapName) {
-        mapFolderName = mapName;
-    }
-
-    void setTitle(String gameTitle) {
-        this.gameTitle = gameTitle;
     }
 
     int getNumSlots() {

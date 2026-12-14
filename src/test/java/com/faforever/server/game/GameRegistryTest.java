@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -133,7 +134,8 @@ class GameRegistryTest {
         GameHandler gameHandler = create();
 
         assertSame(gameHandlers.getLastCreated(), gameHandler);
-        verify(gameHandler).initialize(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        assertEquals(MAX_GAME_ID + 1, gameHandler.getGameId());
+        assertEquals(gameDetails(GLOBAL), gameHandler.getDetails());
         assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 1));
         assertTrue(gameRegistry.contains(MAX_GAME_ID + 1));
     }
@@ -143,8 +145,8 @@ class GameRegistryTest {
         GameHandler first = create();
         GameHandler second = create();
 
-        verify(first).initialize(MAX_GAME_ID + 1, TITLE, MAP_NAME, gameDetails(GLOBAL));
-        verify(second).initialize(MAX_GAME_ID + 2, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        assertEquals(MAX_GAME_ID + 1, first.getGameId());
+        assertEquals(MAX_GAME_ID + 2, second.getGameId());
         assertSame(first, gameRegistry.get(MAX_GAME_ID + 1));
         assertSame(second, gameRegistry.get(MAX_GAME_ID + 2));
     }
@@ -155,7 +157,14 @@ class GameRegistryTest {
 
         GameHandler gameHandler = create();
 
-        verify(gameHandler).initialize(2, TITLE, MAP_NAME, gameDetails(GLOBAL));
+        assertEquals(2, gameHandler.getGameId());
+    }
+
+    @Test
+    void testGameSetupOnlyAvailableWhileCreatingGame() {
+        IllegalStateException exception = assertThrows(IllegalStateException.class, GameRegistry::gameSetup);
+
+        assertEquals("GameSetup can only be injected while a game is being created", exception.getMessage());
     }
 
     @Test

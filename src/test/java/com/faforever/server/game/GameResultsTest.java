@@ -66,11 +66,14 @@ class GameResultsTest {
     }
 
     private GameFinishStats computeFinishStats(long desyncs) {
-        return gameResults.computeFinishStats(ONE_VS_ONE, desyncs);
+        for (long i = 0; i < desyncs; i++) {
+            gameResults.recordDesync();
+        }
+        return gameResults.computeFinishStats(ONE_VS_ONE);
     }
 
     private Set<TeamResult> computeTeamResults(Collection<GamePlayerStats> playerStats) {
-        return gameResults.computeFinishStats(playerStats, 0).teamResults();
+        return gameResults.computeFinishStats(playerStats).teamResults();
     }
 
     /**

@@ -13,8 +13,10 @@ import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.Produces;
 import jakarta.interceptor.Interceptor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Channel;
@@ -44,6 +46,11 @@ class GameRegistry {
     private final Map<Integer, GameHandler> games = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
 
+    /**
+     * The setup of the game {@link #create} is creating, bound only while it creates the game's handler.
+     */
+    private static final ScopedValue<GameSetup> GAME_SETUP = ScopedValue.newInstance();
+
     GameRegistry(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
                  GameRegistryRepository gameRegistryRepository, Instance<GameHandler> gameHandlerInstance,
                  MeterRegistry meterRegistry) {
@@ -59,11 +66,21 @@ class GameRegistry {
     }
 
     GameHandler create(String title, String mapName, GameDetails gameDetails) {
-        int gameId = gameCounter.incrementAndGet();
-        GameHandler gameHandler = gameHandlerInstance.get();
-        gameHandler.initialize(gameId, title, mapName, gameDetails);
-        games.put(gameId, gameHandler);
+        GameSetup gameSetup = new GameSetup(gameCounter.incrementAndGet(), title, mapName, gameDetails);
+        GameHandler gameHandler = ScopedValue.where(GAME_SETUP, gameSetup).call(gameHandlerInstance::get);
+        games.put(gameSetup.gameId(), gameHandler);
         return gameHandler;
+    }
+
+    /**
+     * Produces the setup of the game being created, which the {@code @Dependent} {@link GameHandler} and the beans
+     * created with it are injected with. Fails if injected anywhere outside {@link #create}.
+     */
+    @Produces
+    @Dependent
+    static GameSetup gameSetup() {
+        return GAME_SETUP.orElseThrow(
+                () -> new IllegalStateException("GameSetup can only be injected while a game is being created"));
     }
 
     @Nullable GameHandler get(int gameId) {

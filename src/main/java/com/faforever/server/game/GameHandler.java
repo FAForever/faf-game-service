@@ -4,8 +4,6 @@ import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
-import com.faforever.server.game.dto.setting.RatingRange;
-import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.event.GameEvent;
@@ -16,9 +14,7 @@ import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
-import com.faforever.server.message.client.dto.GameStatus;
 import com.faforever.server.message.client.dto.GameType;
-import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.LobbyMode;
 import com.faforever.server.message.service.InboundGPGMessage;
@@ -29,8 +25,6 @@ import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.instrument.LongTaskTimer;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
-import lombok.Getter;
-import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
@@ -40,9 +34,9 @@ import org.slf4j.MDC;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -57,10 +51,15 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 @Slf4j
 @Dependent
 class GameHandler {
+
+    private static final Duration PLAYER_TIMEOUT = Duration.ofMinutes(2);
+    private static final Duration DISCONNECT_GRACE_PERIOD = Duration.ofMinutes(5);
+
     private final ScheduledExecutorService scheduledExecutorService;
 
     private final Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
@@ -76,22 +75,29 @@ class GameHandler {
     private final InstantSource instantSource;
 
     private final Lock gameLock = new ReentrantLock();
+    /**
+     * Concurrent because the lobby filter checks membership without the game lock.
+     */
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
-    private final CompletableFuture<PlayerConnection> hostConnectedFuture = new CompletableFuture<>();
+    /**
+     * Players who reached the lobby before the host hosted the game, joined once it is hosted.
+     */
+    private final List<PlayerConnection> waitingForHost = new ArrayList<>();
 
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
 
-    private @Nullable Integer gameId;
-    private @Nullable GameDetails details;
-    private LongTaskTimer.@Nullable Sample gameTimerSample;
+    private final int gameId;
+    private final GameDetails details;
+    private final LongTaskTimer.Sample gameTimerSample;
+    private @Nullable PlayerConnection hostConnection;
     private @Nullable Instant hostedAt;
     private @Nullable Instant launchedAt;
     private volatile State state = State.INITIALIZING;
     private volatile PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
-    private volatile @Nullable GameInfo snapshot;
-    private int desyncs;
+    private volatile GameInfo snapshot;
 
-    GameHandler(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
+    GameHandler(GameSetup gameSetup,
+                @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
@@ -104,109 +110,38 @@ class GameHandler {
         this.gameMetrics = gameMetrics;
         this.instantSource = instantSource;
         this.scheduledExecutorService = scheduledExecutorService;
-        hostConnectedFuture.whenComplete((_, exception) -> {
-            if (exception != null) {
-                LOG.warn("Host failed to connect", exception);
-                closeGame();
-            }
-        });
-    }
-
-    void initialize(int gameId, String title, String mapName, GameDetails gameDetails) {
-        withLock(() -> {
-            this.gameId = gameId;
-            this.details = gameDetails;
-            gameSettings.setMapName(mapName);
-            gameSettings.setTitle(title);
-            this.gameTimerSample = gameMetrics.startGameTimer(gameDetails);
-            this.snapshot = createGameInfo();
-        });
-    }
-
-    private PlayerGameFilter createFilter() {
-        GameDetails details = Objects.requireNonNull(this.details);
-        Visibility visibility = details.visibility();
-        RatingRange ratingRange = details.ratingRange();
-        Leaderboard leaderboard = details.leaderboard();
-
-        if (!ratingRange.shouldEnforce() &&
-            visibility instanceof Visibility.Public(Collection<Integer> foeIds) &&
-            foeIds.isEmpty()) {
-            return PlayerGameFilter.VISIBLE_TO_ALL;
-        }
-
-        return (playerId, ratingFunction) -> {
-            if (playerConnections.containsKey(playerId)) {
-                return true;
-            }
-
-            if (!visibility.isVisibleTo(playerId)) {
-                return false;
-            }
-
-            LeaderboardRating leaderboardRating = ratingFunction.apply(leaderboard);
-            return ratingRange.inRange(leaderboardRating == null ? 0d : leaderboardRating.displayedRating());
-        };
+        this.gameId = gameSetup.gameId();
+        this.details = gameSetup.details();
+        this.gameTimerSample = gameMetrics.startGameTimer(details);
+        this.snapshot = createGameInfo();
     }
 
     int getGameId() {
-        return Objects.requireNonNull(gameId);
+        return gameId;
     }
 
     GameDetails getDetails() {
-        return Objects.requireNonNull(details);
+        return details;
     }
 
     State getState() {
         return state;
     }
 
-    private GameInfo createGameInfo() {
-        return withLock(() -> {
-            GameStatus gameStatus = switch (state) {
-                case LOBBY -> GameStatus.OPEN;
-                case LIVE -> GameStatus.PLAYING;
-                case INITIALIZING, ENDED -> GameStatus.CLOSED;
-            };
-            Set<GameInfo.Team> teamIds = new HashSet<>();
-            Map<Integer, Set<String>> teams = new HashMap<>();
+    boolean isJoinable() {
+        return state == State.LOBBY && details.gameType() instanceof GameType.PlayerControlled;
+    }
 
-            gameSettings.getTeamPlayerMap().forEach((teamId, playerIds) -> {
-                Set<String> teamPlayerNames = new HashSet<>(playerIds.size());
-                Set<Integer> teamPlayerIds = new HashSet<>(playerIds.size());
-                playerIds.stream()
-                         .map(playerConnections::get)
-                         .filter(Objects::nonNull)
-                         .filter(PlayerConnection::isConnectedToGame)
-                         .map(PlayerConnection::getPlayer)
-                         .forEach(player -> {
-                             teamPlayerNames.add(player.name());
-                             teamPlayerIds.add(player.id());
-                         });
-                teams.put(teamId, teamPlayerNames);
-                teamIds.add(new GameInfo.Team(teamId, teamPlayerIds));
-            });
+    boolean passwordMatches(@Nullable String password) {
+        return details.password() == null || details.password().equals(password);
+    }
 
-            int numActivePlayers = (int) teamIds.stream()
-                                                .filter(team -> team.teamId() > 0)
-                                                .map(GameInfo.Team::playerIds)
-                                                .mapToLong(Collection::size)
-                                                .sum();
+    boolean isVisibleToPlayer(int playerId, Function<Leaderboard, @Nullable LeaderboardRating> ratingFunction) {
+        return playerGameFilter.isVisible(playerId, ratingFunction);
+    }
 
-            GameDetails details = Objects.requireNonNull(this.details);
-            RatingRange ratingRange = details.ratingRange();
-            GameVisibility visibility = switch (details.visibility()) {
-                case Visibility.Private _ -> GameVisibility.PRIVATE;
-                case Visibility.Public _ -> GameVisibility.PUBLIC;
-            };
-            return new GameInfo(Objects.requireNonNull(gameId), gameSettings.getGameTitle(), details.host().name(),
-                                details.gameType(), gameSettings.getNumSlots(), numActivePlayers, visibility,
-                                details.password() != null, gameStatus, details.featuredMod().technicalName(),
-                                details.leaderboard().technicalName(), gameSettings.getSimMods(),
-                                gameSettings.getMapFolderName(), hostedAt,
-                                launchedAt == null ? null : launchedAt.getEpochSecond(), ratingRange.min(),
-                                ratingRange.max(), ratingRange.enforce(), teams, teamIds);
-        });
+    GameInfo getGameInfo() {
+        return snapshot;
     }
 
     /**
@@ -219,45 +154,23 @@ class GameHandler {
                 return StartResult.REJECTED;
             }
 
-            long sessionId = playerLaunchDetails.sessionId();
             GamePlayer player = playerLaunchDetails.player();
             if (playerConnections.containsKey(player.id())) {
                 LOG.warn("Player is already part of game");
                 return StartResult.ALREADY_IN_GAME;
             }
 
-            playerConnections.put(player.id(), new PlayerConnection(player, sessionId));
+            long sessionId = playerLaunchDetails.sessionId();
+            playerConnections.put(player.id(), new PlayerConnection(player, sessionId, this::scheduleTimeout));
 
             LOG.debug("Sending launch response with details {}", playerLaunchDetails);
-
-            GameDetails details = Objects.requireNonNull(this.details);
-            GameType gameType = details.gameType();
-            LobbyMode lobbyMode = gameType instanceof GameType.PlayerControlled ?
-                                  LobbyMode.DEFAULT_LOBBY :
-                                  LobbyMode.AUTO_LOBBY;
-            Integer gameId = Objects.requireNonNull(this.gameId);
-            GameMessage.GameLaunchResponse gameLaunchResponse = new GameMessage.GameLaunchResponse(gameId,
-                                                                                                   gameSettings.getGameTitle(),
-                                                                                                   details.featuredMod()
-                                                                                                          .technicalName(),
-                                                                                                   lobbyMode, gameType,
-                                                                                                   details.leaderboard()
-                                                                                                          .technicalName(),
-                                                                                                   gameSettings.getMapFolderName(),
-                                                                                                   playerLaunchDetails.mapPosition(),
-                                                                                                   playerLaunchDetails.expectedPlayers(),
-                                                                                                   playerLaunchDetails.gameOptions(),
-                                                                                                   playerLaunchDetails.team(),
-                                                                                                   playerLaunchDetails.faction());
-
-
             try {
-                lobbyEmitter.send(OutboundGameMessage.forSession(sessionId, gameLaunchResponse));
+                lobbyEmitter.send(OutboundGameMessage.forSession(sessionId, launchResponse(playerLaunchDetails)));
                 return StartResult.STARTED;
             } catch (RuntimeException e) {
                 LOG.warn("Unable to send launch message", e);
-                PlayerConnection playerConnection = playerConnections.get(player.id());
-                if (playerConnection != null && playerConnection.getSessionId() == sessionId) {
+                PlayerConnection playerConnection = connectionFor(player.id(), sessionId);
+                if (playerConnection != null) {
                     removePlayerConnection(playerConnection);
                 }
 
@@ -277,8 +190,9 @@ class GameHandler {
                 LOG.warn("Trying to update session for player that is not connected to the game");
                 return false;
             }
-            playerConnection.setSessionId(sessionId);
-            playerConnection.setConnectedToServer(true);
+            playerConnection.sessionId = sessionId;
+            playerConnection.connectedToServer = true;
+            checkAllGone();
             return true;
         });
     }
@@ -289,61 +203,79 @@ class GameHandler {
                 LOG.warn("Trying to remove player when game already ended");
                 return false;
             }
-            PlayerConnection playerConnection = playerConnections.get(playerId);
-            if (playerConnection == null || playerConnection.getSessionId() != sessionId) {
+            PlayerConnection playerConnection = connectionFor(playerId, sessionId);
+            if (playerConnection == null) {
                 LOG.debug("Trying to disconnect session for player session that is not connected to the game");
                 return false;
             }
 
-            playerConnection.setConnectedToServer(false);
+            playerConnection.connectedToServer = false;
+            checkAllGone();
             return true;
         });
-    }
-
-    boolean isJoinable() {
-        return state == State.LOBBY && details != null && details.gameType() instanceof GameType.PlayerControlled;
-    }
-
-    boolean passwordMatches(@Nullable String password) {
-        return details != null && (details.password() == null || details.password().equals(password));
-    }
-
-    boolean isVisibleToPlayer(int playerId, Function<Leaderboard, @Nullable LeaderboardRating> ratingFunction) {
-        return playerGameFilter.isVisible(playerId, ratingFunction);
-    }
-
-    GameInfo getGameInfo() {
-        return Objects.requireNonNull(snapshot);
     }
 
     void accept(InboundGPGMessage<GPGMessage.Client> message) {
         try {
             gpgMessageExecutor.execute(() -> withLock(() -> processGPGMessage(message)));
         } catch (RejectedExecutionException e) {
-            MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
-            if (gpgMessageExecutor.isShutdown()) {
-                LOG.info("Dropping gpg message queued after game closed");
-            } else {
-                LOG.warn("Unable to queue gpg message due to full capacity");
-                gameMetrics.gpgMessageDropped();
+            try (var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
+                if (gpgMessageExecutor.isShutdown()) {
+                    LOG.info("Dropping gpg message queued after game closed");
+                } else {
+                    LOG.warn("Unable to queue gpg message due to full capacity");
+                    gameMetrics.gpgMessageDropped();
+                }
             }
-            MDC.remove(MDCInterceptor.GAME_ID);
         }
     }
 
+    void closeGame() {
+        withLock(() -> {
+            State stateAtEnd = state;
+            if (stateAtEnd == State.ENDED) {
+                LOG.info("Game already closed");
+                return;
+            }
+            state = State.ENDED;
+
+            gameTimerSample.stop();
+            gameMetrics.recordGameEnd(details, stateAtEnd);
+
+            releaseAllPlayers();
+            allDisconnectedFuture.cancel(false);
+
+            publishUpdate();
+
+            gpgMessageExecutor.shutdown();
+
+            switch (stateAtEnd) {
+                case INITIALIZING -> {
+                    LOG.info("Game cancelled pre initialization");
+                    gameEvent.fire(new GameLifecycleEvent.Cancelled(gameId));
+                }
+                case LOBBY -> {
+                    LOG.info("Game cancelled pre launch");
+                    gameEvent.fire(new GameLifecycleEvent.Cancelled(gameId));
+                }
+                case LIVE -> {
+                    LOG.info("Game finished normally");
+                    GameFinishStats finishStats = gameResults.computeFinishStats(gameSettings.getGamePlayerStats());
+                    gameEvent.fire(new GameLifecycleEvent.Finished(gameId, details, instantSource.instant(),
+                                                                   finishStats));
+                }
+            }
+        });
+    }
+
     private void processGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
-        MDC.put(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
-        MDC.put(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
-        MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
-        try {
+        try (var _ = MDC.putCloseable(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
+             var _ = MDC.putCloseable(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
+             var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
             gameMetrics.timeGpgMessage(message.message().content().getClass().getSimpleName(),
                                        () -> handleGPGMessage(message));
         } catch (RuntimeException e) {
             LOG.warn("Unable to process gpg message", e);
-        } finally {
-            MDC.remove(MDCInterceptor.SESSION_ID);
-            MDC.remove(MDCInterceptor.PLAYER_ID);
-            MDC.remove(MDCInterceptor.GAME_ID);
         }
     }
 
@@ -353,20 +285,18 @@ class GameHandler {
             LOG.warn("GPG message received after game ended: {}", message);
             return;
         }
-        long sessionId = message.sessionId();
         int playerId = message.playerId();
-        PlayerConnection playerConnection = playerConnections.get(playerId);
-        if (playerConnection == null) {
+        if (!playerConnections.containsKey(playerId)) {
             throw new IllegalStateException("GPG message received for player not associated with game");
         }
 
-        if (playerConnection.getSessionId() != sessionId) {
+        PlayerConnection playerConnection = connectionFor(playerId, message.sessionId());
+        if (playerConnection == null) {
             LOG.warn("Received gpg message for player session different from registered session");
             return;
         }
 
-        int hostId = Objects.requireNonNull(details).host().id();
-        boolean isHost = playerId == hostId;
+        boolean isHost = isHost(playerConnection);
         switch (message.message().content()) {
             case GPGMessage.Client.GameSetting gameSetting when isHost -> handleGameSetting(gameSetting);
             case GPGMessage.Client.GameSetting gameSetting ->
@@ -374,7 +304,7 @@ class GameHandler {
             case GPGMessage.EnforceRating _ -> {}
             case GPGMessage.Bottleneck bottleneck -> LOG.debug("Bottleneck detected: {}", bottleneck);
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
-            case GPGMessage.Desync _ -> desyncs++;
+            case GPGMessage.Desync _ -> gameResults.recordDesync();
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
             case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
@@ -382,7 +312,7 @@ class GameHandler {
             case GPGMessage.GameState(GPGMessage.GameState.Value messageValue) -> {
                 switch (messageValue) {
                     case GPGMessage.GameState.Value.Known.IDLE -> {}
-                    case GPGMessage.GameState.Value.Known.LOBBY -> playerConnection.connectToGame();
+                    case GPGMessage.GameState.Value.Known.LOBBY -> onPlayerReachedLobby(playerConnection);
                     case GPGMessage.GameState.Value.Known.LAUNCHING -> {
                         if (!isHost) {
                             LOG.debug("Non host launching");
@@ -432,9 +362,8 @@ class GameHandler {
             return;
         }
 
-        LOG.debug("ICE message for player {}: {}", receiver.getPlayer().id(), iceMessage);
-        gpgEmitter.send(OutboundGPGMessage.forSession(receiver.getSessionId(),
-                                                      (GPGMessage.Server) new GPGMessage.IceMsg(playerId, iceMessage)));
+        LOG.debug("ICE message for player {}: {}", receiverId, iceMessage);
+        sendGpg(receiver, new GPGMessage.IceMsg(playerId, iceMessage));
     }
 
     private void handleGameSetting(GPGMessage.Client.GameSetting gameSetting) {
@@ -443,21 +372,32 @@ class GameHandler {
             return;
         }
 
-        gameSettings.processGameSetup(gameSetting);
+        gameSettings.processGameSetting(gameSetting);
         publishUpdate();
     }
 
-    private void onLaunch() {
-        launchedAt = instantSource.instant();
-        state = State.LIVE;
-        playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
+    private void onPlayerReachedLobby(PlayerConnection playerConnection) {
+        if (playerConnection.connectedToGame) {
+            LOG.warn("Connecting player to game already marked as connected to game");
+            return;
+        }
+        playerConnection.connectedToGame = true;
+        playerConnection.stopTimeout();
         publishUpdate();
-        // The rule for closing on disconnects changes from the host to every player
-        checkAllGone();
 
-        GameLaunchStats launchStats = gameSettings.createGameStats();
-        gameEvent.fire(
-                new GameLifecycleEvent.Launched(getGameId(), getDetails(), instantSource.instant(), launchStats));
+        if (isHost(playerConnection)) {
+            LOG.info("Hosting game");
+            sendGpg(playerConnection, new GPGMessage.HostGame(gameSettings.getMapFolderName()));
+            hostConnection = playerConnection;
+            onHosted();
+            List<PlayerConnection> joiners = List.copyOf(waitingForHost);
+            waitingForHost.clear();
+            joiners.forEach(this::joinPeers);
+        } else if (hostConnection != null) {
+            joinPeers(playerConnection);
+        } else {
+            waitingForHost.add(playerConnection);
+        }
     }
 
     private void onHosted() {
@@ -467,49 +407,164 @@ class GameHandler {
         }
         hostedAt = instantSource.instant();
         state = State.LOBBY;
-        playerGameFilter = createFilter();
+        playerGameFilter = GameListings.createFilter(details, playerConnections::containsKey);
         publishUpdate();
     }
 
-    void closeGame() {
-        withLock(() -> {
-            State stateAtEnd = state;
-            if (stateAtEnd == State.ENDED) {
-                LOG.info("Game already closed");
-                return;
-            }
-            state = State.ENDED;
+    private void onLaunch() {
+        launchedAt = instantSource.instant();
+        state = State.LIVE;
+        playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
+        publishUpdate();
 
-            if (gameTimerSample != null) {
-                gameTimerSample.stop();
-            }
-            gameMetrics.recordGameEnd(Objects.requireNonNull(details), stateAtEnd);
+        GameLaunchStats launchStats = gameSettings.createGameStats();
+        gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, instantSource.instant(), launchStats));
+    }
 
-            Set.copyOf(playerConnections.values()).forEach(this::removePlayerConnection);
-            allDisconnectedFuture.cancel(false);
+    private void joinPeers(PlayerConnection joiner) {
+        PlayerConnection host = Objects.requireNonNull(hostConnection);
+        LOG.info("Joining player {} to game", joiner.player.id());
 
-            publishUpdate();
+        sendGpg(joiner, new GPGMessage.JoinGame(host.player.name(), host.player.id()));
+        sendGpg(host, new GPGMessage.ConnectToPeer(joiner.player.name(), joiner.player.id(), true));
+        playerConnections.values()
+                         .stream()
+                         .filter(peer -> peer != host && peer != joiner && peer.connectedToPeers)
+                         .forEach(peer -> {
+                             sendGpg(joiner, new GPGMessage.ConnectToPeer(peer.player.name(), peer.player.id(), true));
+                             sendGpg(peer, new GPGMessage.ConnectToPeer(joiner.player.name(), joiner.player.id(),
+                                                                        false));
+                         });
+        joiner.connectedToPeers = true;
+    }
 
-            gpgMessageExecutor.shutdown();
+    private void tellWaitingPlayersHostLeft() {
+        waitingForHost.forEach(waiting -> lobbyEmitter.send(OutboundGameMessage.forSession(
+                waiting.sessionId, new GameMessage.GameJoinFailed(null, "host_left_game", gameId))));
+        waitingForHost.clear();
+    }
 
-            switch (stateAtEnd) {
-                case INITIALIZING -> {
-                    LOG.info("Game cancelled pre initialization");
-                    gameEvent.fire(new GameLifecycleEvent.Cancelled(getGameId()));
-                }
-                case LOBBY -> {
-                    LOG.info("Game cancelled pre launch");
-                    gameEvent.fire(new GameLifecycleEvent.Cancelled(getGameId()));
-                }
-                case LIVE -> {
-                    LOG.info("Game finished normally");
-                    GameFinishStats finishStats = gameResults.computeFinishStats(gameSettings.getGamePlayerStats(),
-                                                                                 desyncs);
-                    gameEvent.fire(new GameLifecycleEvent.Finished(getGameId(), details, instantSource.instant(),
-                                                                   finishStats));
-                }
-            }
+    private void removePlayerConnection(PlayerConnection playerConnection) {
+        playerConnection.stopTimeout();
+        int playerId = playerConnection.player.id();
+        if (!playerConnections.remove(playerId, playerConnection)) {
+            LOG.warn("Tried removing player connection that was no longer associated with player id");
+            return;
+        }
+
+        waitingForHost.remove(playerConnection);
+        if (isHost(playerConnection) && hostConnection == null) {
+            LOG.warn("Host left before hosting the game");
+            closeGame();
+        }
+
+        playerConnections.values()
+                         .stream()
+                         .filter(peer -> peer.connectedToGame)
+                         .forEach(peer -> sendGpg(peer, new GPGMessage.DisconnectFromPeer(playerId)));
+        gameEvent.fire(new GamePlayerEvent.Left(gameId, playerId));
+
+        if (state == State.LOBBY) {
+            gameSettings.removePlayer(playerId);
+        }
+        publishUpdate();
+
+        checkAllGone();
+    }
+
+    private void releaseAllPlayers() {
+        tellWaitingPlayersHostLeft();
+        Set<PlayerConnection> remainingConnections = Set.copyOf(playerConnections.values());
+        playerConnections.clear();
+        remainingConnections.forEach(playerConnection -> {
+            playerConnection.stopTimeout();
+            gameEvent.fire(new GamePlayerEvent.Left(gameId, playerConnection.player.id()));
         });
+    }
+
+    private void checkAllGone() {
+        if (state == State.ENDED) {
+            return;
+        }
+
+        List<PlayerConnection> requiredConnections = requiredConnections();
+        if (requiredConnections.isEmpty()) {
+            closeGame();
+            return;
+        }
+
+        if (!noneConnectedToServer(requiredConnections)) {
+            allDisconnectedFuture.cancel(false);
+            return;
+        }
+
+        if (allDisconnectedFuture.isDone()) {
+            allDisconnectedFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
+                if (state != State.ENDED && noneConnectedToServer(requiredConnections())) {
+                    closeGame();
+                }
+            }), DISCONNECT_GRACE_PERIOD.toMillis(), TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * The players the game cannot go on without: the host while in the lobby, or every player otherwise. Must be called
+     * with the game lock held.
+     */
+    private List<PlayerConnection> requiredConnections() {
+        if (state == State.LOBBY) {
+            return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
+        }
+        return List.copyOf(playerConnections.values());
+    }
+
+    private static boolean noneConnectedToServer(Collection<PlayerConnection> connections) {
+        return connections.stream().noneMatch(connection -> connection.connectedToServer);
+    }
+
+    private Future<?> scheduleTimeout(PlayerConnection playerConnection) {
+        return scheduledExecutorService.schedule(() -> withLock(() -> {
+            if (!playerConnection.connectedToGame && state != State.ENDED) {
+                removePlayerConnection(playerConnection);
+            }
+        }), PLAYER_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private @Nullable PlayerConnection connectionFor(int playerId, long sessionId) {
+        PlayerConnection playerConnection = playerConnections.get(playerId);
+        return playerConnection != null && playerConnection.sessionId == sessionId ? playerConnection : null;
+    }
+
+    private boolean isHost(PlayerConnection playerConnection) {
+        return playerConnection.player.id() == details.host().id();
+    }
+
+    private void sendGpg(PlayerConnection receiver, GPGMessage.Server message) {
+        gpgEmitter.send(OutboundGPGMessage.forSession(receiver.sessionId, message));
+    }
+
+    private GameMessage.GameLaunchResponse launchResponse(PlayerLaunchDetails playerLaunchDetails) {
+        GameType gameType = details.gameType();
+        LobbyMode lobbyMode = gameType instanceof GameType.PlayerControlled ?
+                              LobbyMode.DEFAULT_LOBBY :
+                              LobbyMode.AUTO_LOBBY;
+        return new GameMessage.GameLaunchResponse(gameId, gameSettings.getGameTitle(),
+                                                  details.featuredMod().technicalName(), lobbyMode, gameType,
+                                                  details.leaderboard().technicalName(),
+                                                  gameSettings.getMapFolderName(), playerLaunchDetails.mapPosition(),
+                                                  playerLaunchDetails.expectedPlayers(),
+                                                  playerLaunchDetails.gameOptions(), playerLaunchDetails.team(),
+                                                  playerLaunchDetails.faction());
+    }
+
+    private GameInfo createGameInfo() {
+        return withLock(() -> GameListings.createGameInfo(gameId, details, state, gameSettings, this::connectedPlayer,
+                                                          hostedAt, launchedAt));
+    }
+
+    private @Nullable GamePlayer connectedPlayer(int playerId) {
+        PlayerConnection playerConnection = playerConnections.get(playerId);
+        return playerConnection != null && playerConnection.connectedToGame ? playerConnection.player : null;
     }
 
     private void publishUpdate() {
@@ -534,11 +589,8 @@ class GameHandler {
     }
 
     enum StartResult {
-        /** The player was added to the game and sent the launch response. */
         STARTED,
-        /** The player is already part of the game, so nothing was sent and their connection is unchanged. */
         ALREADY_IN_GAME,
-        /** The player was not added because the game is no longer accepting players or the launch could not be sent. */
         REJECTED
     }
 
@@ -547,178 +599,26 @@ class GameHandler {
     }
 
     /**
-     * Closes the game if the players it depends on are gone, or schedules it to close if they are only disconnected
-     * from the server and do not come back in time. Must be called with the game lock held after any change to the
-     * game's players or state.
+     * How one player is connected to the game. Only read and changed with the game lock held.
      */
-    private void checkAllGone() {
-        if (state == State.ENDED) {
-            return;
-        }
-
-        boolean dependentPlayersGone = state == State.LOBBY ?
-                                       !playerConnections.containsKey(getDetails().host().id()) :
-                                       playerConnections.isEmpty();
-        if (dependentPlayersGone) {
-            closeGame();
-            return;
-        }
-
-        if (!allRelevantPlayersDisconnected()) {
-            allDisconnectedFuture.cancel(false);
-            return;
-        }
-
-        if (allDisconnectedFuture.isDone()) {
-            allDisconnectedFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
-                if (allRelevantPlayersDisconnected()) {
-                    closeGame();
-                }
-            }), 5, TimeUnit.MINUTES);
-        }
-    }
-
-    /**
-     * Whether the game should close because the players it depends on are disconnected from the server: the host while
-     * in the lobby, or every player once the game has launched. Must be called with the game lock held.
-     */
-    private boolean allRelevantPlayersDisconnected() {
-        if (state == State.LOBBY) {
-            PlayerConnection hostConnection = playerConnections.get(getDetails().host().id());
-            return hostConnection == null || !hostConnection.isConnectedToServer();
-        }
-
-        return playerConnections.values().stream().noneMatch(PlayerConnection::isConnectedToServer);
-    }
-
-    private void removePlayerConnection(PlayerConnection playerConnection) {
-        playerConnection.stopTimeout();
-        if (!playerConnections.remove(playerConnection.getPlayer().id(), playerConnection)) {
-            LOG.warn("Tried removing player connection that was no longer associated with player id");
-            return;
-        }
-
-        if (Objects.equals(playerConnection.getPlayer().id(), getDetails().host().id())) {
-            hostConnectedFuture.cancel(false);
-        }
-
-        playerConnections.values()
-                         .stream()
-                         .filter(PlayerConnection::isConnectedToGame)
-                         .map(PlayerConnection::getSessionId)
-                         .forEach(peerSessionId -> {
-                             GPGMessage.Server message = new GPGMessage.DisconnectFromPeer(
-                                     playerConnection.getPlayer().id());
-                             gpgEmitter.send(OutboundGPGMessage.forSession(peerSessionId, message));
-                         });
-        int playerId = playerConnection.getPlayer().id();
-        gameEvent.fire(new GamePlayerEvent.Left(getGameId(), playerId));
-
-        if (state == State.LOBBY) {
-            gameSettings.removePlayer(playerId);
-        }
-        publishUpdate();
-
-        checkAllGone();
-    }
-
-    private class PlayerConnection {
-        private static final Duration PLAYER_TIMEOUT = Duration.ofMinutes(2);
-
-        @Getter
+    private static final class PlayerConnection {
         private final GamePlayer player;
         private final Future<?> timeoutFuture;
 
-        @Getter
-        @Setter
         private long sessionId;
-        @Getter
         private boolean connectedToGame;
-        @Getter
         private boolean connectedToPeers;
-        @Getter
         private boolean connectedToServer = true;
 
-        private PlayerConnection(GamePlayer player, long sessionId) {
+        private PlayerConnection(GamePlayer player, long sessionId,
+                                 Function<PlayerConnection, Future<?>> timeoutScheduler) {
             this.player = player;
             this.sessionId = sessionId;
-            this.timeoutFuture = scheduleTimeout();
-        }
-
-        private void setConnectedToServer(boolean value) {
-            connectedToServer = value;
-            checkAllGone();
-        }
-
-        /**
-         * Moves the player to the given state. Connecting players start timing out; connected and
-         * ended players stop.
-         */
-        private void connectToGame() {
-            if (connectedToGame) {
-                LOG.warn("Connecting player to game already marked as connected to game");
-                return;
-            }
-            connectedToGame = true;
-            stopTimeout();
-            publishUpdate();
-            if (Objects.equals(player.id(), getDetails().host().id())) {
-                LOG.info("Hosting game");
-                gpgEmitter.send(OutboundGPGMessage.forSession(sessionId, (GPGMessage.Server) new GPGMessage.HostGame(
-                        gameSettings.getMapFolderName())));
-                onHosted();
-                hostConnectedFuture.complete(this);
-            } else {
-                hostConnectedFuture.thenAccept(hostConnection -> withLock(() -> {
-                    if (playerConnections.get(player.id()) != this) {
-                        return;
-                    }
-                    LOG.info("Joining game");
-
-                    gpgEmitter.send(OutboundGPGMessage.forSession(sessionId, new GPGMessage.JoinGame(
-                            hostConnection.getPlayer().name(), hostConnection.getPlayer().id())));
-                    gpgEmitter.send(OutboundGPGMessage.forSession(hostConnection.getSessionId(),
-                                                                  new GPGMessage.ConnectToPeer(player.name(),
-                                                                                               player.id(), true)));
-                    playerConnections.values()
-                                     .stream()
-                                     .filter(playerConnection -> playerConnection != hostConnection)
-                                     .filter(playerConnection -> playerConnection != this)
-                                     .filter(PlayerConnection::isConnectedToPeers)
-                                     .forEach(peerConnection -> {
-                                         gpgEmitter.send(OutboundGPGMessage.forSession(getSessionId(),
-                                                                                       (GPGMessage.Server) new GPGMessage.ConnectToPeer(
-                                                                                               peerConnection.getPlayer()
-                                                                                                             .name(),
-                                                                                               peerConnection.getPlayer()
-                                                                                                             .id(),
-                                                                                               true)));
-                                         GPGMessage.Server message = new GPGMessage.ConnectToPeer(getPlayer().name(),
-                                                                                                  getPlayer().id(),
-                                                                                                  false);
-                                         gpgEmitter.send(
-                                                 OutboundGPGMessage.forSession(peerConnection.getSessionId(), message));
-                                     });
-                    connectedToPeers = true;
-                })).exceptionally(_ -> {
-                    lobbyEmitter.send(OutboundGameMessage.forSession(sessionId, new GameMessage.GameJoinFailed(null,
-                                                                                                               "host_left_game",
-                                                                                                               getGameId())));
-                    return null;
-                });
-            }
+            this.timeoutFuture = timeoutScheduler.apply(this);
         }
 
         private void stopTimeout() {
             timeoutFuture.cancel(false);
-        }
-
-        private Future<?> scheduleTimeout() {
-            return scheduledExecutorService.schedule(() -> withLock(() -> {
-                if (!connectedToGame && state != State.ENDED) {
-                    removePlayerConnection(this);
-                }
-            }), PLAYER_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
         }
     }
 }

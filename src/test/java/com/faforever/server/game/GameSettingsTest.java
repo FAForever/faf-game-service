@@ -2,16 +2,25 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
+import com.faforever.server.game.dto.FeaturedMod;
+import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GamePlayer;
+import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.SimMod;
 import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
+import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.SlotOption;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +49,13 @@ class GameSettingsTest {
     static final int DEFAULT_FACTION = 1;
     static final int OBSERVER_SLOT = -1;
     static final int OBSERVER_ARMY = -1;
+    static final GameSetup GAME_SETUP = new GameSetup(1, "created title", "scmp_002",
+                                                      new GameDetails(new Visibility.Public(Set.of()), null,
+                                                                      new Leaderboard(1, "global"),
+                                                                      GameType.PlayerControlled.CUSTOM,
+                                                                      new FeaturedMod(1, "faf"),
+                                                                      new GamePlayer(PLAYER_1, "host"),
+                                                                      new RatingRange(false, null, null)));
 
     @Inject
     GameSettings gameSettings;
@@ -55,6 +71,14 @@ class GameSettingsTest {
         when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(new FAFMap.Vault(1, true));
 
         apply(validGameSettings());
+    }
+
+    @Test
+    void testStartsWithTitleAndMapGameWasCreatedWith() {
+        GameSettings newGameSettings = new GameSettings(gameSettingsRepository, GAME_SETUP);
+
+        assertThat(newGameSettings.getGameTitle(), is("created title"));
+        assertThat(newGameSettings.getMapFolderName(), is("scmp_002"));
     }
 
     private static List<GPGMessage.Client.GameSetting> validGameSettings() {
@@ -83,7 +107,7 @@ class GameSettingsTest {
     }
 
     private void apply(List<? extends GPGMessage.Client.GameSetting> settings) {
-        settings.forEach(gameSettings::processGameSetup);
+        settings.forEach(gameSettings::processGameSetting);
     }
 
     private GameValidity computeValidity() {
@@ -675,5 +699,13 @@ class GameSettingsTest {
         List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(first);
         settings.addAll(second);
         return settings;
+    }
+
+    static class GameSetupProducer {
+        @Produces
+        @Dependent
+        GameSetup gameSetup() {
+            return GAME_SETUP;
+        }
     }
 }

@@ -41,6 +41,14 @@ class GameResults {
             }), (teams, downstream) -> teams.values().forEach(downstream::push));
 
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
+    private long desyncs;
+
+    /**
+     * Records that a player reported the game desynced, which invalidates the game past {@link #MAX_DESYNCS}.
+     */
+    void recordDesync() {
+        desyncs++;
+    }
 
     void handleGameResults(int playerId, GPGMessage.GameResult gameResult) {
         LOG.info("Player {} reported {} for army {}", playerId, gameResult.result(), gameResult.army());
@@ -53,10 +61,10 @@ class GameResults {
     }
 
     /**
-     * Computes each team's result from the reported results and the validity of the finished game. The game keeps the
-     * validity it launched with unless it had too many desyncs or the team results do not agree on a single outcome.
+     * Computes each team's result from the reported results and the validity of the finished game. The game is valid
+     * unless it had more than {@link #MAX_DESYNCS} desyncs or the team results do not agree on a single outcome.
      */
-    GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats, long desyncs) {
+    GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
         Set<TeamResult> teamResults = gamePlayerStats
                 .stream()
                 .gather(BY_TEAM)

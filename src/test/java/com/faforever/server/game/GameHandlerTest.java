@@ -35,10 +35,12 @@ import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
+import io.micrometer.core.instrument.LongTaskTimer;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -55,6 +57,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -62,12 +65,12 @@ import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -113,8 +116,15 @@ class GameHandlerTest {
     private static final ResultDetails.Outcome VICTORY = ResultDetails.Outcome.Known.VICTORY;
     private static final ResultDetails.Outcome DEFEAT = ResultDetails.Outcome.Known.DEFEAT;
 
+    /**
+     * The setup the next handler is created with, read by {@link ExecutorProducer#gameSetup()}.
+     */
+    private static @Nullable GameSetup gameSetup;
+
     @Inject
-    GameHandler gameHandler;
+    Instance<GameHandler> gameHandlers;
+    @SuppressWarnings("NullAway.Init")
+    private GameHandler gameHandler;
     @Inject
     ManualScheduledExecutorService scheduledExecutorService;
     @Inject
@@ -131,6 +141,8 @@ class GameHandlerTest {
 
     @BeforeEach
     void setUp() {
+        gameSetup = null;
+        when(gameMetrics.startGameTimer(any())).thenReturn(mock(LongTaskTimer.Sample.class));
         when(gameSettings.getGameTitle()).thenReturn(TITLE);
         when(gameSettings.getMapFolderName()).thenReturn(MAP_FOLDER_NAME);
         when(gameSettings.getNumSlots()).thenReturn(NUM_SLOTS);
@@ -182,8 +194,12 @@ class GameHandlerTest {
         initialize(gameDetails());
     }
 
+    /**
+     * Creates the game handler under test for a game with the given details.
+     */
     private void initialize(GameDetails gameDetails) {
-        gameHandler.initialize(GAME_ID, TITLE, MAP_NAME, gameDetails);
+        gameSetup = new GameSetup(GAME_ID, TITLE, MAP_NAME, gameDetails);
+        gameHandler = gameHandlers.get();
     }
 
     private GameHandler.StartResult launch(GamePlayer player) {
@@ -289,24 +305,12 @@ class GameHandlerTest {
     class Initialization {
 
         @Test
-        void testGetGameIdBeforeInitializeThrows() {
-            assertThrows(NullPointerException.class, () -> gameHandler.getGameId());
-        }
-
-        @Test
-        void testGetDetailsBeforeInitializeThrows() {
-            assertThrows(NullPointerException.class, () -> gameHandler.getDetails());
-        }
-
-        @Test
         void testInitialize() {
             initialize();
 
             assertEquals(GAME_ID, gameHandler.getGameId());
             assertEquals(gameDetails(), gameHandler.getDetails());
             assertEquals(GameHandler.State.INITIALIZING, gameHandler.getState());
-            verify(gameSettings).setTitle(TITLE);
-            verify(gameSettings).setMapName(MAP_NAME);
             verify(gameMetrics).startGameTimer(gameDetails());
         }
 
@@ -363,11 +367,6 @@ class GameHandlerTest {
 
     @Nested
     class PasswordMatching {
-
-        @Test
-        void testNoDetailsNeverMatches() {
-            assertFalse(gameHandler.passwordMatches(null));
-        }
 
         @Test
         void testNoPasswordMatchesAnything() {
@@ -663,6 +662,39 @@ class GameHandlerTest {
         }
 
         @Test
+        void testHostLeavingBeforeHostingClosesGameWithConnectingPlayers() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(lobbyEmitter, never()).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                              new GameMessage.GameJoinFailed(null,
+                                                                                                             "host_left_game",
+                                                                                                             GAME_ID)));
+        }
+
+        @Test
+        void testPlayerWhoLeftWhileWaitingIsNotToldHostLeft() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            verify(lobbyEmitter, never()).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                              new GameMessage.GameJoinFailed(null,
+                                                                                                             "host_left_game",
+                                                                                                             GAME_ID)));
+        }
+
+        @Test
         void testHostGameSettingIsApplied() {
             hostLobby();
             int updatesBefore = recordedEvents.ofType(GameUpdateEvent.class).size();
@@ -670,7 +702,7 @@ class GameHandlerTest {
 
             send(HOST, setting);
 
-            verify(gameSettings).processGameSetup(setting);
+            verify(gameSettings).processGameSetting(setting);
             assertEquals(updatesBefore + 1, recordedEvents.ofType(GameUpdateEvent.class).size());
         }
 
@@ -681,7 +713,7 @@ class GameHandlerTest {
 
             send(PLAYER, new GameOption.Title("new title"));
 
-            verify(gameSettings, never()).processGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -691,7 +723,7 @@ class GameHandlerTest {
 
             send(HOST, new GameOption.Title("new title"));
 
-            verify(gameSettings, never()).processGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -824,6 +856,54 @@ class GameHandlerTest {
         }
 
         @Test
+        void testClosingGameDoesNotDisconnectPeersOrPublishPerPlayer() {
+            hostLobby();
+            joinLobby(PLAYER);
+            joinLobby(OTHER);
+            int updatesBefore = recordedEvents.ofType(GameUpdateEvent.class).size();
+
+            gameHandler.closeGame();
+
+            verify(gpgEmitter, never()).send(
+                    ArgumentMatchers.<OutboundGPGMessage<GPGMessage.Server>>argThat(
+                            message -> message.message().content() instanceof GPGMessage.DisconnectFromPeer));
+            assertEquals(updatesBefore + 1, recordedEvents.ofType(GameUpdateEvent.class).size());
+            assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
+            assertEquals(3, recordedEvents.ofType(GamePlayerEvent.Left.class).size());
+        }
+
+        @Test
+        void testClosingGameStopsTimeoutsOfConnectingPlayers() {
+            hostLobby();
+            launch(PLAYER);
+
+            gameHandler.closeGame();
+            scheduledExecutorService.advance(PLAYER_TIMEOUT);
+
+            assertEquals(1, recordedEvents.ofType(GamePlayerEvent.Left.class)
+                                          .stream()
+                                          .filter(left -> left.playerId() == PLAYER.id())
+                                          .count());
+        }
+
+        @Test
+        void testClosingGameTellsPlayersWaitingForHost() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            gameHandler.closeGame();
+
+            verify(lobbyEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                     new GameMessage.GameJoinFailed(null,
+                                                                                                    "host_left_game",
+                                                                                                    GAME_ID)));
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
         void testSessionChangesAfterCloseAreRejected() {
             hostLobby();
             joinLobby(PLAYER);
@@ -841,7 +921,7 @@ class GameHandlerTest {
 
             send(HOST, new GameOption.Title("new title"));
 
-            verify(gameSettings, never()).processGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -852,7 +932,7 @@ class GameHandlerTest {
             GameOption.Title setting = new GameOption.Title("new title");
             send(HOST, setting);
 
-            verify(gameSettings).processGameSetup(setting);
+            verify(gameSettings).processGameSetting(setting);
         }
 
         @Test
@@ -1166,7 +1246,7 @@ class GameHandlerTest {
 
             send(HOST, new GameOption.Title("new title"));
 
-            verify(gameSettings, never()).processGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -1283,6 +1363,12 @@ class GameHandlerTest {
     }
 
     static class ExecutorProducer {
+        @Produces
+        @Dependent
+        GameSetup gameSetup() {
+            return Objects.requireNonNull(gameSetup, "Call initialize before using the game handler");
+        }
+
         @Produces
         @Singleton
         ManualScheduledExecutorService executor() {

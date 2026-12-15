@@ -25,6 +25,7 @@ import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.instrument.LongTaskTimer;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
@@ -78,13 +79,16 @@ class GameHandler {
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
 
+    @Getter
     private final int gameId;
+    @Getter
     private final GameDetails details;
     private final LongTaskTimer.Sample gameTimerSample;
 
     private @Nullable PlayerConnection hostConnection;
     private @Nullable Instant hostedAt;
     private @Nullable Instant launchedAt;
+    @Getter
     private volatile State state = State.INITIALIZING;
     private volatile PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
     private volatile GameInfo snapshot;
@@ -107,18 +111,6 @@ class GameHandler {
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
         this.snapshot = createGameInfo();
-    }
-
-    int getGameId() {
-        return gameId;
-    }
-
-    GameDetails getDetails() {
-        return details;
-    }
-
-    State getState() {
-        return state;
     }
 
     boolean isJoinable() {

@@ -34,7 +34,6 @@ import org.slf4j.MDC;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -74,21 +73,15 @@ class GameHandler {
 
     private final InstantSource instantSource;
 
-    private final Lock gameLock = new ReentrantLock();
-    /**
-     * Concurrent because the lobby filter checks membership without the game lock.
-     */
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
-    /**
-     * Players who reached the lobby before the host hosted the game, joined once it is hosted.
-     */
-    private final List<PlayerConnection> waitingForHost = new ArrayList<>();
-
+    private final Set<PlayerConnection> waitingForHost = ConcurrentHashMap.newKeySet();
+    private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
 
     private final int gameId;
     private final GameDetails details;
     private final LongTaskTimer.Sample gameTimerSample;
+
     private @Nullable PlayerConnection hostConnection;
     private @Nullable Instant hostedAt;
     private @Nullable Instant launchedAt;

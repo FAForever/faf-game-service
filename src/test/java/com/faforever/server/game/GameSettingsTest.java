@@ -62,10 +62,8 @@ class GameSettingsTest {
     @InjectMock
     GameSettingsRepository gameSettingsRepository;
 
-    /**
-     * Sets up a fully valid ranked 1v1 on a ranked map. Tests can apply further settings on top of this state to
-     * check a single deviation from a valid game.
-     */
+    /// Sets up a fully valid ranked 1v1 on a ranked map. Tests can apply further settings on top of this state to
+    /// check a single deviation from a valid game.
     @BeforeEach
     void setUp() {
         when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(new FAFMap.Vault(1, true));
@@ -114,10 +112,8 @@ class GameSettingsTest {
         return gameSettings.createGameStats().validity();
     }
 
-    /**
-     * Creates the slot options for a player, using the slot as the army and color and {@link #DEFAULT_FACTION} as the
-     * faction.
-     */
+    /// Creates the slot options for a player, using the slot as the army and color and [#DEFAULT_FACTION] as the
+    /// faction.
     private static List<GPGMessage.Client.GameSetting> playerOptions(int playerId, int slot, int team) {
         return playerOptions(playerId, slot, team, slot, DEFAULT_FACTION, slot);
     }
@@ -131,18 +127,14 @@ class GameSettingsTest {
                        new GPGMessage.PlayerOption(playerId, new SlotOption.Color(color)));
     }
 
-    /**
-     * Creates the slot options for an observer, who has a negative slot and army and no faction or color.
-     */
+    /// Creates the slot options for an observer, who has a negative slot and army and no faction or color.
     private static List<GPGMessage.Client.GameSetting> observerOptions(int playerId) {
         return List.of(new GPGMessage.PlayerOption(playerId, new SlotOption.Slot(OBSERVER_SLOT)),
                        new GPGMessage.PlayerOption(playerId, new SlotOption.Army(OBSERVER_ARMY)));
     }
 
-    /**
-     * Creates the slot options for an AI, using the slot as the army and color and {@link #DEFAULT_FACTION} as the
-     * faction.
-     */
+    /// Creates the slot options for an AI, using the slot as the army and color and [#DEFAULT_FACTION] as the
+    /// faction.
     private static List<GPGMessage.Client.GameSetting> aiOptions(String aiName, int slot, int team) {
         return aiOptions(aiName, slot, team, slot, DEFAULT_FACTION, slot);
     }
@@ -156,10 +148,8 @@ class GameSettingsTest {
                        new GPGMessage.AIOption(aiName, new SlotOption.Color(color)));
     }
 
-    /**
-     * Creates the stats expected for a slot holder created with {@link #playerOptions(int, int, int)} or
-     * {@link #aiOptions(String, int, int)}.
-     */
+    /// Creates the stats expected for a slot holder created with [int, int)][#playerOptions(int,] or
+    /// [int, int)][#aiOptions(String,].
     private static GamePlayerStats expectedStats(SlotHolder.Occupied slotHolder, int slot, int team) {
         return new GamePlayerStats(slotHolder, DEFAULT_FACTION, slot, team, slot, slot);
     }
@@ -463,11 +453,8 @@ class GameSettingsTest {
     static final GamePlayerStats PLAYER_1_STATS = expectedStats(new SlotHolder.Player(PLAYER_1), 1, TEAM_1);
     static final GamePlayerStats PLAYER_2_STATS = expectedStats(new SlotHolder.Player(PLAYER_2), 2, TEAM_2);
 
-    /**
-     * @param description shown as the test name
-     * @param settings    applied on top of the default state
-     * @param expected    the player stats expected from {@link GameSettings#createGameStats()}
-     */
+    /// @param settings applied on top of the default state
+    /// @param expected the player stats expected from [GameSettings#createGameStats()]
     record PlayerStatsCase(
             String description,
             List<GPGMessage.Client.GameSetting> settings,

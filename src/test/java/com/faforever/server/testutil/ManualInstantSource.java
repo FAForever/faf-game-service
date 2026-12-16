@@ -4,9 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
 
-/**
- * An {@link InstantSource} whose time only moves when a test advances it.
- */
+/// An [InstantSource] whose time only moves when a test advances it.
 public class ManualInstantSource implements InstantSource {
 
     private Instant instant;

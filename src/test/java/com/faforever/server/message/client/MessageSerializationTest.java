@@ -300,9 +300,7 @@ class MessageSerializationTest {
 
     // ---- GPG client messages, per faf-re docs/GPGNET_MESSAGES.md section 3 ----
 
-    /**
-     * The doc's example signaling message: the JSON text of the adapter's CandidatesMessage.
-     */
+    /// The doc's example signaling message: the JSON text of the adapter's CandidatesMessage.
     private static final String CANDIDATES_MESSAGE = """
                                                      {
                                                      	"srcId": 101,
@@ -325,48 +323,34 @@ class MessageSerializationTest {
                                                      	]
                                                      }""";
 
-    /**
-     * A text arg in lower case; any other arg as is.
-     */
     private static Object lowerCase(Object arg) {
         return arg instanceof String text ? text.toLowerCase(Locale.ROOT) : arg;
     }
 
-    /**
-     * A text arg in upper case; any other arg as is.
-     */
     private static Object upperCase(Object arg) {
         return arg instanceof String text ? text.toUpperCase(Locale.ROOT) : arg;
     }
 
-    /**
-     * Wraps a command and its args in the GPG envelope.
-     */
+    /// Wraps a command and its args in the GPG envelope.
     private GPGMessage.Client deserializeGPGCommand(String command, List<Object> args) {
         return deserializeGPGClient(
                 jsonMapper.writeValueAsString(Map.of("command", command, "target", "game", "args", args)));
     }
 
-    /**
-     * A GPG command with it invalid args as the client sends them.
-     */
+    /// A GPG command with its invalid args as the client sends them.
     private record GPGInvalidCase(
             String command,
             List<Object> args
     ) {}
 
-    /**
-     * A GPG command with its args as the client sends them, and the message it should map to.
-     */
+    /// A GPG command with its args as the client sends them, and the message it should map to.
     private record GPGClientCase(
             String command,
             List<Object> args,
             GPGMessage.Client expected
     ) {}
 
-    /**
-     * Valid messages whose command and args are matched case-insensitively.
-     */
+    /// Valid messages whose command and args are matched case-insensitively.
     static List<GPGClientCase> gpgClientMessages() {
         List<GPGClientCase> cases = new ArrayList<>();
         // each Known value as the client sends it; the switches have no default, so adding a Known constant
@@ -462,10 +446,8 @@ class MessageSerializationTest {
                    is(message.expected()));
     }
 
-    /**
-     * Valid messages whose args carry text the server keeps verbatim; only their command is matched
-     * case-insensitively.
-     */
+    /// Valid messages whose args carry text the server keeps verbatim; only their command is matched
+    /// case-insensitively.
     private static final List<GPGClientCase> GPG_TEXT_MESSAGES = List.of(
             // a map path
             new GPGClientCase("GameOption", List.of("ScenarioFile", "/maps/scmp_009/scmp_009_scenario.lua"),
@@ -516,9 +498,7 @@ class MessageSerializationTest {
         assertThat(deserializeGPGCommand(command.toUpperCase(Locale.ROOT), message.args()), is(message.expected()));
     }
 
-    /**
-     * Known commands carrying values with no Known constant, which keep their raw text.
-     */
+    /// Known commands carrying values with no Known constant, which keep their raw text.
     private static final List<GPGClientCase> GPG_UNKNOWN_VALUES = List.of(
             new GPGClientCase("GameState", List.of("End"),
                               new GPGMessage.GameState(new GPGMessage.GameState.Value.Unknown("End"))),
@@ -546,10 +526,8 @@ class MessageSerializationTest {
             GPGMessage.Client expected
     ) {}
 
-    /**
-     * The server treats false, "false", "off", "no" and 0 as disabled, case-insensitively; the matching enabled
-     * values are accepted as well. Values may arrive as strings or as ints (booleans are sent as 1/0).
-     */
+    /// The server treats false, "false", "off", "no" and 0 as disabled, case-insensitively; the matching enabled
+    /// values are accepted as well. Values may arrive as strings or as ints (booleans are sent as 1/0).
     private record ToggleCase(
             Object value,
             GameOption.TrueFalse expected
@@ -567,9 +545,7 @@ class MessageSerializationTest {
             new ToggleCase("0", GameOption.TrueFalse.FALSE),
             new ToggleCase(0, GameOption.TrueFalse.FALSE));
 
-    /**
-     * Valid options; their keys and values are matched case-insensitively.
-     */
+    /// Valid options; their keys and values are matched case-insensitively.
     static List<GameOptionCase> gameOptions() {
         List<GameOptionCase> cases = new ArrayList<>();
         // each Known value as the lobby sends it; the switches have no default, so adding a Known constant
@@ -651,9 +627,7 @@ class MessageSerializationTest {
         assertThat(deserializeGameOption(key.toUpperCase(Locale.ROOT), upperCase(value)), is(gameOption.expected()));
     }
 
-    /**
-     * Unknown values and keys, which keep their raw text.
-     */
+    /// Unknown values and keys, which keep their raw text.
     private static final List<GameOptionCase> UNKNOWN_GAME_OPTIONS = List.of(
             // unknown values of known keys
             new GameOptionCase("Victory", "kingofthehill",
@@ -692,9 +666,7 @@ class MessageSerializationTest {
             Object value
     ) {}
 
-    /**
-     * Option values are only ever strings or ints on the wire.
-     */
+    /// Option values are only ever strings or ints on the wire.
     private static final List<GameOptionInput> INVALID_GAME_OPTIONS = List.of(
             new GameOptionInput("UnitCap", 1.5),
             new GameOptionInput("UnitCap", true));
@@ -718,18 +690,14 @@ class MessageSerializationTest {
                 Map.of("command", "AIOption", "target", "game", "args", List.of("AI: Adaptive", key, value))));
     }
 
-    /**
-     * A slot key with the value as the lobby sends it, and the option it should map to.
-     */
+    /// A slot key with the value as the lobby sends it, and the option it should map to.
     private record SlotOptionCase(
             String key,
             Object value,
             SlotOption expected
     ) {}
 
-    /**
-     * Valid slot options; their keys are matched case-insensitively.
-     */
+    /// Valid slot options; their keys are matched case-insensitively.
     private static final List<SlotOptionCase> SLOT_OPTIONS = List.of(
             // every documented slot key
             new SlotOptionCase("Faction", 2, new SlotOption.Faction(2)),
@@ -771,9 +739,7 @@ class MessageSerializationTest {
         assertThat(deserializeAIOption(key.toUpperCase(Locale.ROOT), upperCase(value)), is(expected));
     }
 
-    /**
-     * Unknown slot keys, including documented ones with no dedicated type, keep their raw key and value.
-     */
+    /// Unknown slot keys, including documented ones with no dedicated type, keep their raw key and value.
     private static final List<SlotOptionCase> UNKNOWN_SLOT_OPTIONS = List.of(
             new SlotOptionCase("Ready", 1, new SlotOption.Other("Ready", new OptionValue.Int(1))),
             new SlotOptionCase("PlayerName", "Player1",
@@ -796,9 +762,7 @@ class MessageSerializationTest {
 
     // ---- GPG client messages checked field by field ----
 
-    /**
-     * Wraps a JsonStats payload document in the GPG envelope, where it travels as a single string arg.
-     */
+    /// Wraps a JsonStats payload document in the GPG envelope, where it travels as a single string arg.
     private GPGMessage.Client deserializeGPGJsonStats(String payloadJson) {
         return deserializeGPGCommand("JsonStats", List.of(payloadJson));
     }
@@ -1144,9 +1108,7 @@ class MessageSerializationTest {
     }
     // ---- GPG Server messages ----
 
-    /**
-     * A server message with the command and args it should be sent as.
-     */
+    /// A server message with the command and args it should be sent as.
     private record GPGServerCase(
             GPGMessage.Server message,
             String command,

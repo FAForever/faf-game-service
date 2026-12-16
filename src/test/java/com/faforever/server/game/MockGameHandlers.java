@@ -12,10 +12,9 @@ import java.util.List;
 
 import static org.mockito.Mockito.when;
 
-/**
- * Produces mocked {@link GameHandler}s for component tests, recording which handlers were created and destroyed. Each
- * handler reports the game id and details of the {@link GameSetup} it was created with. Inject it into a test to make it a component.
- */
+/// Produces mocked [GameHandler]s for component tests, recording which handlers were created and destroyed. Each
+/// handler reports the game id and details of the [GameSetup] it was created with. Inject it into a test to make it
+/// a component.
 @Singleton
 class MockGameHandlers {
 

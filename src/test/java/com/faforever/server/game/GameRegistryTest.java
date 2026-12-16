@@ -85,9 +85,7 @@ class GameRegistryTest {
                             Instant.EPOCH, null, null, null, false, Map.of(), Set.of());
     }
 
-    /**
-     * Creates a game that reports {@code gameInfo} and is visible to a player only when {@code visible}.
-     */
+    /// Creates a game that reports `gameInfo` and is visible to a player only when `visible`.
     private GameHandler createListed(GameInfo gameInfo, boolean visible) {
         GameHandler gameHandler = create();
         when(gameHandler.getGameInfo()).thenReturn(gameInfo);
@@ -112,9 +110,7 @@ class GameRegistryTest {
         return gameRegistry.create(TITLE, MAP_NAME, gameDetails(GLOBAL));
     }
 
-    /**
-     * Creates a game whose handler reports {@code state} and {@code leaderboard} to the gauge.
-     */
+    /// Creates a game whose handler reports `state` and `leaderboard` to the gauge.
     private void createForGauge(GameHandler.State state, Leaderboard leaderboard) {
         GameHandler gameHandler = create();
         when(gameHandler.getState()).thenReturn(state);

@@ -45,17 +45,13 @@ class GameResultsTest {
     static final SlotHolder.Player HOLDER_3 = new SlotHolder.Player(PLAYER_3);
     static final SlotHolder.Player HOLDER_4 = new SlotHolder.Player(PLAYER_4);
 
-    /**
-     * A 1v1 where each player's army matches their player id.
-     */
+    /// A 1v1 where each player's army matches their player id.
     static final List<GamePlayerStats> ONE_VS_ONE = List.of(stats(HOLDER_1, TEAM_1, 1), stats(HOLDER_2, TEAM_2, 2));
 
     private final GameResults gameResults = new GameResults();
 
-    /**
-     * Creates the stats for a slot holder, using the army as the slot and color and {@link #DEFAULT_FACTION} as the
-     * faction.
-     */
+    /// Creates the stats for a slot holder, using the army as the slot and color and [#DEFAULT_FACTION] as the
+    /// faction.
     private static GamePlayerStats stats(SlotHolder.Occupied slotHolder, int team, int army) {
         return new GamePlayerStats(slotHolder, DEFAULT_FACTION, army, team, army, army);
     }
@@ -76,9 +72,7 @@ class GameResultsTest {
         return gameResults.computeFinishStats(playerStats).teamResults();
     }
 
-    /**
-     * Reports a decisive {@link #ONE_VS_ONE} where both players agree that {@link #PLAYER_1} won.
-     */
+    /// Reports a decisive [#ONE_VS_ONE] where both players agree that [#PLAYER_1] won.
     private void reportAgreedVictory() {
         report(PLAYER_1, 1, VICTORY, 10);
         report(PLAYER_1, 2, DEFEAT, -10);
@@ -102,11 +96,8 @@ class GameResultsTest {
         gameResults.handleGameResults(playerId, new GPGMessage.GameResult(army, resultDetails));
     }
 
-    /**
-     * @param description shown as the test name
-     * @param reports     results reported for army 1, each from a different player
-     * @param expected    the army result expected for army 1
-     */
+    /// @param reports  results reported for army 1, each from a different player
+    /// @param expected the army result expected for army 1
     record ArmyVoteCase(
             String description,
             List<ResultDetails> reports,
@@ -321,20 +312,13 @@ class GameResultsTest {
                              new TeamResult(Map.of(HOLDER_2, UNKNOWN_RESULT)))));
     }
 
-    /**
-     * A game result reported by a player.
-     */
     record Report(
             int reporter,
             int army,
             ResultDetails.Outcome outcome
     ) {}
 
-    /**
-     * @param description shown as the test name
-     * @param reports     results reported for the {@link #ONE_VS_ONE}
-     * @param expected    the validity expected for the finished game
-     */
+    /// @param reports results reported for the [#ONE_VS_ONE]
     record FinishCase(
             String description,
             List<Report> reports,

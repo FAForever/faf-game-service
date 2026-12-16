@@ -1,5 +1,6 @@
 package com.faforever.server.integration;
 
+import com.faforever.server.domain.DataStores;
 import io.quarkus.test.common.DevServicesContext;
 import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import org.eclipse.microprofile.config.ConfigProvider;
@@ -30,6 +31,7 @@ public class FafDbMigrationResource implements QuarkusTestResourceLifecycleManag
     static final String IMAGE_REPOSITORY = "faforever/faf-db-migrations";
     static final String MINIMUM_VERSION_PROPERTY = "faf.minimum-database-version";
 
+    private static final String DATASOURCE_PREFIX = "quarkus.datasource.\"%s\".".formatted(DataStores.FAF_LOBBY);
     private static final String CONTAINER_HOST = "host.testcontainers.internal";
     private static final Duration MIGRATION_TIMEOUT = Duration.ofMinutes(5);
 
@@ -53,8 +55,8 @@ public class FafDbMigrationResource implements QuarkusTestResourceLifecycleManag
         }
         Map<String, String> properties = devServicesContext.devServicesProperties();
         URI database = URI.create(
-                requireProperty(properties, "quarkus.datasource.jdbc.url").substring("jdbc:".length()));
-        String password = requireProperty(properties, "quarkus.datasource.password");
+                requireProperty(properties, DATASOURCE_PREFIX + "jdbc.url").substring("jdbc:".length()));
+        String password = requireProperty(properties, DATASOURCE_PREFIX + "password");
 
         migrate(database, password);
 

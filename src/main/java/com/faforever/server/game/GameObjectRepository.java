@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 
+import com.faforever.server.domain.DataStores;
 import com.faforever.server.domain.FeaturedModEntity;
 import com.faforever.server.domain.LeaderboardEntity;
 import com.faforever.server.domain.PlayerEntity;
@@ -19,7 +20,7 @@ import jakarta.transaction.Transactional;
 import org.jspecify.annotations.Nullable;
 
 @Transactional
-@Repository
+@Repository(dataStore = DataStores.FAF_LOBBY)
 interface GameObjectRepository {
 
     @Find(FeaturedModEntity.class)
@@ -45,6 +46,7 @@ interface GameObjectRepository {
 
     @Transactional(Transactional.TxType.SUPPORTS)
     @CacheInvalidate(cacheName = "player")
+    @SuppressWarnings("unused")
     default void evictPlayerFromCache(int id) {}
 
 }

@@ -1,5 +1,6 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.DataStores;
 import com.faforever.server.domain.GameEntity;
 import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GamePlayerStatsEntity;
@@ -21,7 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-@Repository
+@Repository(dataStore = DataStores.FAF_LOBBY)
 @Transactional
 interface GameStatsPublisherRepository {
 

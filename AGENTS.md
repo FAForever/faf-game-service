@@ -104,7 +104,13 @@ mocked `GameHandler`s) as a static nested class of the test that uses it, so the
 - **CDI.** Prefer constructor injection and `final` fields. Use `@Produces` methods for shared objects (see
   `InstantProducer`, `GpgMessageExecutorProducer`). Communicate between components with the CDI events in
   `game/event` and `player/event` rather than direct calls where the existing code does.
-- **Persistence.** Repositories are Jakarta Data interfaces (`@Repository`, implemented by `quarkus-data-processor`).
+- **Persistence.** The FAF database is the named `faf-lobby` datasource and persistence unit (`DataStores.FAF_LOBBY`
+  in `domain/`); there is no default one. Annotate every entity and mapped superclass with
+  `@PersistenceUnit(DataStores.FAF_LOBBY)` (`io.quarkus.hibernate.orm`), every repository with
+  `@Repository(dataStore = DataStores.FAF_LOBBY)`, and qualify injected `DataSource`s
+  (`@io.quarkus.agroal.DataSource(DataStores.FAF_LOBBY)`) and sessions. In `application.yml` write the name as
+  `'"faf-lobby"'`: Dev Services sets the quoted key, and SmallRye drops settings under the unquoted one.
+  Repositories are Jakarta Data interfaces (`@Repository`, implemented by `quarkus-data-processor`).
   Lookups that rarely change are cached with `@CacheResult` (caches configured under `quarkus.cache` in
   `application.yml`). The database schema belongs to [faf-db](https://github.com/FAForever/db)
   (`faforever/faf-db-migrations`); this service has no migrations and Hibernate must not manage the schema. If you

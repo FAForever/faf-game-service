@@ -1,5 +1,6 @@
 package com.faforever.server.domain;
 
+import io.quarkus.hibernate.orm.PersistenceUnit;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.EmbeddedId;
@@ -10,9 +11,9 @@ import jakarta.persistence.Table;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
 
 @Getter
+@PersistenceUnit(DataStores.FAF_LOBBY)
 @Entity
 @Table(name = "friends_and_foes")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)

@@ -1,5 +1,6 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.DataStores;
 import com.faforever.server.domain.FeaturedModEntity;
 import com.faforever.server.domain.FriendOrFoeEntity;
 import com.faforever.server.domain.LeaderboardRatingEntity;
@@ -19,7 +20,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.Optional;
 
-@Repository
+@Repository(dataStore = DataStores.FAF_LOBBY)
 @Transactional
 interface GameMessageHandlerRepository {
 

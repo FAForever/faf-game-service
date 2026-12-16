@@ -802,6 +802,7 @@ class GameHandlerTest {
         }
 
         @Test
+        @TestConfigProperty(key = "faf.max-message-queue-size", value = "" + GameHandlerTest.MAX_BUFFERED_MESSAGES)
         void testMessagesFromUnrecognizedSessionBeyondLimitDropped() {
             hostLobby();
             joinLobby(PLAYER);

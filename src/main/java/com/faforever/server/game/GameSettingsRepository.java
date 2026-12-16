@@ -1,5 +1,6 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.DataStores;
 import com.faforever.server.domain.MapVersionEntity;
 import com.faforever.server.domain.ModVersionEntity;
 import com.faforever.server.domain._MapVersionEntity;
@@ -16,7 +17,7 @@ import jakarta.transaction.Transactional;
 import java.util.Optional;
 import java.util.function.Function;
 
-@Repository
+@Repository(dataStore = DataStores.FAF_LOBBY)
 @Transactional
 interface GameSettingsRepository {
 

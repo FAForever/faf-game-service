@@ -8,7 +8,11 @@ quarkus:
   application:
     name: faf-game-service
   datasource:
-    db-kind: mariadb
+    '"faf-lobby"':
+      db-kind: mariadb
+  hibernate-orm:
+    '"faf-lobby"':
+      datasource: faf-lobby
   management:
     enabled: true
   http:
@@ -177,10 +181,11 @@ mp:
 "%prod,tiltservices":
   quarkus:
     datasource:
-      username: ${DATABASE_USERNAME:faf-game-service}
-      password: ${DATABASE_PASSWORD:banana}
-      jdbc:
-        url: jdbc:mariadb://${DATABASE_HOST:localhost}:${DATABASE_PORT:3306}/${DATABASE_NAME:faf_lobby}?ssl=false
+      '"faf-lobby"':
+        username: ${DATABASE_USERNAME:faf-game-service}
+        password: ${DATABASE_PASSWORD:banana}
+        jdbc:
+          url: jdbc:mariadb://${LOBBY_DATABASE_HOST:localhost}:${LOBBY_DATABASE_PORT:3306}/${LOBBY_DATABASE_NAME:faf_lobby}?ssl=false
   rabbitmq-host: ${RABBITMQ_HOST:localhost}
   rabbitmq-port: ${RABBITMQ_PORT:5672}
   rabbitmq-username: ${RABBITMQ_USER:faf-game-service}
@@ -192,10 +197,11 @@ mp:
     scheduler:
       enabled: false
     datasource:
-      jdbc:
-        additional-jdbc-properties:
-          # TestDatabase runs each integration test script as one statement
-          allowMultiQueries: true
+      '"faf-lobby"':
+        jdbc:
+          additional-jdbc-properties:
+            # TestDatabase runs each integration test script as one statement
+            allowMultiQueries: true
     log:
       console:
         json:
@@ -246,8 +252,9 @@ mp:
       enabled: true
     # The schema comes from faf-db-migrations; Hibernate would otherwise drop and recreate it on a Dev Services database
     hibernate-orm:
-      schema-management:
-        strategy: none
+      '"faf-lobby"':
+        schema-management:
+          strategy: none
   rabbitmq-virtual-host: /
 
 "%dev":
@@ -264,5 +271,6 @@ mp:
         "io.smallrye.reactive.messaging.rabbitmq":
           level: DEBUG
     hibernate-orm:
-      log:
-        sql: true
+      '"faf-lobby"':
+        log:
+          sql: true

@@ -1,5 +1,6 @@
 package com.faforever.server.player;
 
+import com.faforever.server.domain.DataStores;
 import com.faforever.server.domain.LeaderboardRatingEntity;
 import com.faforever.server.domain._LeaderboardRatingEntity;
 import com.faforever.server.player.dto.LeaderboardRating;
@@ -16,7 +17,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-@Repository
+@Repository(dataStore = DataStores.FAF_LOBBY)
 @Transactional
 interface PlayerTrackerRepository {
 

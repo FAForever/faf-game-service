@@ -1,5 +1,8 @@
 package com.faforever.server.integration;
 
+import com.faforever.server.domain.DataStores;
+import io.quarkus.agroal.DataSource;
+import io.quarkus.hibernate.orm.PersistenceUnit;
 import jakarta.data.restrict.Restriction;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -8,7 +11,6 @@ import jakarta.persistence.criteria.Root;
 import org.hibernate.SessionFactory;
 import org.hibernate.query.restriction.JakartaDataRestriction;
 
-import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -25,12 +27,13 @@ class TestDatabase {
     private static final String TEST_DATA = "db/integration-test-data.sql";
     private static final String CLEANUP = "db/integration-test-cleanup.sql";
 
-    private final DataSource dataSource;
+    private final javax.sql.DataSource dataSource;
     private final SessionFactory sessionFactory;
     private final String testData = readScript(TEST_DATA);
     private final String cleanup = readScript(CLEANUP);
 
-    TestDatabase(DataSource dataSource, SessionFactory sessionFactory) {
+    TestDatabase(@DataSource(DataStores.FAF_LOBBY) javax.sql.DataSource dataSource,
+                 @PersistenceUnit(DataStores.FAF_LOBBY) SessionFactory sessionFactory) {
         this.dataSource = dataSource;
         this.sessionFactory = sessionFactory;
     }

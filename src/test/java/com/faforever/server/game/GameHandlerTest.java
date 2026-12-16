@@ -989,6 +989,17 @@ class GameHandlerTest {
         }
 
         @Test
+        void testDisconnectedPlayerMessagesStillProcessed() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+
+            send(PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate"));
+
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate")));
+        }
+
+        @Test
         void testHostDisconnectTimerDoesNotCloseLaunchedGame() {
             hostLobby();
             joinLobby(PLAYER);

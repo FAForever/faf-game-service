@@ -41,7 +41,7 @@ class GameResults {
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
     private long desyncs;
 
-    /// Records that a player reported the game desynced, which invalidates the game past [#MAX_DESYNCS].
+    /// More than [#MAX_DESYNCS] desyncs make the finished game invalid.
     void recordDesync() {
         desyncs++;
     }
@@ -56,8 +56,8 @@ class GameResults {
         }
     }
 
-    /// Computes each team's result from the reported results and the validity of the finished game. The game is valid
-    /// unless it had more than [#MAX_DESYNCS] desyncs or the team results do not agree on a single outcome.
+    /// The game is valid unless it had more than [#MAX_DESYNCS] desyncs or the team results do not agree on a single
+    /// outcome.
     GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
         Set<TeamResult> teamResults = gamePlayerStats
                 .stream()

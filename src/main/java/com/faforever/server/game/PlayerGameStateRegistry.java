@@ -125,8 +125,8 @@ public class PlayerGameStateRegistry {
         states.remove(playerId, new Playing(gameId));
     }
 
-    /// Clears whatever state the player was in when their session ended, and marks them disconnected from the game they
-    /// were playing.
+    /// Marks the player disconnected from the game they are playing. Their playing state is only cleared when the game
+    /// accepts the disconnect, so a session already replaced by a restore keeps it; locks and starts are kept.
     void onSessionGone(@Observes PlayerSessionLifecycleEvent.Gone event) {
         gameObjectRepository.evictPlayerFromCache(event.playerId());
 

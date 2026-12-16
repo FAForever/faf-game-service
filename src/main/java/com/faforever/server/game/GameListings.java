@@ -27,8 +27,6 @@ final class GameListings {
 
     private GameListings() {}
 
-    /// Creates the lobby listing of a game.
-    ///
     /// @param connectedPlayer looks up a player of the game by id, returning null if they are not connected to it
     static GameInfo createGameInfo(int gameId, GameDetails details, GameHandler.State state, GameSettings settings,
                                    IntFunction<@Nullable GamePlayer> connectedPlayer, @Nullable Instant hostedAt,
@@ -74,8 +72,7 @@ final class GameListings {
                             ratingRange.max(), ratingRange.enforce(), teams, teamIds);
     }
 
-    /// Creates the filter of who a hosted game is listed to. Players in the game always see it; anyone else must be
-    /// allowed by its visibility and within its rating range.
+    /// Players in the game always see it; anyone else must be allowed by its visibility and within its rating range.
     ///
     /// @param isInGame whether the player with the given id is part of the game; called without the game lock
     static PlayerGameFilter createFilter(GameDetails details, IntPredicate isInGame) {

@@ -264,6 +264,11 @@ class GameHandlerTest {
         return gameHandler.isVisibleToPlayer(player.id(), ratingFunction);
     }
 
+    private void verifyNoDisconnectFromPeer() {
+        verify(gpgEmitter, never()).send(ArgumentMatchers.<OutboundGPGMessage<GPGMessage.Server>>argThat(
+                message -> message.message().content() instanceof GPGMessage.DisconnectFromPeer));
+    }
+
     private GameUpdateEvent lastUpdate() {
         return recordedEvents.ofType(GameUpdateEvent.class).getLast();
     }
@@ -813,6 +818,45 @@ class GameHandlerTest {
         }
 
         @Test
+        void testConnectingPlayerLeavingDoesNotDisconnectPeers() {
+            hostLobby();
+            joinLobby(OTHER);
+            launch(PLAYER);
+
+            scheduledExecutorService.advance(PLAYER_TIMEOUT);
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verifyNoDisconnectFromPeer();
+        }
+
+        @Test
+        void testPlayerWaitingForHostLeavingDoesNotDisconnectPeers() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            launch(OTHER);
+            send(OTHER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verifyNoDisconnectFromPeer();
+        }
+
+        @Test
+        void testJoinedPlayerLeavingOnlyDisconnectsJoinedPeers() {
+            hostLobby();
+            joinLobby(PLAYER);
+            launch(OTHER);
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+            verify(gpgEmitter, never()).send(gpgTo(OTHER, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+        }
+
+        @Test
         void testHostLeavingLobbyClosesGame() {
             hostLobby();
             joinLobby(PLAYER);
@@ -1010,6 +1054,24 @@ class GameHandlerTest {
 
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Closed.class).isEmpty());
+        }
+
+        @Test
+        void testLaunchingGivesDisconnectedPlayersAFullGracePeriod() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(HOST);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+            scheduledExecutorService.advance(Duration.ofMinutes(3));
+
+            disconnect(PLAYER);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.minusSeconds(1));
+
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+
+            scheduledExecutorService.advance(Duration.ofSeconds(1));
+
+            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
 
         @Test
@@ -1224,6 +1286,36 @@ class GameHandlerTest {
             GameInfo gameInfo = lastUpdate().gameInfo();
             assertEquals(GameStatus.PLAYING, gameInfo.state());
             assertEquals(launchedAt.getEpochSecond(), gameInfo.launchedAt());
+        }
+
+        @Test
+        void testPlayerReachingLobbyAfterLaunchIsNotJoined() {
+            hostLobby();
+            launch(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            verify(gpgEmitter, never()).send(gpgTo(PLAYER, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(gpgEmitter, never()).send(gpgTo(HOST, connectTo(PLAYER, true)));
+            verify(lobbyEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                     new GameMessage.GameJoinFailed(null,
+                                                                                                    "game_not_ready",
+                                                                                                    GAME_ID)));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(gameSettings, never()).removePlayer(PLAYER.id());
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testRemovedLatePlayerIsNoLongerInGame() {
+            hostLobby();
+            launch(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            assertFalse(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertFalse(gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id()));
         }
 
         @Test

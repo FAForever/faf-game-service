@@ -148,8 +148,8 @@ class GameSettingsTest {
                        new GPGMessage.AIOption(aiName, new SlotOption.Color(color)));
     }
 
-    /// Creates the stats expected for a slot holder created with [int, int)][#playerOptions(int,] or
-    /// [int, int)][#aiOptions(String,].
+    /// Creates the stats expected for a slot holder created with [#playerOptions(int, int, int)] or
+    /// [#aiOptions(String, int, int)].
     private static GamePlayerStats expectedStats(SlotHolder.Occupied slotHolder, int slot, int team) {
         return new GamePlayerStats(slotHolder, DEFAULT_FACTION, slot, team, slot, slot);
     }

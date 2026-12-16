@@ -27,10 +27,8 @@ class GameResults {
 
     private static final TeamResult.ArmyResult UNKNOWN_OUTCOME = new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN,
                                                                                            0);
-    /**
-     * Groups players by team, emitting each FFA player as its own team as soon as it is seen and every other team
-     * once all players have been seen.
-     */
+    /// Groups players by team, emitting each FFA player as its own team as soon as it is seen and every other team
+    /// once all players have been seen.
     private static final Gatherer<GamePlayerStats, HashMap<Integer, Collection<GamePlayerStats>>, Collection<GamePlayerStats>> BY_TEAM = Gatherer.ofSequential(
             HashMap::new, Gatherer.Integrator.ofGreedy((nonFfaTeams, stats, downstream) -> {
                 if (stats.teamIndex() == GameSettings.FFA_TEAM) {
@@ -43,9 +41,7 @@ class GameResults {
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
     private long desyncs;
 
-    /**
-     * Records that a player reported the game desynced, which invalidates the game past {@link #MAX_DESYNCS}.
-     */
+    /// Records that a player reported the game desynced, which invalidates the game past [#MAX_DESYNCS].
     void recordDesync() {
         desyncs++;
     }
@@ -60,10 +56,8 @@ class GameResults {
         }
     }
 
-    /**
-     * Computes each team's result from the reported results and the validity of the finished game. The game is valid
-     * unless it had more than {@link #MAX_DESYNCS} desyncs or the team results do not agree on a single outcome.
-     */
+    /// Computes each team's result from the reported results and the validity of the finished game. The game is valid
+    /// unless it had more than [#MAX_DESYNCS] desyncs or the team results do not agree on a single outcome.
     GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
         Set<TeamResult> teamResults = gamePlayerStats
                 .stream()
@@ -138,11 +132,9 @@ class GameResults {
         return new TeamResult.ArmyResult(outcome, score);
     }
 
-    /**
-     * Whether the most voted outcome is accepted over the next most voted outcome. It is accepted when it is
-     * unopposed, when more than one vote backs it against a single opposing vote, or when it leads by at least 3
-     * votes. Tied outcomes are never decisive.
-     */
+    /// Whether the most voted outcome is accepted over the next most voted outcome. It is accepted when it is
+    /// unopposed, when more than one vote backs it against a single opposing vote, or when it leads by at least 3
+    /// votes. Tied outcomes are never decisive.
     private static boolean isDecisive(long topVotes, long nextVotes) {
         return nextVotes == 0 || (topVotes > 1 && nextVotes == 1) || topVotes >= nextVotes + 3;
     }

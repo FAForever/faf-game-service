@@ -12,12 +12,6 @@ import static org.hamcrest.Matchers.is;
 
 class RatingRangeTest {
 
-    /**
-     * @param enforce  whether the range is enforced
-     * @param min      the minimum rating, or null for no minimum
-     * @param max      the maximum rating, or null for no maximum
-     * @param expected whether the range should be enforced
-     */
     record ShouldEnforceCase(
             boolean enforce,
             @Nullable
@@ -46,12 +40,6 @@ class RatingRangeTest {
         assertThat(ratingRange.shouldEnforce(), is(shouldEnforceCase.expected()));
     }
 
-    /**
-     * @param description shown as the test name
-     * @param ratingRange the range the rating is checked against
-     * @param rating      the rating to check
-     * @param expected    whether the rating is in range
-     */
     record InRangeCase(
             String description,
             RatingRange ratingRange,

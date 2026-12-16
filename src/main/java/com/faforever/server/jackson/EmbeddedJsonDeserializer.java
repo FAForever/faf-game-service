@@ -10,10 +10,8 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.ValueDeserializer;
 
-/**
- * Reads a JSON string whose content is itself a JSON document, into the annotated property's type. Used for
- * GPGNet args, which can only be ints or strings, so structured data arrives as JSON text.
- */
+/// Reads a JSON string whose content is itself a JSON document, into the annotated property's type. Used for
+/// GPGNet args, which can only be ints or strings, so structured data arrives as JSON text.
 public class EmbeddedJsonDeserializer extends ValueDeserializer<Object> {
 
     private final @Nullable JavaType type;

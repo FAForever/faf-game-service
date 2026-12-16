@@ -35,9 +35,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/**
- * Handles player lock and game launch requests from other services.
- */
+/// Handles player lock and game launch requests from other services.
 @Slf4j
 @ApplicationScoped
 @RunOnVirtualThread
@@ -48,6 +46,12 @@ class ServiceGameRequestHandler {
     private final PlayerGameStateRegistry playerGameStates;
     private final GameObjectRepository gameObjectRepository;
 
+    /// Request from a service to lock or unlock a player for a service controlled game type, so that the player cannot
+    /// host, join or be launched into any other game while the service prepares a game for them.
+    ///
+    /// A lock ends when it expires, when it is released, when the player's session ends, or when a
+    /// [ServiceGameRequest] for the player is processed. A launch request consumes the lock even if the launch is
+    /// rejected; see [handleServiceLaunchRequest] for details.
     @Incoming("player-lock-request")
     @Outgoing("player-lock-response")
     @Timed(value = "faf.player.lock.handle", histogram = true)
@@ -73,11 +77,18 @@ class ServiceGameRequestHandler {
                       .addMetadata(createOutgoingMetadata(message, fallbackRoutingKey));
     }
 
-    /**
-     * Launches a game requested by a service. Players' locks are always consumed: on any rejection or failure the
-     * players' lock or launching state is cleared rather than restored to the lock they held. See
-     * {@link ServiceGameRequest} for the contract with the requesting service.
-     */
+    /// Request from a service (e.g. the matchmaker) to launch a game for a set of players.
+    ///
+    /// Every player must either have no game state or hold a [player lock][PlayerLockRequest] for
+    /// the requests gameType. A launch request consumes the locks of the players it covers, whatever the outcome:
+    ///
+    /// - **Accepted:** each lock is replaced by the player's launching state and then by their in-game state.
+    /// - **Rejected** (a player is unavailable, or the leaderboard, featured mod, players or host cannot be resolved),
+    ///   **response not delivered**, or **a player fails to launch after acceptance**: the locks are _not_ restored. The
+    ///   service learns of a failure after acceptance through a game launch failure for the returned game id.
+    ///
+    /// Every player is checked before a rejection, so a rejected request releases the locks of all its players that
+    /// held one for gameType. Acquire the locks again before retrying the launch.
     @Incoming("game-launch-request")
     @Outgoing("game-launch-response")
     @Timed(value = "faf.game.launch", histogram = true)
@@ -129,11 +140,9 @@ class ServiceGameRequestHandler {
                       .addMetadata(createOutgoingMetadata(message, "game.launch.accepted"));
     }
 
-    /**
-     * Loads everything needed to create the requested game, without touching any player's state.
-     *
-     * @return the game to create, or null if the request is invalid
-     */
+    /// Loads everything needed to create the requested game, without touching any player's state.
+    ///
+    /// @return the game to create, or null if the request is invalid
     private @Nullable ServiceGame prepareServiceGame(ServiceGameRequest request, Set<Integer> playerIds) {
         Collection<ServiceGameRequest.LaunchParameters> launchParameters = request.playerLaunchParameters();
         if (playerIds.size() != launchParameters.size()) {

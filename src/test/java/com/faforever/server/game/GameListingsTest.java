@@ -80,9 +80,7 @@ class GameListingsTest {
             when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of());
         }
 
-        /**
-         * Looks up players as connected to the game only if they are among {@code connected}.
-         */
+        /// Looks up players as connected to the game only if they are among `connected`.
         private static IntFunction<@Nullable GamePlayer> connected(GamePlayer... connected) {
             return playerId -> Set.of(connected)
                                   .stream()
@@ -196,19 +194,15 @@ class GameListingsTest {
     @Nested
     class CreateFilter {
 
-        /**
-         * A rating function that fails the test if the filter needs the player's rating.
-         */
+        /// A rating function that fails the test if the filter needs the player's rating.
         private static final Function<Leaderboard, @Nullable LeaderboardRating> NO_RATING_LOOKUP = _ -> {
             throw new AssertionError("Rating should not be looked up");
         };
 
         private static final IntPredicate NOBODY_IN_GAME = _ -> false;
 
-        /**
-         * A rating function for a player whose rating has no deviation, so their displayed rating is exactly
-         * {@code rating}. Fails the test if asked for any leaderboard other than the game's.
-         */
+        /// A rating function for a player whose rating has no deviation, so their displayed rating is exactly
+        /// `rating`. Fails the test if asked for any leaderboard other than the game's.
         private static Function<Leaderboard, @Nullable LeaderboardRating> rated(double rating) {
             return rated(new LeaderboardRating(GLOBAL.id(), rating, 0));
         }

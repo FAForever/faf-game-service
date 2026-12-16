@@ -62,9 +62,7 @@ class PlayerGameStateRegistryTest {
     @InjectMock
     GameObjectRepository gameObjectRepository;
 
-    /**
-     * The state a lock acquired now for {@code gameType} has.
-     */
+    /// The state a lock acquired now for `gameType` has.
     private Locked lockedFromNow(GameType.ServiceControlled gameType) {
         return new Locked(gameType, instantSource.instant().plus(LOCK_DURATION));
     }
@@ -77,9 +75,7 @@ class PlayerGameStateRegistryTest {
         return registry.tryPrepareStart(PLAYER_ID, MATCHMAKER, startId);
     }
 
-    /**
-     * A game handler for {@code gameId} that launches players successfully.
-     */
+    /// A game handler for `gameId` that launches players successfully.
     private static GameHandler gameHandler() {
         GameHandler gameHandler = Mockito.mock(GameHandler.class);
         when(gameHandler.getGameId()).thenReturn(GAME_ID);
@@ -703,9 +699,7 @@ class PlayerGameStateRegistryTest {
         }
     }
 
-    /**
-     * A player whose session ended without restoring their connection must eventually be free to start a new game.
-     */
+    /// A player whose session ended without restoring their connection must eventually be free to start a new game.
     @Nested
     class StartAfterDisconnect {
 

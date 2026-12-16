@@ -199,10 +199,8 @@ class ServiceGameRequestHandlerTest {
             return serviceGameRequestHandler.handleServiceLaunchRequest(Message.of(request));
         }
 
-        /**
-         * Asserts the request was rejected without creating a game, and that each player's lock for the game type and
-         * launching state for the request were cleared.
-         */
+        /// Asserts the request was rejected without creating a game, and that each player's lock for the game type and
+        /// launching state for the request were cleared.
         private void assertRejected(Message<ServiceGameResponse> response, GamePlayer... players) {
             assertEquals(new ServiceGameResponse(SERVICE_REQUEST_ID, new ServiceGameResponse.State.Rejected()),
                          response.getPayload());
@@ -214,9 +212,7 @@ class ServiceGameRequestHandlerTest {
             }
         }
 
-        /**
-         * Asserts the request was rejected while validating it, before any player started launching.
-         */
+        /// Asserts the request was rejected while validating it, before any player started launching.
         private void assertRejectedBeforeLaunching(Message<ServiceGameResponse> response, GamePlayer... players) {
             assertRejected(response, players);
             verify(playerGameStates, never()).tryPrepareStart(anyInt(), any(), any());

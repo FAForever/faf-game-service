@@ -138,9 +138,7 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    /**
-     * @param value the no-rush time; 0 when off
-     */
+    /// @param value the no-rush time; 0 when off
     record NoRushOption(Value value) implements GameOption {
 
         public sealed interface Value {}
@@ -210,12 +208,10 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
             OptionValue value
     ) implements GameOption {}
 
-    /**
-     * On/off option values. The server treats false, "false", "off", "no" and 0 as disabled (case-insensitive); the
-     * matching enabled values are accepted too.
-     *
-     * @return whether the option is enabled, or null if the value is neither
-     */
+    /// On/off option values. The server treats false, "false", "off", "no" and 0 as disabled (case-insensitive); the
+    /// matching enabled values are accepted too.
+    ///
+    /// @return whether the option is enabled, or null if the value is neither
     private static @Nullable Boolean parseToggle(String value) {
         return switch (value.toLowerCase(Locale.ROOT)) {
             case "true", "on", "yes", "1" -> true;

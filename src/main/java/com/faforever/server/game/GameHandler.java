@@ -129,9 +129,7 @@ class GameHandler {
         return snapshot;
     }
 
-    /**
-     * Adds the player to the game and sends them the launch response.
-     */
+    /// Adds the player to the game and sends them the launch response.
     StartResult startPlayer(PlayerLaunchDetails playerLaunchDetails) {
         return withLock(() -> {
             if (state == State.LIVE || state == State.ENDED) {
@@ -492,10 +490,8 @@ class GameHandler {
         }
     }
 
-    /**
-     * The players the game cannot go on without: the host while in the lobby, or every player otherwise. Must be called
-     * with the game lock held.
-     */
+    /// The players the game cannot go on without: the host while in the lobby, or every player otherwise. Must be called
+    /// with the game lock held.
     private List<PlayerConnection> requiredConnections() {
         if (state == State.LOBBY) {
             return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
@@ -583,9 +579,7 @@ class GameHandler {
         INITIALIZING, LOBBY, LIVE, ENDED
     }
 
-    /**
-     * How one player is connected to the game. Only read and changed with the game lock held.
-     */
+    /// How one player is connected to the game. Only read and changed with the game lock held.
     private static final class PlayerConnection {
         private final GamePlayer player;
         private final Future<?> timeoutFuture;

@@ -7,25 +7,20 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.Map;
 
-/**
- * The JSON document inside the JsonStats GPG message: lua/sim/score.lua's ArmyScore table at game over, encoded by
- * lua/system/dkson.lua.
- *
- * @param stats one entry per non-civilian army in army index order; a civilian army between two players leaves a
- *              null
- * @see <a href="https://github.com/Draiget/faf-re/blob/master/docs/GPGNET_MESSAGES.md#4-jsonstats-payload">
- *         faf-re GPGNET_MESSAGES.md, JsonStats payload</a>
- */
+/// The JSON document inside the JsonStats GPG message: lua/sim/score.lua's ArmyScore table at game over, encoded by
+/// lua/system/dkson.lua.
+///
+/// @param stats one entry per non-civilian army in army index order; a civilian army between two players leaves a
+///              null
+/// @see [faf-re GPGNET_MESSAGES.md, JsonStats payload](https://github.com/Draiget/faf-re/blob/master/docs/GPGNET_MESSAGES.md#4-jsonstats-payload)
 public record JsonStatsPayload(
         List<@Nullable ArmyStats> stats
 ) {
 
-    /**
-     * @param defeated   present once the army is defeated: game seconds + 15, later -1
-     * @param units      per unit category: land, air, naval, cdr, experimental, structures during the game;
-     *                   transportation, sacu, engineer, tech1, tech2, tech3 added at game over
-     * @param blueprints per unit blueprint id, only for units the server's achievements count
-     */
+    /// @param defeated   present once the army is defeated: game seconds + 15, later -1
+    /// @param units      per unit category: land, air, naval, cdr, experimental, structures during the game;
+    ///                   transportation, sacu, engineer, tech1, tech2, tech3 added at game over
+    /// @param blueprints per unit blueprint id, only for units the server's achievements count
     public record ArmyStats(
             String name,
             BrainType type,
@@ -79,9 +74,7 @@ public record JsonStatsPayload(
             int lost
     ) {}
 
-    /**
-     * @param lowestHealth ACUs only: the lowest health the ACU had
-     */
+    /// @param lowestHealth ACUs only: the lowest health the ACU had
     public record BlueprintStats(
             int kills,
             int built,

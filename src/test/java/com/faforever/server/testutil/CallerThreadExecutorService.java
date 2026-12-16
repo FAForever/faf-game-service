@@ -7,11 +7,9 @@ import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
-/**
- * An {@link java.util.concurrent.ExecutorService} that runs each task on the calling thread before {@code execute}
- * returns, so tests can assert on a task's effects as soon as it is submitted. Tasks submitted after shutdown are
- * rejected with a {@link RejectedExecutionException}.
- */
+/// An [java.util.concurrent.ExecutorService] that runs each task on the calling thread before `execute`
+/// returns, so tests can assert on a task's effects as soon as it is submitted. Tasks submitted after shutdown are
+/// rejected with a [RejectedExecutionException].
 @NullMarked
 public class CallerThreadExecutorService extends AbstractExecutorService {
 

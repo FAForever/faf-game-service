@@ -17,11 +17,9 @@ class GpgMessageExecutorProducer {
 
     private final AtomicLong executorCount = new AtomicLong();
 
-    /**
-     * Produces a new executor for each injection point that runs tasks in submission order on a single virtual
-     * thread. Tasks submitted once the queue is full or after shutdown are rejected with a
-     * {@link java.util.concurrent.RejectedExecutionException}.
-     */
+    /// Produces a new executor for each injection point that runs tasks in submission order on a single virtual
+    /// thread. Tasks submitted once the queue is full or after shutdown are rejected with a
+    /// [java.util.concurrent.RejectedExecutionException].
     @Produces
     @Dependent
     @GpgMessageExecutor

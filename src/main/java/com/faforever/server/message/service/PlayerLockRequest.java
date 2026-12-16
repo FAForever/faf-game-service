@@ -7,14 +7,6 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 import java.time.Duration;
 
-/**
- * Request from a service to lock or unlock a player for a service controlled game type, so that the player cannot
- * host, join or be launched into any other game while the service prepares a game for them.
- *
- * <p>A lock ends when it expires, when it is released, when the player's session ends, or when a
- * {@link ServiceGameRequest} for the player is processed. A launch request consumes the lock even if the launch is
- * rejected; see {@link ServiceGameRequest} for details.
- */
 public record PlayerLockRequest(
         String requestId,
         int playerId,

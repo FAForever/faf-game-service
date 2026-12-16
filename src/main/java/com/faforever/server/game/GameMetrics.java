@@ -11,10 +11,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 
 import java.time.Duration;
 
-/**
- * Records the metrics of every game: how long games last and the state they end in, and how inbound gpg messages are
- * processed.
- */
+/// Records the metrics of every game: how long games last and the state they end in, and how inbound gpg messages are
+/// processed.
 @ApplicationScoped
 class GameMetrics {
 
@@ -41,16 +39,11 @@ class GameMetrics {
         gpgDroppedMessageCounter.increment();
     }
 
-    /**
-     * Runs the processing of an inbound gpg message, timing it under the message's type.
-     */
     void timeGpgMessage(String command, Runnable processing) {
         gpgMessageProcessTimerProvider.withTag("command", command).record(processing);
     }
 
-    /**
-     * Starts timing the duration of a game. The returned sample must be stopped when the game ends.
-     */
+    /// The returned sample must be stopped when the game ends.
     LongTaskTimer.Sample startGameTimer(GameDetails details) {
         return gameTimerProvider.withTags(gameTags(details)).start();
     }

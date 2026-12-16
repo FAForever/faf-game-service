@@ -166,9 +166,7 @@ class GameMessageHandlerTest {
             stubHostSucceeds();
         }
 
-        /**
-         * Asserts the request was rejected with {@code reason} before the host started launching.
-         */
+        /// Asserts the request was rejected with `reason` before the host started launching.
         private void assertRejectedBeforeLaunching(GameMessage.HostGameRequest request, String reason) {
             assertFalse(host(request));
 
@@ -287,9 +285,7 @@ class GameMessageHandlerTest {
             stubJoinSucceeds();
         }
 
-        /**
-         * Asserts the request was rejected with {@code reason} without launching the player.
-         */
+        /// Asserts the request was rejected with `reason` without launching the player.
         private void assertRejectedBeforeLaunching(String reason) {
             assertFalse(player(joinRequest()));
 

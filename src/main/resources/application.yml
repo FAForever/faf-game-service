@@ -9,10 +9,6 @@ quarkus:
     name: faf-game-service
   datasource:
     db-kind: mariadb
-    username: ${DATABASE_USERNAME:faf-game-service}
-    password: ${DATABASE_PASSWORD:banana}
-    jdbc:
-      url: jdbc:mariadb://${DATABASE_HOST:localhost}:${DATABASE_PORT:3306}/${DATABASE_NAME:faf_lobby}?ssl=false
   management:
     enabled: true
   http:
@@ -31,19 +27,32 @@ quarkus:
         maximum-size: 16
       "player":
         maximum-size: 1024
-
-rabbitmq-host: ${RABBITMQ_HOST:localhost}
-rabbitmq-port: ${RABBITMQ_PORT:5672}
-rabbitmq-username: ${RABBITMQ_USER:faf-game-service}
-rabbitmq-password: ${RABBITMQ_PASSWORD:banana}
-rabbitmq-virtual-host: ${RABBITMQ_VHOST:/faf-core}
+  test:
+    profile: test,devservices
 
 faf:
-  instance-id: ${HOSTNAME:local}
   minimum-database-version: 143
-  lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
-  client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
   max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
+
+# Shared by the application's channels and the integration test channels
+reference:
+  faf:
+    instance-id: ${HOSTNAME:local}
+    lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
+    client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
+    routing-key:
+      lobby-outbound: outbound
+      game-inbound: inbound.faf.game.#
+      gpg-inbound: inbound.gpg.#
+      schema-update: schema.update
+      schema-request: schema.request
+      player-session-request: player.session.request
+      player-session-update: player.session.update
+      player-lock-request: player.lock.request
+      game-launch-request: game.launch.request
+      game-launch-success: game.launch.success
+      game-launch-failure: game.launch.failure
+      game-results-create: success.gameResults.create
 
 smallrye:
   messaging:
@@ -59,110 +68,124 @@ mp:
       lobby-outbound:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.client-exchange}
+          name: ${reference.faf.client-exchange}
           durable: true
-        default-routing-key: outbound
+        default-routing-key: ${reference.faf.routing-key.lobby-outbound}
       lobby-schema-registration:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
-        default-routing-key: schema.update
+        default-routing-key: ${reference.faf.routing-key.schema-update}
       player-session-request:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
-        default-routing-key: player.session.request
+        default-routing-key: ${reference.faf.routing-key.player-session-request}
       game-results-create:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
-        default-routing-key: success.gameResults.create
+        default-routing-key: ${reference.faf.routing-key.game-results-create}
       game-launch-create:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
-        default-routing-key: game.launch.success
+        default-routing-key: ${reference.faf.routing-key.game-launch-success}
       game-launch-fail:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
-        default-routing-key: game.launch.failure
+        default-routing-key: ${reference.faf.routing-key.game-launch-failure}
       game-launch-response:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
       player-lock-response:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
     incoming:
       game-inbound:
         connector: smallrye-rabbitmq
         queue:
-          name: game.message.game.${faf.instance-id}
+          name: game.message.game.${reference.faf.instance-id}
           exclusive: true
           auto-delete: true
         exchange:
-          name: ${faf.client-exchange}
+          name: ${reference.faf.client-exchange}
           durable: true
-        routing-keys: inbound.faf.game.#
+        routing-keys: ${reference.faf.routing-key.game-inbound}
       gpg-inbound:
         connector: smallrye-rabbitmq
         queue:
-          name: game.message.gpg.${faf.instance-id}
+          name: game.message.gpg.${reference.faf.instance-id}
           exclusive: true
           auto-delete: true
         exchange:
-          name: ${faf.client-exchange}
+          name: ${reference.faf.client-exchange}
           durable: true
-        routing-keys: inbound.gpg.#
+        routing-keys: ${reference.faf.routing-key.gpg-inbound}
       player-session-state:
         connector: smallrye-rabbitmq
         queue:
-          name: game.session.state.${faf.instance-id}
+          name: game.session.state.${reference.faf.instance-id}
           exclusive: true
           auto-delete: true
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
-        routing-keys: player.session.update
+        routing-keys: ${reference.faf.routing-key.player-session-update}
       lobby-schema-request:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
         queue:
-          name: game.schema.request.${faf.instance-id}
+          name: game.schema.request.${reference.faf.instance-id}
           exclusive: true
           auto-delete: true
-        routing-keys: schema.request
+        routing-keys: ${reference.faf.routing-key.schema-request}
       game-launch-request:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
         queue:
-          name: game.launch.request.${faf.instance-id}
+          name: game.launch.request.${reference.faf.instance-id}
           exclusive: true
           auto-delete: true
-        routing-keys: game.launch.request
+        routing-keys: ${reference.faf.routing-key.game-launch-request}
       player-lock-request:
         connector: smallrye-rabbitmq
         exchange:
-          name: ${faf.lobby-exchange}
+          name: ${reference.faf.lobby-exchange}
           durable: true
         queue:
-          name: game.player.lock.request.${faf.instance-id}
+          name: game.player.lock.request.${reference.faf.instance-id}
           exclusive: true
           auto-delete: true
-        routing-keys: player.lock.request
+        routing-keys: ${reference.faf.routing-key.player-lock-request}
+
+# Not set for devservices: Dev Services only start when these are unset
+"%prod,tiltservices":
+  quarkus:
+    datasource:
+      username: ${DATABASE_USERNAME:faf-game-service}
+      password: ${DATABASE_PASSWORD:banana}
+      jdbc:
+        url: jdbc:mariadb://${DATABASE_HOST:localhost}:${DATABASE_PORT:3306}/${DATABASE_NAME:faf_lobby}?ssl=false
+  rabbitmq-host: ${RABBITMQ_HOST:localhost}
+  rabbitmq-port: ${RABBITMQ_PORT:5672}
+  rabbitmq-username: ${RABBITMQ_USER:faf-game-service}
+  rabbitmq-password: ${RABBITMQ_PASSWORD:banana}
+  rabbitmq-virtual-host: ${RABBITMQ_VHOST:/faf-core}
 
 "%test":
   quarkus:
@@ -175,6 +198,16 @@ mp:
       category:
         "com.faforever":
           level: DEBUG
+
+"%devservices":
+  quarkus:
+    devservices:
+      enabled: true
+    # The schema comes from faf-db-migrations; Hibernate would otherwise drop and recreate it on a Dev Services database
+    hibernate-orm:
+      schema-management:
+        strategy: none
+  rabbitmq-virtual-host: /
 
 "%dev":
   quarkus:

@@ -116,9 +116,7 @@ class GameHandlerTest {
     private static final ResultDetails.Outcome VICTORY = ResultDetails.Outcome.Known.VICTORY;
     private static final ResultDetails.Outcome DEFEAT = ResultDetails.Outcome.Known.DEFEAT;
 
-    /**
-     * The setup the next handler is created with, read by {@link ExecutorProducer#gameSetup()}.
-     */
+    /// The setup the next handler is created with, read by [ExecutorProducer#gameSetup()].
     private static @Nullable GameSetup gameSetup;
 
     @Inject
@@ -194,9 +192,7 @@ class GameHandlerTest {
         initialize(gameDetails());
     }
 
-    /**
-     * Creates the game handler under test for a game with the given details.
-     */
+    /// Creates the game handler under test for a game with the given details.
     private void initialize(GameDetails gameDetails) {
         gameSetup = new GameSetup(GAME_ID, TITLE, MAP_NAME, gameDetails);
         gameHandler = gameHandlers.get();
@@ -206,10 +202,8 @@ class GameHandlerTest {
         return gameHandler.startPlayer(new PlayerLaunchDetails.Manual(sessionId(player), player));
     }
 
-    /**
-     * Sends a gpg message from the player's original session. The gpg message executor runs on the calling thread, so
-     * the message has been processed by the time this returns.
-     */
+    /// Sends a gpg message from the player's original session. The gpg message executor runs on the calling thread, so
+    /// the message has been processed by the time this returns.
     private void send(GamePlayer player, GPGMessage.Client content) {
         sendFromSession(sessionId(player), player, content);
     }
@@ -222,9 +216,7 @@ class GameHandlerTest {
         assertTrue(gameHandler.removePlayerSession(sessionId(player), player.id()));
     }
 
-    /**
-     * Launches the host and has them reach the lobby, which hosts the game.
-     */
+    /// Launches the host and has them reach the lobby, which hosts the game.
     private void hostLobby() {
         hostLobby(gameDetails());
     }
@@ -235,9 +227,7 @@ class GameHandlerTest {
         send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
     }
 
-    /**
-     * Launches the player into an already hosted lobby and has them reach the lobby, which joins them to the game.
-     */
+    /// Launches the player into an already hosted lobby and has them reach the lobby, which joins them to the game.
     private void joinLobby(GamePlayer player) {
         launch(player);
         send(player, gameState(GPGMessage.GameState.Value.Known.LOBBY));
@@ -253,19 +243,15 @@ class GameHandlerTest {
         return gameHandler.isVisibleToPlayer(player.id(), _ -> null);
     }
 
-    /**
-     * Checks visibility with a rating function that fails the test if the game needs the player's rating.
-     */
+    /// Checks visibility with a rating function that fails the test if the game needs the player's rating.
     private boolean isVisibleWithoutLookingUpRating(GamePlayer player) {
         return gameHandler.isVisibleToPlayer(player.id(), _ -> {
             throw new AssertionError("Rating should not be looked up");
         });
     }
 
-    /**
-     * Checks visibility for a player whose rating has no deviation, so their displayed rating is exactly
-     * {@code rating}.
-     */
+    /// Checks visibility for a player whose rating has no deviation, so their displayed rating is exactly
+    /// `rating`.
     private boolean isVisibleWithRating(GamePlayer player, double rating) {
         return isVisibleWithRating(player, new LeaderboardRating(GLOBAL.id(), rating, 0));
     }
@@ -288,9 +274,7 @@ class GameHandlerTest {
         return finished.getFirst().finishStats();
     }
 
-    /**
-     * Returns every gpg message sent to the player's original session.
-     */
+    /// Returns every gpg message sent to the player's original session.
     private List<GPGMessage.Server> gpgMessagesTo(GamePlayer player) {
         ArgumentCaptor<OutboundGPGMessage<GPGMessage.Server>> captor = ArgumentCaptor.captor();
         verify(gpgEmitter, atLeastOnce()).send(captor.capture());
@@ -1337,9 +1321,6 @@ class GameHandlerTest {
         }
     }
 
-    /**
-     * Records every game event fired, in order.
-     */
     @Singleton
     static class RecordedEvents {
 

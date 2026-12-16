@@ -15,10 +15,6 @@ import static org.hamcrest.Matchers.is;
 
 class TeamResultTest {
 
-    /**
-     * @param armyOutcomes the outcome of each army in the team
-     * @param expected     the outcome expected for the team
-     */
     record TeamOutcomeCase(
             List<TeamResult.Outcome> armyOutcomes,
             TeamResult.Outcome expected

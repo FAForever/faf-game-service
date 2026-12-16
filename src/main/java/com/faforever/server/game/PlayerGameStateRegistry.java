@@ -23,11 +23,9 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
-/**
- * Tracks what each player is doing with respect to games and owns every transition between those states. A player
- * with no entry is free, and an expired {@link Locked} state is treated as free. Expired locks and
- * playing states for games no longer in the {@link GameRegistry} are cleaned up periodically.
- */
+/// Tracks what each player is doing with respect to games and owns every transition between those states. A player
+/// with no entry is free, and an expired [Locked] state is treated as free. Expired locks and
+/// playing states for games no longer in the [GameRegistry] are cleaned up periodically.
 @Slf4j
 @ApplicationScoped
 public class PlayerGameStateRegistry {
@@ -59,9 +57,7 @@ public class PlayerGameStateRegistry {
         return gameHandler;
     }
 
-    /**
-     * Locks the player for {@code gameType}. A lock the player already holds for the same game type is extended.
-     */
+    /// Locks the player for `gameType`. A lock the player already holds for the same game type is extended.
     boolean tryLock(int playerId, GameType.ServiceControlled gameType, Duration expiry) {
         return transition(playerId, new Locked(gameType, instantSource.instant().plus(expiry)),
                           free().or(lockedFor(gameType)));
@@ -71,30 +67,24 @@ public class PlayerGameStateRegistry {
         removeIf(playerId, state -> state instanceof Locked locked && Objects.equals(locked.gameType(), gameType));
     }
 
-    /**
-     * Prepares a free player, or one locked for {@code gameType}, to be launched by moving them to {@link Starting} for
-     * {@code launchId}. A lock held for {@code gameType} is consumed.
-     */
+    /// Prepares a free player, or one locked for `gameType`, to be launched by moving them to [Starting] for
+    /// `launchId`. A lock held for `gameType` is consumed.
     boolean tryPrepareStart(int playerId, GameType gameType, StartId startId) {
         return transition(playerId, new Starting(startId), free().or(lockedFor(gameType)));
     }
 
-    /**
-     * Clears the player's state if they are still launching for {@code launchId}. Any lock the player held before the
-     * launch is not restored, so a canceled launch consumes it. Does nothing for any other state, so it is safe to call
-     * after the player has moved on to {@link Playing}.
-     */
+    /// Clears the player's state if they are still launching for `launchId`. Any lock the player held before the
+    /// launch is not restored, so a canceled launch consumes it. Does nothing for any other state, so it is safe to call
+    /// after the player has moved on to [Playing].
     void cancelStart(int playerId, StartId startId) {
         removeIf(playerId, state -> state instanceof Starting(StartId id) && Objects.equals(id, startId));
     }
 
-    /**
-     * Moves the player to {@link Playing} and launches them into the game. With a {@code startId} the player must be
-     * in the {@link Starting} state it owns; without one the player must be free. If the game rejects the player the
-     * playing state is removed; if the player is already part of the game it is kept, since they are still playing it.
-     *
-     * @return whether the player was launched
-     */
+    /// Moves the player to [Playing] and launches them into the game. With a `startId` the player must be
+    /// in the [Starting] state it owns; without one the player must be free. If the game rejects the player the
+    /// playing state is removed; if the player is already part of the game it is kept, since they are still playing it.
+    ///
+    /// @return whether the player was launched
     boolean start(GameHandler gameHandler, PlayerLaunchDetails playerLaunchDetails,
                   PlayerGameState.@Nullable StartId startId) {
         int playerId = playerLaunchDetails.player().id();
@@ -118,9 +108,7 @@ public class PlayerGameStateRegistry {
         };
     }
 
-    /**
-     * Puts a free player, or one already playing {@code gameId}, back into {@link Playing} {@code gameId}.
-     */
+    /// Puts a free player, or one already playing `gameId`, back into [Playing] `gameId`.
     boolean tryRestore(int playerId, int gameId) {
         return transition(playerId, new Playing(gameId),
                           free().or(playing(gameId)));
@@ -137,10 +125,8 @@ public class PlayerGameStateRegistry {
         states.remove(playerId, new Playing(gameId));
     }
 
-    /**
-     * Clears whatever state the player was in when their session ended, and marks them disconnected from the game they
-     * were playing.
-     */
+    /// Clears whatever state the player was in when their session ended, and marks them disconnected from the game they
+    /// were playing.
     void onSessionGone(@Observes PlayerSessionLifecycleEvent.Gone event) {
         gameObjectRepository.evictPlayerFromCache(event.playerId());
 
@@ -167,9 +153,6 @@ public class PlayerGameStateRegistry {
         removePlayingNonExistentGames();
     }
 
-    /**
-     * Removes locks at or past their expiration time.
-     */
     private void removeExpiredLocks() {
         Instant now = instantSource.instant();
         removeAllMatching(state -> state instanceof Locked locked && !now.isBefore(locked.expirationTime()),
@@ -185,19 +168,15 @@ public class PlayerGameStateRegistry {
         return Map.copyOf(states);
     }
 
-    /**
-     * Atomically moves the player to {@code next} if their current state, which is null for a player with no state,
-     * matches {@code allowedFrom}.
-     *
-     * @return whether the player moved to {@code next}
-     */
+    /// Atomically moves the player to `next` if their current state, which is null for a player with no state,
+    /// matches `allowedFrom`.
+    ///
+    /// @return whether the player moved to `next`
     private boolean transition(int playerId, PlayerGameState next, Predicate<@Nullable PlayerGameState> allowedFrom) {
         return states.compute(playerId, (_, current) -> allowedFrom.test(current) ? next : current) == next;
     }
 
-    /**
-     * Matches a player with no state or an expired lock. The predicate is also given null for a player with no state.
-     */
+    /// Matches a player with no state or an expired lock. The predicate is also given null for a player with no state.
     private Predicate<@Nullable PlayerGameState> free() {
         Instant now = instantSource.instant();
         return state -> state == null || state instanceof Locked locked && locked.isExpired(now);

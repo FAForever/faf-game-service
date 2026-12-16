@@ -168,9 +168,7 @@ public class LobbySchemaRegistrar {
         return SNAKE_CASE_STRATEGY.nameForField(null, null, methodScope.getDeclaredName());
     }
 
-    /**
-     * Enums annotated with {@code @JsonFormat(shape = NUMBER_INT)} are serialized as their ordinal.
-     */
+    /// Enums annotated with `@JsonFormat(shape = NUMBER_INT)` are serialized as their ordinal.
     private static @Nullable CustomDefinition createIntegerEnumDefinition(ResolvedType javaType,
                                                                           SchemaGenerationContext context) {
         Class<?> erasedType = javaType.getErasedType();
@@ -191,9 +189,7 @@ public class LobbySchemaRegistrar {
         return new CustomDefinition(definition);
     }
 
-    /**
-     * Non-enum types serialized through a {@link JsonValue} method are represented by that method's return type.
-     */
+    /// Non-enum types serialized through a [JsonValue] method are represented by that method's return type.
     private static @Nullable CustomDefinition createJsonValueDefinition(ResolvedType javaType,
                                                                         SchemaGenerationContext context) {
         Class<?> erasedType = javaType.getErasedType();
@@ -211,10 +207,8 @@ public class LobbySchemaRegistrar {
                      .orElse(null);
     }
 
-    /**
-     * Types deserialized through a static {@link JsonCreator} factory (e.g. sealed interfaces dispatching on an
-     * action) have no fields to derive a schema from, so the schema is built from the factory parameters instead.
-     */
+    /// Types deserialized through a static [JsonCreator] factory (e.g. sealed interfaces dispatching on an
+    /// action) have no fields to derive a schema from, so the schema is built from the factory parameters instead.
     private static @Nullable CustomDefinition createJsonCreatorDefinition(ResolvedType javaType,
                                                                           SchemaGenerationContext context) {
         Class<?> erasedType = javaType.getErasedType();
@@ -259,10 +253,8 @@ public class LobbySchemaRegistrar {
         return new CustomDefinition(definition);
     }
 
-    /**
-     * Mirrors Jackson: a single-argument creator is delegating (the whole JSON value is passed to it) unless the mode
-     * says otherwise or its parameter is named through {@link JsonProperty}.
-     */
+    /// Mirrors Jackson: a single-argument creator is delegating (the whole JSON value is passed to it) unless the mode
+    /// says otherwise or its parameter is named through [JsonProperty].
     private static boolean isDelegatingCreator(Method creator) {
         JsonCreator.Mode mode = creator.getAnnotation(JsonCreator.class).mode();
         if (mode == JsonCreator.Mode.DELEGATING) {

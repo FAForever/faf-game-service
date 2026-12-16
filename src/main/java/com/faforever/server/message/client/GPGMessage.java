@@ -226,10 +226,8 @@ public sealed interface GPGMessage {
             String iceMessage
     ) implements Client, Server {}
 
-    /**
-     * End-of-game army statistics, sent once by every client that is not watching a replay. The single arg is a JSON
-     * document: lua/sim/score.lua's ArmyScore table at game over, encoded by lua/system/dkson.lua.
-     */
+    /// End-of-game army statistics, sent once by every client that is not watching a replay. The single arg is a JSON
+    /// document: lua/sim/score.lua's ArmyScore table at game over, encoded by lua/system/dkson.lua.
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record JsonStats(
             @JsonDeserialize(using = EmbeddedJsonDeserializer.class)

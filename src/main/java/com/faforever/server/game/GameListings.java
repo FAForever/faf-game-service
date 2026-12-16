@@ -22,18 +22,14 @@ import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 
-/**
- * Builds how a game is listed to players in the lobby, and who it is listed to.
- */
+/// Builds how a game is listed to players in the lobby, and who it is listed to.
 final class GameListings {
 
     private GameListings() {}
 
-    /**
-     * Creates the lobby listing of a game.
-     *
-     * @param connectedPlayer looks up a player of the game by id, returning null if they are not connected to it
-     */
+    /// Creates the lobby listing of a game.
+    ///
+    /// @param connectedPlayer looks up a player of the game by id, returning null if they are not connected to it
     static GameInfo createGameInfo(int gameId, GameDetails details, GameHandler.State state, GameSettings settings,
                                    IntFunction<@Nullable GamePlayer> connectedPlayer, @Nullable Instant hostedAt,
                                    @Nullable Instant launchedAt) {
@@ -78,12 +74,10 @@ final class GameListings {
                             ratingRange.max(), ratingRange.enforce(), teams, teamIds);
     }
 
-    /**
-     * Creates the filter of who a hosted game is listed to. Players in the game always see it; anyone else must be
-     * allowed by its visibility and within its rating range.
-     *
-     * @param isInGame whether the player with the given id is part of the game; called without the game lock
-     */
+    /// Creates the filter of who a hosted game is listed to. Players in the game always see it; anyone else must be
+    /// allowed by its visibility and within its rating range.
+    ///
+    /// @param isInGame whether the player with the given id is part of the game; called without the game lock
     static PlayerGameFilter createFilter(GameDetails details, IntPredicate isInGame) {
         Visibility visibility = details.visibility();
         RatingRange ratingRange = details.ratingRange();

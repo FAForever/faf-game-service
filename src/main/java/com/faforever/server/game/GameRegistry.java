@@ -29,9 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
-/**
- * Owns the active {@link GameHandler}s and assigns their game ids.
- */
+/// Owns the active [GameHandler]s and assigns their game ids.
 @Slf4j
 @ApplicationScoped
 @RunOnVirtualThread
@@ -46,9 +44,7 @@ class GameRegistry {
     private final Map<Integer, GameHandler> games = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
 
-    /**
-     * The setup of the game {@link #create} is creating, bound only while it creates the game's handler.
-     */
+    /// The setup of the game [#create] is creating, bound only while it creates the game's handler.
     private static final ScopedValue<GameSetup> GAME_SETUP = ScopedValue.newInstance();
 
     GameRegistry(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
@@ -72,10 +68,8 @@ class GameRegistry {
         return gameHandler;
     }
 
-    /**
-     * Produces the setup of the game being created, which the {@code @Dependent} {@link GameHandler} and the beans
-     * created with it are injected with. Fails if injected anywhere outside {@link #create}.
-     */
+    /// Produces the setup of the game being created, which the `@Dependent` [GameHandler] and the beans
+    /// created with it are injected with. Fails if injected anywhere outside [#create].
     @Produces
     @Dependent
     static GameSetup gameSetup() {

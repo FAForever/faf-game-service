@@ -21,16 +21,14 @@ import java.lang.reflect.Modifier;
 @Slf4j
 public class GPGMessageDeserializer extends ValueDeserializer<GPGMessage.Client> {
 
-    /**
-     * GPGNet args are positional, so a message must have exactly as many args as its type has components. Jackson
-     * cannot enforce this for us: it silently skips extra array elements for POJOs-as-arrays with a property-based
-     * creator regardless of {@link DeserializationFeature#FAIL_ON_UNKNOWN_PROPERTIES}, and
-     * {@link DeserializationFeature#FAIL_ON_MISSING_CREATOR_PROPERTIES} would also apply to (and break) optional fields
-     * of other messages.
-     * <p>
-     * The count is the record's component count, or for a type built by a single-arg {@link JsonCreator} from a
-     * record (GameMods), that record's. -1 means unknown and skips the check.
-     */
+    /// GPGNet args are positional, so a message must have exactly as many args as its type has components. Jackson
+    /// cannot enforce this for us: it silently skips extra array elements for POJOs-as-arrays with a property-based
+    /// creator regardless of [DeserializationFeature#FAIL_ON_UNKNOWN_PROPERTIES], and
+    /// [DeserializationFeature#FAIL_ON_MISSING_CREATOR_PROPERTIES] would also apply to (and break) optional fields
+    /// of other messages.
+    ///
+    /// The count is the record's component count, or for a type built by a single-arg [JsonCreator] from a
+    /// record (GameMods), that record's. -1 means unknown and skips the check.
     private static final ClassValue<Integer> ARG_COUNTS = new ClassValue<>() {
         @Override
         protected Integer computeValue(Class<?> type) {

@@ -1,4 +1,4 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.game.dto.setting;
 
 public sealed interface SimMod {
 

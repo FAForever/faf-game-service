@@ -1,4 +1,4 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.game.dto.setting;
 
 import org.jspecify.annotations.Nullable;
 

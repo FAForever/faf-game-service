@@ -2,18 +2,17 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
-import com.faforever.server.game.dto.FAFMap;
-import com.faforever.server.game.dto.GameLaunchStats;
-import com.faforever.server.game.dto.GamePlayerStats;
-import com.faforever.server.game.dto.SimMod;
-import com.faforever.server.game.dto.SlotHolder;
+import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.SimMod;
+import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import jakarta.enterprise.context.Dependent;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.file.Path;
@@ -29,8 +28,7 @@ import java.util.stream.IntStream;
 
 @Slf4j
 @Dependent
-@RequiredArgsConstructor
-class GameSettingsHandler {
+class GameSettings {
 
     public static final int FFA_TEAM = 1;
 
@@ -40,9 +38,9 @@ class GameSettingsHandler {
     private final Map<SlotHolder.Occupied, SlotProperties> slotHolderProperties = new ConcurrentHashMap<>();
 
     @Getter
-    private String gameTitle = "";
+    private String gameTitle;
     @Getter
-    private String mapFolderName = "";
+    private String mapFolderName;
     private GameOption.AIReplacement.Value aiReplacement = new GameOption.Unknown("");
     private GameOption.RestrictedCategories.Value restrictionsEnabled = new GameOption.Unknown("");
     private GameOption.CheatsEnabled.Value cheatsEnabled = new GameOption.Unknown("");
@@ -55,9 +53,14 @@ class GameSettingsHandler {
     private GameOption.Victory.Value victory = new GameOption.Unknown("");
     private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
-    private FAFMap map = FAFMap.Unknown.INSTANCE;
 
-    void handleGameSetup(GPGMessage.Client.GameSetting gameSetting) {
+    GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
+        this.gameSettingsHandlerRepository = gameSettingsHandlerRepository;
+        this.gameTitle = gameSetup.title();
+        this.mapFolderName = gameSetup.mapName();
+    }
+
+    void processGameSetting(GPGMessage.Client.GameSetting gameSetting) {
         switch (gameSetting) {
             case GPGMessage.AIOption aiOption -> handleAIOption(aiOption);
             case GPGMessage.PlayerOption playerOption -> handlePlayerOption(playerOption);
@@ -80,7 +83,7 @@ class GameSettingsHandler {
             case GameOption.RestrictedCategories(GameOption.RestrictedCategories.Value value) ->
                     restrictionsEnabled = value;
             case GameOption.AIReplacement(GameOption.AIReplacement.Value value) -> aiReplacement = value;
-            case GameOption.ScenarioFile(Path value) -> setMapName(value.getName(1).toString());
+            case GameOption.ScenarioFile(Path value) -> mapFolderName = value.getName(1).toString();
             case GameOption.FogOfWar(GameOption.FogOfWar.Value value) -> fogOfWar = value;
             case GameOption.GameSpeed(GameOption.GameSpeed.Value value) -> gameSpeed = value;
             case GameOption.NoRushOption(GameOption.NoRushOption.Value value) -> noRush = value;
@@ -150,6 +153,10 @@ class GameSettingsHandler {
     void removePlayer(int playerId) {
         SlotHolder.Player slotHolder = new SlotHolder.Player(playerId);
         SlotProperties removedSlotProperties = slotHolderProperties.remove(slotHolder);
+        if (removedSlotProperties == null) {
+            LOG.warn("Removed player with no slot properties");
+            return;
+        }
         slotHolderMap.replace(removedSlotProperties.getSlot(), slotHolder, SlotHolder.Empty.INSTANCE);
     }
 
@@ -163,14 +170,6 @@ class GameSettingsHandler {
         return map;
     }
 
-    void setMapName(String mapName) {
-        mapFolderName = mapName;
-    }
-
-    void setTitle(String gameTitle) {
-        this.gameTitle = gameTitle;
-    }
-
     int getNumSlots() {
         return slotHolderMap.size();
     }
@@ -180,8 +179,8 @@ class GameSettingsHandler {
     }
 
     GameLaunchStats createGameStats() {
-        map = gameSettingsHandlerRepository.findMap(mapFolderName);
-        GameValidity validity = computePrelaunchValidity();
+        FAFMap map = gameSettingsHandlerRepository.findMap(mapFolderName);
+        GameValidity validity = computePrelaunchValidity(map);
         GameVictory victory = switch (this.victory) {
             case GameOption.Victory.Known.DEMORALIZATION -> GameVictory.DEMORALIZATION;
             case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
@@ -194,29 +193,30 @@ class GameSettingsHandler {
             }
         };
 
-        Set<GamePlayerStats> gamePlayerStats = new HashSet<>();
-
-        slotHolderMap.values()
-                     .stream()
-                     .filter(SlotHolder.Occupied.class::isInstance)
-                     .map(SlotHolder.Occupied.class::cast)
-                     .map(slotHolder -> {
-                         SlotProperties slotProperties = slotHolderProperties.get(slotHolder);
-                         if (slotProperties == null) {
-                             return null;
-                         }
-                         return new GamePlayerStats(slotHolder, slotProperties.getFactionIndex(),
-                                                    slotProperties.getColorIndex(), slotProperties.getTeamIndex(),
-                                                    slotProperties.getArmy(),
-                                                    slotProperties.getSlot());
-                     })
-                     .filter(Objects::nonNull)
-                     .forEach(gamePlayerStats::add);
-
-        return new GameLaunchStats(gameTitle, map, validity, victory, gamePlayerStats);
+        return new GameLaunchStats(gameTitle, map, validity, victory, getGamePlayerStats());
     }
 
-    private GameValidity computePrelaunchValidity() {
+    Set<GamePlayerStats> getGamePlayerStats() {
+        return slotHolderMap.values()
+                            .stream()
+                            .filter(SlotHolder.Occupied.class::isInstance)
+                            .map(SlotHolder.Occupied.class::cast)
+                            .map(slotHolder -> {
+                                SlotProperties slotProperties = slotHolderProperties.get(slotHolder);
+                                if (slotProperties == null) {
+                                    return null;
+                                }
+                                return new GamePlayerStats(slotHolder, slotProperties.getFactionIndex(),
+                                                           slotProperties.getColorIndex(),
+                                                           slotProperties.getTeamIndex(),
+                                                           slotProperties.getArmy(),
+                                                           slotProperties.getSlot());
+                            })
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toSet());
+    }
+
+    private GameValidity computePrelaunchValidity(FAFMap map) {
         if (!simMods.stream().allMatch(SimMod::ranked)) {
             return GameValidity.BAD_MOD;
         }

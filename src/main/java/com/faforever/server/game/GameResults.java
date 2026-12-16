@@ -1,10 +1,9 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
-import com.faforever.server.game.dto.GameFinishStats;
-import com.faforever.server.game.dto.GameLaunchStats;
-import com.faforever.server.game.dto.GamePlayerStats;
-import com.faforever.server.game.dto.TeamResult;
+import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
+import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.dto.ResultDetails;
 import lombok.RequiredArgsConstructor;
@@ -22,7 +21,7 @@ import java.util.stream.Gatherer;
 
 @Slf4j
 @RequiredArgsConstructor
-class GameResultsHandler {
+class GameResults {
 
     static final int MAX_DESYNCS = 20;
 
@@ -34,7 +33,7 @@ class GameResultsHandler {
      */
     private static final Gatherer<GamePlayerStats, HashMap<Integer, Collection<GamePlayerStats>>, Collection<GamePlayerStats>> BY_TEAM = Gatherer.ofSequential(
             HashMap::new, Gatherer.Integrator.ofGreedy((nonFfaTeams, stats, downstream) -> {
-                if (stats.teamIndex() == GameSettingsHandler.FFA_TEAM) {
+                if (stats.teamIndex() == GameSettings.FFA_TEAM) {
                     return downstream.push(Set.of(stats));
                 }
                 nonFfaTeams.computeIfAbsent(stats.teamIndex(), _ -> new HashSet<>()).add(stats);
@@ -42,6 +41,14 @@ class GameResultsHandler {
             }), (teams, downstream) -> teams.values().forEach(downstream::push));
 
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
+    private long desyncs;
+
+    /**
+     * Records that a player reported the game desynced, which invalidates the game past {@link #MAX_DESYNCS}.
+     */
+    void recordDesync() {
+        desyncs++;
+    }
 
     void handleGameResults(int playerId, GPGMessage.GameResult gameResult) {
         LOG.info("Player {} reported {} for army {}", playerId, gameResult.result(), gameResult.army());
@@ -54,19 +61,19 @@ class GameResultsHandler {
     }
 
     /**
-     * Computes each team's result from the reported results and the validity of the finished game. The game keeps the
-     * validity it launched with unless it had too many desyncs or the team results do not agree on a single outcome.
+     * Computes each team's result from the reported results and the validity of the finished game. The game is valid
+     * unless it had more than {@link #MAX_DESYNCS} desyncs or the team results do not agree on a single outcome.
      */
-    GameFinishStats computeFinishStats(GameLaunchStats launchStats, long desyncs) {
-        Set<TeamResult> teamResults = launchStats.playerStats()
-                                                 .stream()
-                                                 .gather(BY_TEAM)
-                                                 .map(this::computeTeamResult)
-                                                 .collect(Collectors.toSet());
-        return new GameFinishStats(computeValidity(launchStats.validity(), desyncs, teamResults), teamResults);
+    GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
+        Set<TeamResult> teamResults = gamePlayerStats
+                .stream()
+                .gather(BY_TEAM)
+                .map(this::computeTeamResult)
+                .collect(Collectors.toSet());
+        return new GameFinishStats(computeValidity(desyncs, teamResults), teamResults);
     }
 
-    private static GameValidity computeValidity(GameValidity launchValidity, long desyncs,
+    private static GameValidity computeValidity(long desyncs,
                                                 Set<TeamResult> teamResults) {
         Map<TeamResult.Outcome, Set<TeamResult>> teamsByOutcome = teamResults.stream()
                                                                              .collect(Collectors.groupingBy(
@@ -86,7 +93,7 @@ class GameResultsHandler {
             LOG.warn("Not all teams declare draw");
             return GameValidity.UNKNOWN_RESULT;
         }
-        return launchValidity;
+        return GameValidity.VALID;
     }
 
     private TeamResult computeTeamResult(Collection<GamePlayerStats> members) {

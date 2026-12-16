@@ -1,21 +1,30 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameDetails;
-import com.faforever.server.player.GameInfoWithFilter;
+import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.message.client.GameMessage;
+import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.MultiGauge;
 import io.micrometer.core.instrument.Tags;
 import io.quarkus.scheduler.Scheduled;
+import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
+import jakarta.enterprise.inject.Produces;
+import jakarta.interceptor.Interceptor;
 import lombok.extern.slf4j.Slf4j;
+import org.eclipse.microprofile.reactive.messaging.Channel;
+import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -25,7 +34,10 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @ApplicationScoped
-public class GameRegistry {
+@RunOnVirtualThread
+class GameRegistry {
+
+    private final Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter;
 
     private final GameRegistryRepository gameRegistryRepository;
     private final Instance<GameHandler> gameHandlerInstance;
@@ -34,8 +46,15 @@ public class GameRegistry {
     private final Map<Integer, GameHandler> games = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
 
-    GameRegistry(GameRegistryRepository gameRegistryRepository, Instance<GameHandler> gameHandlerInstance,
+    /**
+     * The setup of the game {@link #create} is creating, bound only while it creates the game's handler.
+     */
+    private static final ScopedValue<GameSetup> GAME_SETUP = ScopedValue.newInstance();
+
+    GameRegistry(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
+                 GameRegistryRepository gameRegistryRepository, Instance<GameHandler> gameHandlerInstance,
                  MeterRegistry meterRegistry) {
+        this.outboundEmitter = outboundEmitter;
         this.gameRegistryRepository = gameRegistryRepository;
         this.gameHandlerInstance = gameHandlerInstance;
         this.gameMultiGauge = MultiGauge.builder("faf.games.active").register(meterRegistry);
@@ -47,11 +66,21 @@ public class GameRegistry {
     }
 
     GameHandler create(String title, String mapName, GameDetails gameDetails) {
-        int gameId = gameCounter.incrementAndGet();
-        GameHandler gameHandler = gameHandlerInstance.get();
-        gameHandler.initializeDetails(gameId, title, mapName, gameDetails);
-        games.put(gameId, gameHandler);
+        GameSetup gameSetup = new GameSetup(gameCounter.incrementAndGet(), title, mapName, gameDetails);
+        GameHandler gameHandler = ScopedValue.where(GAME_SETUP, gameSetup).call(gameHandlerInstance::get);
+        games.put(gameSetup.gameId(), gameHandler);
         return gameHandler;
+    }
+
+    /**
+     * Produces the setup of the game being created, which the {@code @Dependent} {@link GameHandler} and the beans
+     * created with it are injected with. Fails if injected anywhere outside {@link #create}.
+     */
+    @Produces
+    @Dependent
+    static GameSetup gameSetup() {
+        return GAME_SETUP.orElseThrow(
+                () -> new IllegalStateException("GameSetup can only be injected while a game is being created"));
     }
 
     @Nullable GameHandler get(int gameId) {
@@ -62,21 +91,27 @@ public class GameRegistry {
         return games.containsKey(gameId);
     }
 
-    void remove(GameHandler gameHandler) {
-        if (!games.remove(gameHandler.getGameId(), gameHandler)) {
+    @SuppressWarnings("unused")
+    void onGameClosed(@Observes @Priority(Interceptor.Priority.PLATFORM_BEFORE) GameLifecycleEvent.Closed event) {
+        GameHandler removed = games.remove(event.gameId());
+        if (removed == null) {
             LOG.warn("Game handler not associated with game id in game registry");
             return;
         }
-
-        gameHandlerInstance.destroy(gameHandler);
+        gameHandlerInstance.destroy(removed);
     }
 
-    public Collection<GameInfoWithFilter> getActiveGames() {
-        return games.values()
-                    .stream()
-                    .map(GameHandler::createGameInfo)
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.toSet());
+    @SuppressWarnings("unused")
+    void onPlayerNewSession(@Observes PlayerSessionLifecycleEvent.New event) {
+        GameMessage.GameInfoList visibleGames = games.values()
+                                                     .stream()
+                                                     .filter(gameHandler -> gameHandler.isVisibleToPlayer(
+                                                             event.playerId(), leaderboard -> event.initialRatings()
+                                                                                                   .get(leaderboard.id())))
+                                                     .map(GameHandler::getGameInfo)
+                                                     .collect(Collectors.collectingAndThen(Collectors.toSet(),
+                                                                                           GameMessage.GameInfoList::new));
+        outboundEmitter.send(OutboundGameMessage.forSession(event.sessionId(), visibleGames));
     }
 
     @Scheduled(every = "15s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,

@@ -9,11 +9,15 @@ import org.jspecify.annotations.Nullable;
 public class PlayerSessionStateResolver implements ValueResolver {
     @Override
     public String resolve(@Nullable Object parameter) {
-        return switch (parameter) {
-            case PlayerSessionState(_, _, _, PlayerSessionState.State.New _) -> "new";
-            case PlayerSessionState(_, _, _, PlayerSessionState.State.Existing _) -> "existing";
-            case PlayerSessionState(_, _, _, PlayerSessionState.State.Gone _) -> "gone";
-            case null, default -> "";
+        if (!(parameter instanceof PlayerSessionState playerSessionState)) {
+            return "";
+        }
+
+
+        return switch (playerSessionState.state()) {
+            case PlayerSessionState.State.New _ -> "new";
+            case PlayerSessionState.State.Existing _ -> "existing";
+            case PlayerSessionState.State.Gone _ -> "gone";
         };
     }
 }

@@ -1,8 +1,8 @@
 package com.faforever.server.player;
 
-import com.faforever.server.game.GameRegistry;
 import com.faforever.server.game.PlayerGameStateRegistry;
 import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameStatus;
@@ -12,11 +12,14 @@ import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.message.service.PlayerSessionState;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
+import com.faforever.server.player.event.PlayerEvent;
+import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.arc.ClientProxy;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
@@ -71,15 +74,15 @@ class PlayerRegistryTest {
     PlayerRegistry playerRegistry;
 
     @InjectMock
-    private GameRegistry gameRegistry;
-    @InjectMock
     private PlayerGameStateRegistry playerGameStates;
     @InjectMock
     private PlayerTrackerRepository playerTrackerRepository;
     @InjectMock
+    private Event<PlayerEvent> playerEventSignal;
+    @InjectMock
     private Emitter<Map<String, String>> playerConnectionsRequestEmitter;
     @InjectMock
-    private Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
+    private Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter;
 
     private static GameInfo createGameInfo(int uid) {
         return createGameInfo(uid, "Game " + uid);
@@ -104,9 +107,6 @@ class PlayerRegistryTest {
         void testRegisterSession() {
             Player player = new Player(PLAYER_ID, PLAYER_NAME);
             when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
-            GameInfo gameInfo = createGameInfo(1);
-            when(gameRegistry.getActiveGames()).thenReturn(
-                    Set.of(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL)));
 
             Duration secondsToExpiry = Duration.ofSeconds(1);
             playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
@@ -119,8 +119,10 @@ class PlayerRegistryTest {
                          sessionDetails.getExpirationTime());
             assertEquals(PLAYER_ID, sessionDetails.getPlayerId());
             assertTrue(player.hasSession(SESSION_ID));
-            verify(outboundEmitter).send(
-                    OutboundGameMessage.forSession(SESSION_ID, new GameMessage.GameInfoList(Set.of(gameInfo))));
+            verify(playerEventSignal).fire(
+                    new PlayerSessionLifecycleEvent.New(PLAYER_ID, SESSION_ID, player.getLeaderboardRatings()));
+            // The game list for a new session is sent by GameRegistry, which observes the event
+            verifyNoInteractions(outboundEmitter);
         }
 
         @Test
@@ -140,7 +142,7 @@ class PlayerRegistryTest {
 
         @Test
         void testSendDirtyGamesSelectiveGameNoPlayers() {
-            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(1), (_, _) -> true));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(createGameInfo(1), (_, _) -> true));
 
             playerRegistry.sendDirtyGames();
 
@@ -194,7 +196,7 @@ class PlayerRegistryTest {
 
             assertFalse(player.hasSession(SESSION_ID));
             assertFalse(playerRegistry.getSessionMap().containsKey(SESSION_ID));
-            verify(playerGameStates).onSessionGone(SESSION_ID, PLAYER_ID);
+            verify(playerEventSignal).fire(new PlayerSessionLifecycleEvent.Gone(PLAYER_ID, SESSION_ID));
         }
 
         @Test
@@ -204,7 +206,7 @@ class PlayerRegistryTest {
 
             assertTrue(playerRegistry.getSessionMap().containsKey(SESSION_ID));
             assertTrue(player.hasSession(SESSION_ID));
-            verify(playerGameStates, never()).onSessionGone(SESSION_ID, PLAYER_ID);
+            verify(playerEventSignal, never()).fire(new PlayerSessionLifecycleEvent.Gone(PLAYER_ID, SESSION_ID));
         }
 
         @Test
@@ -238,8 +240,8 @@ class PlayerRegistryTest {
             assertEquals(PLAYER_ID, newSessionDetailsAfter.getPlayerId());
             assertTrue(player.hasSession(newSessionId));
             assertFalse(player.hasSession(SESSION_ID));
-            verify(playerGameStates).onSessionGone(SESSION_ID, PLAYER_ID);
-            verify(playerGameStates, never()).onSessionGone(newSessionId, PLAYER_ID);
+            verify(playerEventSignal).fire(new PlayerSessionLifecycleEvent.Gone(PLAYER_ID, SESSION_ID));
+            verify(playerEventSignal, never()).fire(new PlayerSessionLifecycleEvent.Gone(PLAYER_ID, newSessionId));
         }
 
         @Test
@@ -253,14 +255,14 @@ class PlayerRegistryTest {
 
             playerRegistry.updatePlayerLeaderboardRatings();
 
-            assertEquals(Optional.of(new LeaderboardRating(LEADERBOARD.id(), mean, deviation)), player.getRating(LEADERBOARD));
+            assertEquals(new LeaderboardRating(LEADERBOARD.id(), mean, deviation), player.getRating(LEADERBOARD));
         }
 
         @Test
         void testUpdateLeaderboardsNoUpdates() {
             playerRegistry.updatePlayerLeaderboardRatings();
 
-            assertEquals(Optional.of(LEADERBOARD_RATING), player.getRating(LEADERBOARD));
+            assertEquals(LEADERBOARD_RATING, player.getRating(LEADERBOARD));
         }
 
         @Test
@@ -293,7 +295,7 @@ class PlayerRegistryTest {
         @Test
         void testSendDirtyGamesVisibleToAll() {
             GameInfo gameInfo = createGameInfo(1);
-            playerRegistry.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
 
             playerRegistry.sendDirtyGames();
 
@@ -304,7 +306,7 @@ class PlayerRegistryTest {
 
         @Test
         void testSendDirtyGamesVisibleToNone() {
-            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_NONE));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_NONE));
 
             playerRegistry.sendDirtyGames();
 
@@ -315,7 +317,7 @@ class PlayerRegistryTest {
         @Test
         void testSendDirtyGamesSelectiveVisible() {
             GameInfo gameInfo = createGameInfo(1);
-            playerRegistry.stageUpdate(new GameInfoWithFilter(gameInfo, (playerId, _) -> playerId == PLAYER_ID));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(gameInfo, (playerId, _) -> playerId == PLAYER_ID));
 
             playerRegistry.sendDirtyGames();
 
@@ -327,8 +329,8 @@ class PlayerRegistryTest {
 
         @Test
         void testSendDirtyGamesSelectiveNotVisible() {
-            playerRegistry.stageUpdate(
-                    new GameInfoWithFilter(createGameInfo(1), (playerId, _) -> playerId != PLAYER_ID));
+            playerRegistry.onGameUpdate(
+                    new GameUpdateEvent(createGameInfo(1), (playerId, _) -> playerId != PLAYER_ID));
 
             playerRegistry.sendDirtyGames();
 
@@ -340,10 +342,14 @@ class PlayerRegistryTest {
         void testSendDirtyGamesSelectiveUsesPlayerRating() {
             GameInfo visibleGame = createGameInfo(1);
             GameInfo hiddenGame = createGameInfo(2);
-            playerRegistry.stageUpdate(new GameInfoWithFilter(visibleGame, (_, ratingFunction) -> ratingFunction.apply(
-                    LEADERBOARD).map(rating -> rating.mean() >= LEADERBOARD_MEAN).orElse(false)));
-            playerRegistry.stageUpdate(new GameInfoWithFilter(hiddenGame, (_, ratingFunction) -> ratingFunction.apply(
-                    LEADERBOARD).map(rating -> rating.mean() > LEADERBOARD_MEAN).orElse(false)));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(visibleGame, (_, ratingFunction) -> {
+                LeaderboardRating rating = ratingFunction.apply(LEADERBOARD);
+                return rating != null && rating.mean() >= LEADERBOARD_MEAN;
+            }));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(hiddenGame, (_, ratingFunction) -> {
+                LeaderboardRating rating = ratingFunction.apply(LEADERBOARD);
+                return rating != null && rating.mean() > LEADERBOARD_MEAN;
+            }));
 
             playerRegistry.sendDirtyGames();
 
@@ -356,9 +362,9 @@ class PlayerRegistryTest {
         void testSendDirtyGamesMixedFilters() {
             GameInfo publicGame = createGameInfo(1);
             GameInfo selectiveGame = createGameInfo(2);
-            playerRegistry.stageUpdate(new GameInfoWithFilter(publicGame, PlayerGameFilter.VISIBLE_TO_ALL));
-            playerRegistry.stageUpdate(new GameInfoWithFilter(selectiveGame, (playerId, _) -> playerId == PLAYER_ID));
-            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(3), PlayerGameFilter.VISIBLE_TO_NONE));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(publicGame, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(selectiveGame, (playerId, _) -> playerId == PLAYER_ID));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(createGameInfo(3), PlayerGameFilter.VISIBLE_TO_NONE));
 
             playerRegistry.sendDirtyGames();
 
@@ -372,8 +378,8 @@ class PlayerRegistryTest {
         @Test
         void testSendDirtyGamesOnlyLatestUpdateSent() {
             GameInfo latestGame = createGameInfo(1, "Updated");
-            playerRegistry.stageUpdate(new GameInfoWithFilter(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_ALL));
-            playerRegistry.stageUpdate(new GameInfoWithFilter(latestGame, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(createGameInfo(1), PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(latestGame, PlayerGameFilter.VISIBLE_TO_ALL));
 
             playerRegistry.sendDirtyGames();
 
@@ -384,7 +390,7 @@ class PlayerRegistryTest {
         @Test
         void testSendDirtyGamesClearsSentGames() {
             GameInfo gameInfo = createGameInfo(1);
-            playerRegistry.stageUpdate(new GameInfoWithFilter(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
+            playerRegistry.onGameUpdate(new GameUpdateEvent(gameInfo, PlayerGameFilter.VISIBLE_TO_ALL));
 
             playerRegistry.sendDirtyGames();
             playerRegistry.sendDirtyGames();

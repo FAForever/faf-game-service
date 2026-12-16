@@ -2,9 +2,12 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.FeaturedModEntity;
 import com.faforever.server.domain.FriendOrFoeEntity;
+import com.faforever.server.domain.LeaderboardRatingEntity;
 import com.faforever.server.domain._FeaturedModEntity;
 import com.faforever.server.domain._FriendOrFoeEntity;
+import com.faforever.server.domain._LeaderboardRatingEntity;
 import com.faforever.server.game.dto.FeaturedMod;
+import com.faforever.server.player.dto.LeaderboardRating;
 import io.quarkus.cache.CacheResult;
 import jakarta.data.repository.By;
 import jakarta.data.repository.Find;
@@ -14,10 +17,18 @@ import jakarta.transaction.Transactional;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 @Transactional
 interface GameMessageHandlerRepository {
+
+    @Find(LeaderboardRatingEntity.class)
+    @Select("leaderboardId")
+    @Select("mean")
+    @Select("deviation")
+    Optional<LeaderboardRating> loadPlayerRating(@By(_LeaderboardRatingEntity.PLAYER_ID) int playerId,
+                                                 @By(_LeaderboardRatingEntity.LEADERBOARD_ID) int leaderboardId);
 
     @Find(FeaturedModEntity.class)
     @Select("id")

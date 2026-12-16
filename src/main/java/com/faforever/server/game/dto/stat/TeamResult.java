@@ -1,4 +1,6 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.game.dto.stat;
+
+import com.faforever.server.game.dto.setting.SlotHolder;
 
 import java.util.Map;
 import java.util.Set;

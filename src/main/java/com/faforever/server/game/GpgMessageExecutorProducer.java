@@ -34,6 +34,6 @@ class GpgMessageExecutorProducer {
     }
 
     void shutdownGpgMessageExecutor(@Disposes @GpgMessageExecutor ExecutorService executorService) {
-        executorService.shutdownNow();
+        executorService.shutdown();
     }
 }

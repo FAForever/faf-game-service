@@ -1,18 +1,19 @@
 package com.faforever.server.game;
 
-import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
-import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.Visibility;
+import com.faforever.server.game.dto.setting.RatingRange;
+import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.PlayerLockRequest;
 import com.faforever.server.message.service.PlayerLockResponse;
 import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.message.service.ServiceGameResponse;
+import io.micrometer.core.annotation.Counted;
 import io.micrometer.core.annotation.Timed;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata;
@@ -79,11 +80,12 @@ class ServiceGameRequestHandler {
      */
     @Incoming("game-launch-request")
     @Outgoing("game-launch-response")
-    @Timed(value = "faf.game.launch.handle", histogram = true)
+    @Timed(value = "faf.game.launch", histogram = true)
+    @Counted(value = "faf.games.action", extraTags = {"type", "service-launch"})
     Message<ServiceGameResponse> handleServiceLaunchRequest(Message<ServiceGameRequest> message) {
         ServiceGameRequest request = message.getPayload();
         GameType.ServiceControlled gameType = request.gameType();
-        LaunchId launchId = new LaunchId.Service(request.requestId());
+        StartId startId = new StartId.Service(request.requestId());
         Set<Integer> playerIds = request.playerLaunchParameters()
                                         .stream()
                                         .map(ServiceGameRequest.LaunchParameters::playerId)
@@ -91,10 +93,10 @@ class ServiceGameRequestHandler {
 
         ServiceGame serviceGame = prepareServiceGame(request, playerIds);
         if (serviceGame == null ||
-            !playerIds.stream().allMatch(playerId -> playerGameStates.tryPrepareLaunch(playerId, gameType, launchId))) {
+            !playerIds.stream().allMatch(playerId -> playerGameStates.tryPrepareStart(playerId, gameType, startId))) {
             playerIds.forEach(playerId -> {
                 playerGameStates.releaseLock(playerId, gameType);
-                playerGameStates.cancelLaunch(playerId, launchId);
+                playerGameStates.cancelStart(playerId, startId);
             });
             return message.withPayload(new ServiceGameResponse(request.requestId(),
                                                                new ServiceGameResponse.State.Rejected()))
@@ -105,7 +107,7 @@ class ServiceGameRequestHandler {
                                                       serviceGame.gameDetails());
         Runnable abortLaunch = () -> {
             gameHandler.closeGame();
-            playerIds.forEach(playerId -> playerGameStates.cancelLaunch(playerId, launchId));
+            playerIds.forEach(playerId -> playerGameStates.cancelStart(playerId, startId));
         };
 
         return message.withPayload(new ServiceGameResponse(request.requestId(),
@@ -115,7 +117,7 @@ class ServiceGameRequestHandler {
                           if (!serviceGame.launchDetails()
                                           .stream()
                                           .allMatch(
-                                                  details -> playerGameStates.launch(gameHandler, details, launchId))) {
+                                                  details -> playerGameStates.start(gameHandler, details, startId))) {
                               abortLaunch.run();
                           }
                           return message.ack();

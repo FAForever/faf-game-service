@@ -5,10 +5,10 @@ import com.faforever.server.player.dto.LeaderboardRating;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -51,7 +51,11 @@ class Player {
         return sessionIds.contains(sessionId);
     }
 
-    Optional<LeaderboardRating> getRating(Leaderboard leaderboard) {
-        return Optional.ofNullable(leaderboardRatings.get(leaderboard.id()));
+    @Nullable LeaderboardRating getRating(Leaderboard leaderboard) {
+        return leaderboardRatings.get(leaderboard.id());
+    }
+
+    Map<Integer, LeaderboardRating> getLeaderboardRatings() {
+        return Map.copyOf(leaderboardRatings);
     }
 }

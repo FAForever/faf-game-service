@@ -2,18 +2,23 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
-import com.faforever.server.game.dto.FAFMap;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
-import com.faforever.server.game.dto.GameLaunchStats;
 import com.faforever.server.game.dto.GamePlayer;
-import com.faforever.server.game.dto.GamePlayerStats;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
-import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.SlotHolder;
-import com.faforever.server.game.dto.TeamResult;
-import com.faforever.server.game.dto.Visibility;
+import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.RatingRange;
+import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
+import com.faforever.server.game.dto.stat.TeamResult;
+import com.faforever.server.game.event.GameEvent;
+import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.game.event.GamePlayerEvent;
+import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.GameOption;
@@ -24,20 +29,18 @@ import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.LobbyMode;
 import com.faforever.server.message.client.dto.ResultDetails;
-import com.faforever.server.message.service.GameLaunchResult;
-import com.faforever.server.message.service.GameResultsCreate;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
-import com.faforever.server.player.GameInfoWithFilter;
-import com.faforever.server.player.PlayerRegistry;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.core.instrument.LongTaskTimer;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -54,24 +57,20 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Function;
 
-import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -103,50 +102,58 @@ class GameHandlerTest {
     private static final GameType.ServiceControlled MATCHMAKER = new GameType.ServiceControlled("matchmaker");
     private static final RatingRange NO_RATING_RANGE = new RatingRange(false, null, null);
     private static final Duration PLAYER_TIMEOUT = Duration.ofMinutes(2);
+    private static final Duration DISCONNECT_GRACE_PERIOD = Duration.ofMinutes(5);
 
     private static final SlotHolder.Player HOST_HOLDER = new SlotHolder.Player(HOST.id());
     private static final SlotHolder.Player PLAYER_HOLDER = new SlotHolder.Player(PLAYER.id());
+    private static final Set<GamePlayerStats> PLAYER_STATS = Set.of(
+            new GamePlayerStats(HOST_HOLDER, 1, HOST_ARMY, TEAM_1, HOST_ARMY, 1),
+            new GamePlayerStats(PLAYER_HOLDER, 1, PLAYER_ARMY, TEAM_2, PLAYER_ARMY, 2));
+    private static final GameLaunchStats LAUNCH_STATS = new GameLaunchStats(TITLE, new FAFMap.Vault(1, true),
+                                                                            GameValidity.VALID,
+                                                                            GameVictory.DEMORALIZATION, PLAYER_STATS);
 
     private static final ResultDetails.Outcome VICTORY = ResultDetails.Outcome.Known.VICTORY;
     private static final ResultDetails.Outcome DEFEAT = ResultDetails.Outcome.Known.DEFEAT;
 
+    /**
+     * The setup the next handler is created with, read by {@link ExecutorProducer#gameSetup()}.
+     */
+    private static @Nullable GameSetup gameSetup;
+
     @Inject
-    @SuppressWarnings("CdiInjectionPointsInspection ")
-    GameHandler gameHandler;
+    Instance<GameHandler> gameHandlers;
+    @SuppressWarnings("NullAway.Init")
+    private GameHandler gameHandler;
     @Inject
     ManualScheduledExecutorService scheduledExecutorService;
+    @Inject
+    RecordedEvents recordedEvents;
 
     @InjectMock
-    PlayerGameStateRegistry playerGameStates;
+    GameSettings gameSettings;
     @InjectMock
-    GameRegistry gameRegistry;
-    @InjectMock
-    PlayerRegistry playerRegistry;
-    @InjectMock
-    GameSettingsHandler gameSettingsHandler;
-    @InjectMock
-    GameHandlerRepository gameHandlerRepository;
-    @InjectMock
-    Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
+    GameMetrics gameMetrics;
     @InjectMock
     Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
     @InjectMock
-    Emitter<GameResultsCreate> gameResultsCreateEmitter;
-    @InjectMock
-    Emitter<GameLaunchResult.Success> gameLaunchCreateEmitter;
-    @InjectMock
-    Emitter<GameLaunchResult.Failure> gameLaunchFailEmitter;
+    Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
 
     @BeforeEach
     void setUp() {
-        when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenReturn(
-                CompletableFuture.completedFuture(null));
-        when(gameSettingsHandler.getGameTitle()).thenReturn(TITLE);
-        when(gameSettingsHandler.getMapFolderName()).thenReturn(MAP_FOLDER_NAME);
-        when(gameSettingsHandler.getNumSlots()).thenReturn(NUM_SLOTS);
-        when(gameSettingsHandler.getSimMods()).thenReturn(Map.of());
-        when(gameSettingsHandler.getTeamPlayerMap()).thenReturn(Map.of());
-        when(gameSettingsHandler.createGameStats()).thenReturn(launchStats(GameValidity.VALID));
+        gameSetup = null;
+        when(gameMetrics.startGameTimer(any())).thenReturn(mock(LongTaskTimer.Sample.class));
+        when(gameSettings.getGameTitle()).thenReturn(TITLE);
+        when(gameSettings.getMapFolderName()).thenReturn(MAP_FOLDER_NAME);
+        when(gameSettings.getNumSlots()).thenReturn(NUM_SLOTS);
+        when(gameSettings.getSimMods()).thenReturn(Map.of());
+        when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of());
+        when(gameSettings.createGameStats()).thenReturn(LAUNCH_STATS);
+        when(gameSettings.getGamePlayerStats()).thenReturn(PLAYER_STATS);
+        doAnswer(invocation -> {
+            invocation.<Runnable>getArgument(1).run();
+            return null;
+        }).when(gameMetrics).timeGpgMessage(any(), any());
     }
 
     private static GameDetails gameDetails() {
@@ -158,16 +165,6 @@ class GameHandlerTest {
                                NO_RATING_RANGE);
     }
 
-    /**
-     * Creates the launch stats of a 1v1 between {@link #HOST} and {@link #PLAYER}, where each player's army is
-     * {@link #HOST_ARMY} and {@link #PLAYER_ARMY} respectively.
-     */
-    private static GameLaunchStats launchStats(GameValidity validity) {
-        return new GameLaunchStats(TITLE, new FAFMap.Vault(1, true), validity, GameVictory.DEMORALIZATION,
-                                   Set.of(new GamePlayerStats(HOST_HOLDER, 1, HOST_ARMY, TEAM_1, HOST_ARMY, 1),
-                                          new GamePlayerStats(PLAYER_HOLDER, 1, PLAYER_ARMY, TEAM_2, PLAYER_ARMY, 2)));
-    }
-
     private static long sessionId(GamePlayer player) {
         if (player.equals(HOST)) {
             return HOST_SESSION_ID;
@@ -175,10 +172,6 @@ class GameHandlerTest {
             return PLAYER_SESSION_ID;
         }
         return OTHER_SESSION_ID;
-    }
-
-    private static OutboundGPGMessage<GPGMessage.Server> gpgTo(long sessionId, GPGMessage.Server message) {
-        return OutboundGPGMessage.forSession(sessionId, message);
     }
 
     private static GPGMessage.GameState gameState(GPGMessage.GameState.Value.Known value) {
@@ -189,31 +182,55 @@ class GameHandlerTest {
         return new GPGMessage.GameResult(army, new ResultDetails(outcome, score, List.of()));
     }
 
+    private static OutboundGPGMessage<GPGMessage.Server> gpgTo(GamePlayer player, GPGMessage.Server message) {
+        return OutboundGPGMessage.forSession(sessionId(player), message);
+    }
+
+    private static GPGMessage.ConnectToPeer connectTo(GamePlayer peer, boolean offer) {
+        return new GPGMessage.ConnectToPeer(peer.name(), peer.id(), offer);
+    }
+
     private void initialize() {
         initialize(gameDetails());
     }
 
+    /**
+     * Creates the game handler under test for a game with the given details.
+     */
     private void initialize(GameDetails gameDetails) {
-        gameHandler.initializeDetails(GAME_ID, TITLE, MAP_NAME, gameDetails);
+        gameSetup = new GameSetup(GAME_ID, TITLE, MAP_NAME, gameDetails);
+        gameHandler = gameHandlers.get();
     }
 
-    private boolean launch(GamePlayer player) {
-        return gameHandler.launch(new PlayerLaunchDetails.Manual(sessionId(player), player));
+    private GameHandler.StartResult launch(GamePlayer player) {
+        return gameHandler.startPlayer(new PlayerLaunchDetails.Manual(sessionId(player), player));
     }
 
     /**
-     * Sends a gpg message from the player's current session. The gpg message executor runs on the calling thread, so
+     * Sends a gpg message from the player's original session. The gpg message executor runs on the calling thread, so
      * the message has been processed by the time this returns.
      */
     private void send(GamePlayer player, GPGMessage.Client content) {
-        gameHandler.accept(new InboundGPGMessage<>(sessionId(player), player.id(), new GPGMessage.Wrapped<>(content)));
+        sendFromSession(sessionId(player), player, content);
+    }
+
+    private void sendFromSession(long sessionId, GamePlayer player, GPGMessage.Client content) {
+        gameHandler.accept(new InboundGPGMessage<>(sessionId, player.id(), new GPGMessage.Wrapped<>(content)));
+    }
+
+    private void disconnect(GamePlayer player) {
+        assertTrue(gameHandler.removePlayerSession(sessionId(player), player.id()));
     }
 
     /**
      * Launches the host and has them reach the lobby, which hosts the game.
      */
     private void hostLobby() {
-        initialize();
+        hostLobby(gameDetails());
+    }
+
+    private void hostLobby(GameDetails gameDetails) {
+        initialize(gameDetails);
         launch(HOST);
         send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
     }
@@ -232,64 +249,82 @@ class GameHandlerTest {
         send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
     }
 
-    private GameInfoWithFilter lastStagedUpdate() {
-        ArgumentCaptor<GameInfoWithFilter> captor = ArgumentCaptor.forClass(GameInfoWithFilter.class);
-        verify(playerRegistry, atLeastOnce()).stageUpdate(captor.capture());
-        return captor.getValue();
+    private boolean isVisibleWithoutRating(GamePlayer player) {
+        return gameHandler.isVisibleToPlayer(player.id(), _ -> null);
+    }
+
+    /**
+     * Checks visibility with a rating function that fails the test if the game needs the player's rating.
+     */
+    private boolean isVisibleWithoutLookingUpRating(GamePlayer player) {
+        return gameHandler.isVisibleToPlayer(player.id(), _ -> {
+            throw new AssertionError("Rating should not be looked up");
+        });
+    }
+
+    /**
+     * Checks visibility for a player whose rating has no deviation, so their displayed rating is exactly
+     * {@code rating}.
+     */
+    private boolean isVisibleWithRating(GamePlayer player, double rating) {
+        return isVisibleWithRating(player, new LeaderboardRating(GLOBAL.id(), rating, 0));
+    }
+
+    private boolean isVisibleWithRating(GamePlayer player, LeaderboardRating rating) {
+        Function<Leaderboard, @Nullable LeaderboardRating> ratingFunction = leaderboard -> {
+            assertEquals(GLOBAL, leaderboard);
+            return rating;
+        };
+        return gameHandler.isVisibleToPlayer(player.id(), ratingFunction);
+    }
+
+    private GameUpdateEvent lastUpdate() {
+        return recordedEvents.ofType(GameUpdateEvent.class).getLast();
+    }
+
+    private GameFinishStats finishStats() {
+        List<GameLifecycleEvent.Finished> finished = recordedEvents.ofType(GameLifecycleEvent.Finished.class);
+        assertEquals(1, finished.size());
+        return finished.getFirst().finishStats();
+    }
+
+    /**
+     * Returns every gpg message sent to the player's original session.
+     */
+    private List<GPGMessage.Server> gpgMessagesTo(GamePlayer player) {
+        ArgumentCaptor<OutboundGPGMessage<GPGMessage.Server>> captor = ArgumentCaptor.captor();
+        verify(gpgEmitter, atLeastOnce()).send(captor.capture());
+        return captor.getAllValues()
+                     .stream()
+                     .filter(message -> message.equals(gpgTo(player, message.message().content())))
+                     .map(message -> message.message().content())
+                     .toList();
     }
 
     @Nested
     class Initialization {
 
         @Test
-        void testGetGameIdBeforeInitializeThrows() {
-            assertThrows(IllegalStateException.class, () -> gameHandler.getGameId());
-        }
-
-        @Test
-        void testGetDetailsBeforeInitializeThrows() {
-            assertThrows(IllegalStateException.class, () -> gameHandler.getDetails());
-        }
-
-        @Test
-        void testCreateGameInfoBeforeInitializeIsNull() {
-            assertThat(gameHandler.createGameInfo(), is(nullValue()));
-        }
-
-        @Test
-        void testInitializeDetails() {
+        void testInitialize() {
             initialize();
 
             assertEquals(GAME_ID, gameHandler.getGameId());
             assertEquals(gameDetails(), gameHandler.getDetails());
             assertEquals(GameHandler.State.INITIALIZING, gameHandler.getState());
-            verify(gameSettingsHandler).setTitle(TITLE);
-            verify(gameSettingsHandler).setMapName(MAP_NAME);
+            verify(gameMetrics).startGameTimer(gameDetails());
         }
 
         @Test
-        void testInitializeDetailsTwiceThrows() {
+        void testInitializedGameIsClosedAndHidden() {
             initialize();
 
-            assertThrows(IllegalStateException.class, GameHandlerTest.this::initialize);
-        }
+            GameInfo gameInfo = gameHandler.getGameInfo();
 
-        @Test
-        void testInitializedGameInfoIsClosedAndHidden() {
-            initialize();
-
-            GameInfoWithFilter gameInfo = gameHandler.createGameInfo();
-
-            assertNotNull(gameInfo);
-            assertEquals(GameStatus.CLOSED, gameInfo.gameInfo().state());
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
-        }
-
-        @Test
-        void testNotJoinableBeforeHosted() {
-            initialize();
-
+            assertEquals(GAME_ID, gameInfo.uid());
+            assertEquals(GameStatus.CLOSED, gameInfo.state());
             assertFalse(gameHandler.isJoinable());
+            assertFalse(isVisibleWithoutRating(PLAYER));
+            assertTrue(recordedEvents.all().isEmpty());
         }
 
         @Test
@@ -299,50 +334,39 @@ class GameHandlerTest {
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
-            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameRegistry).remove(gameHandler);
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
 
         @Test
-        void testCloseGameWithoutIdEndsGameWithoutLaunchResult() {
-            gameHandler.closeGame();
-
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
-            verify(gameRegistry).remove(gameHandler);
-            verifyNoInteractions(gameLaunchFailEmitter, gameResultsCreateEmitter, gameHandlerRepository,
-                                 playerRegistry);
-        }
-
-        @Test
-        void testCloseGameWithoutIdDropsLaterMessages() {
-            gameHandler.closeGame();
-
-            send(HOST, new GameOption.Title("new title"));
-
-            verifyNoInteractions(gameSettingsHandler);
-        }
-
-        @Test
-        void testCloseInitializingGameFailsLaunch() {
+        void testCloseInitializingGameCancelsIt() {
             initialize();
 
             gameHandler.closeGame();
 
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameRegistry).remove(gameHandler);
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            verify(gameMetrics).recordGameEnd(gameDetails(), GameHandler.State.INITIALIZING);
+        }
+
+        @Test
+        void testCloseGameTwiceOnlyClosesOnce() {
+            initialize();
+
+            gameHandler.closeGame();
+            gameHandler.closeGame();
+
+            assertEquals(1, recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).size());
+            verify(gameMetrics).recordGameEnd(any(), any());
         }
     }
 
     @Nested
     class PasswordMatching {
-
-        @Test
-        void testNoDetailsNeverMatches() {
-            assertFalse(gameHandler.passwordMatches(null));
-        }
 
         @Test
         void testNoPasswordMatchesAnything() {
@@ -366,17 +390,10 @@ class GameHandlerTest {
     class Launch {
 
         @Test
-        void testLaunchBeforeInitializeFails() {
-            assertFalse(launch(HOST));
-
-            verifyNoInteractions(lobbyEmitter);
-        }
-
-        @Test
         void testLaunchPlayerControlledGame() {
             initialize();
 
-            assertTrue(launch(HOST));
+            assertEquals(GameHandler.StartResult.STARTED, launch(HOST));
 
             verify(lobbyEmitter).send(OutboundGameMessage.forSession(HOST_SESSION_ID,
                                                                      new GameMessage.GameLaunchResponse(GAME_ID, TITLE,
@@ -396,7 +413,7 @@ class GameHandlerTest {
                                        NO_RATING_RANGE));
             Map<String, String> gameOptions = Map.of("Share", "ShareUntilDeath");
 
-            assertTrue(gameHandler.launch(
+            assertEquals(GameHandler.StartResult.STARTED, gameHandler.startPlayer(
                     new PlayerLaunchDetails.Automatic(HOST_SESSION_ID, HOST, gameOptions, 1, 2, TEAM_1, Faction.UEF)));
 
             verify(lobbyEmitter).send(OutboundGameMessage.forSession(HOST_SESSION_ID,
@@ -413,34 +430,74 @@ class GameHandlerTest {
         }
 
         @Test
-        void testLaunchSamePlayerTwiceFails() {
-            initialize();
-            launch(HOST);
+        void testLaunchPlayerAlreadyInGameLeavesConnectionUnchanged() {
+            hostLobby();
+            joinLobby(PLAYER);
+            clearInvocations(lobbyEmitter);
 
-            assertFalse(launch(HOST));
+            assertEquals(GameHandler.StartResult.ALREADY_IN_GAME,
+                         gameHandler.startPlayer(new PlayerLaunchDetails.Manual(NEW_SESSION_ID, PLAYER)));
+            send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
+
+            verifyNoInteractions(lobbyEmitter);
+            verify(gpgEmitter).send(gpgTo(PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate")));
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
 
         @Test
         void testLaunchSendFailureRemovesPlayer() {
-            initialize();
-            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenReturn(
-                    CompletableFuture.failedFuture(new RuntimeException("not delivered")));
+            hostLobby();
+            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenThrow(
+                    new RuntimeException("not delivered"));
 
-            assertFalse(launch(HOST));
+            assertEquals(GameHandler.StartResult.REJECTED, launch(PLAYER));
 
-            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
         }
 
         @Test
         void testPlayerCanLaunchAgainAfterSendFailure() {
-            initialize();
-            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenReturn(
-                    CompletableFuture.failedFuture(new RuntimeException("not delivered")));
-            launch(HOST);
+            hostLobby();
+            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any()))
+                    .thenThrow(new RuntimeException("not delivered"))
+                    .thenReturn(null);
+            launch(PLAYER);
 
-            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenReturn(
-                    CompletableFuture.completedFuture(null));
-            assertTrue(launch(HOST));
+            assertEquals(GameHandler.StartResult.STARTED, launch(PLAYER));
+        }
+
+        @Test
+        void testHostLaunchSendFailureClosesGame() {
+            initialize();
+            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenThrow(
+                    new RuntimeException("not delivered"));
+
+            assertEquals(GameHandler.StartResult.REJECTED, launch(HOST));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+        }
+
+        @Test
+        void testLaunchIntoLiveGameFails() {
+            startLiveGame();
+
+            assertEquals(GameHandler.StartResult.REJECTED, launch(OTHER));
+
+            verify(lobbyEmitter, never()).send(
+                    ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>argThat(
+                            message -> message.equals(OutboundGameMessage.forSession(OTHER_SESSION_ID,
+                                                                                     message.message()))));
+        }
+
+        @Test
+        void testLaunchIntoClosedGameFails() {
+            hostLobby();
+            gameHandler.closeGame();
+
+            assertEquals(GameHandler.StartResult.REJECTED, launch(PLAYER));
         }
     }
 
@@ -456,50 +513,51 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            verify(gpgEmitter).send(gpgTo(HOST_SESSION_ID, new GPGMessage.HostGame(MAP_FOLDER_NAME)));
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.HostGame(MAP_FOLDER_NAME)));
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
             assertTrue(gameHandler.isJoinable());
-            GameInfo gameInfo = lastStagedUpdate().gameInfo();
+            GameInfo gameInfo = lastUpdate().gameInfo();
             assertEquals(GameStatus.OPEN, gameInfo.state());
             assertEquals(hostedAt, gameInfo.hostedAt());
+            assertEquals(gameInfo, gameHandler.getGameInfo());
         }
 
         @Test
         void testServiceControlledGameNotJoinable() {
-            initialize(new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, MATCHMAKER, FAF_MOD, HOST,
-                                       NO_RATING_RANGE));
-            launch(HOST);
-            send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+            hostLobby(new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, MATCHMAKER, FAF_MOD, HOST,
+                                      NO_RATING_RANGE));
 
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
             assertFalse(gameHandler.isJoinable());
         }
 
         @Test
-        void testCreateGameInfoOnlyCountsConnectedPlayers() {
-            when(gameSettingsHandler.getTeamPlayerMap()).thenReturn(Map.of(TEAM_1, Set.of(HOST.id(), PLAYER.id())));
+        void testGameInfoOnlyCountsPlayersConnectedToGame() {
+            when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of(TEAM_1, Set.of(HOST.id(), PLAYER.id())));
+            Instant hostedAt = scheduledExecutorService.instant();
             hostLobby();
             launch(PLAYER);
 
-            GameInfoWithFilter gameInfo = gameHandler.createGameInfo();
-
-            assertNotNull(gameInfo);
             assertEquals(new GameInfo(GAME_ID, TITLE, HOST.name(), GameType.PlayerControlled.CUSTOM, NUM_SLOTS, 1,
                                       GameVisibility.PUBLIC, false, GameStatus.OPEN, FAF_MOD.technicalName(),
-                                      GLOBAL.technicalName(), Map.of(), MAP_FOLDER_NAME, Instant.EPOCH, null, null,
+                                      GLOBAL.technicalName(), Map.of(), MAP_FOLDER_NAME, hostedAt, null, null,
                                       null, false, Map.of(TEAM_1, Set.of(HOST.name())),
-                                      Set.of(new GameInfo.Team(TEAM_1, Set.of(HOST.id())))), gameInfo.gameInfo());
+                                      Set.of(new GameInfo.Team(TEAM_1, Set.of(HOST.id())))),
+                         gameHandler.getGameInfo());
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            assertEquals(2, gameHandler.getGameInfo().numPlayers());
         }
 
         @Test
-        void testCreateGameInfoForPrivatePasswordedGame() {
+        void testGameInfoForPrivatePasswordedGame() {
             initialize(gameDetails(new Visibility.Private(Set.of()), PASSWORD));
 
-            GameInfoWithFilter gameInfo = gameHandler.createGameInfo();
+            GameInfo gameInfo = gameHandler.getGameInfo();
 
-            assertNotNull(gameInfo);
-            assertEquals(GameVisibility.PRIVATE, gameInfo.gameInfo().visibility());
-            assertTrue(gameInfo.gameInfo().passwordProtected());
+            assertEquals(GameVisibility.PRIVATE, gameInfo.visibility());
+            assertTrue(gameInfo.passwordProtected());
         }
 
         @Test
@@ -508,9 +566,8 @@ class GameHandlerTest {
 
             joinLobby(PLAYER);
 
-            verify(gpgEmitter).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
-            verify(gpgEmitter).send(
-                    gpgTo(HOST_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
+            verify(gpgEmitter).send(gpgTo(PLAYER, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(gpgEmitter).send(gpgTo(HOST, connectTo(PLAYER, true)));
         }
 
         @Test
@@ -520,35 +577,23 @@ class GameHandlerTest {
             launch(PLAYER);
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            verify(gpgEmitter, never()).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(gpgEmitter, never()).send(gpgTo(PLAYER, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            verify(gpgEmitter).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(gpgEmitter).send(gpgTo(PLAYER, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(gpgEmitter).send(gpgTo(HOST, connectTo(PLAYER, true)));
         }
 
         @Test
-        void testJoiningPlayerConnectsToConnectedPeers() {
+        void testJoiningPlayerConnectsToJoinedPeers() {
             hostLobby();
             joinLobby(PLAYER);
 
             joinLobby(OTHER);
 
-            verify(gpgEmitter).send(gpgTo(OTHER_SESSION_ID, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
-            verify(gpgEmitter).send(
-                    gpgTo(HOST_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), true)));
-            verify(gpgEmitter).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
-            verify(gpgEmitter).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), false)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), false)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), false)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), true)));
+            verify(gpgEmitter).send(gpgTo(OTHER, connectTo(PLAYER, true)));
+            verify(gpgEmitter).send(gpgTo(PLAYER, connectTo(OTHER, false)));
         }
 
         @Test
@@ -558,35 +603,107 @@ class GameHandlerTest {
 
             joinLobby(OTHER);
 
-            verify(gpgEmitter, never()).send(
-                    gpgTo(OTHER_SESSION_ID, new GPGMessage.ConnectToPeer(PLAYER.name(), PLAYER.id(), true)));
-            verify(gpgEmitter, never()).send(
-                    gpgTo(PLAYER_SESSION_ID, new GPGMessage.ConnectToPeer(OTHER.name(), OTHER.id(), false)));
+            verify(gpgEmitter, never()).send(gpgTo(OTHER, connectTo(PLAYER, true)));
+            verify(gpgEmitter, never()).send(gpgTo(PLAYER, connectTo(OTHER, false)));
         }
 
         @Test
-        void testPlayerJoinFailsWhenHostLeft() {
+        void testPlayersWaitingForHostConnectToEachOtherOnce() {
             initialize();
             launch(HOST);
             launch(PLAYER);
-            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
-
+            launch(OTHER);
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+            send(OTHER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            List<GPGMessage.Server> peerConnections = new java.util.ArrayList<>();
+            gpgMessagesTo(PLAYER).stream().filter(connectTo(OTHER, true)::equals).forEach(peerConnections::add);
+            gpgMessagesTo(PLAYER).stream().filter(connectTo(OTHER, false)::equals).forEach(peerConnections::add);
+            gpgMessagesTo(OTHER).stream().filter(connectTo(PLAYER, true)::equals).forEach(peerConnections::add);
+            gpgMessagesTo(OTHER).stream().filter(connectTo(PLAYER, false)::equals).forEach(peerConnections::add);
+            assertEquals(2, peerConnections.size(),
+                         () -> "Expected one offer and one answer but got " + peerConnections);
+            assertEquals(1, peerConnections.stream()
+                                           .filter(message -> ((GPGMessage.ConnectToPeer) message).offer())
+                                           .count());
+        }
+
+        @Test
+        void testPlayerLeavingBeforeHostHostsIsNotJoined() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            verify(gpgEmitter, never()).send(gpgTo(PLAYER, new GPGMessage.JoinGame(HOST.name(), HOST.id())));
+            verify(gpgEmitter, never()).send(gpgTo(HOST, connectTo(PLAYER, true)));
+        }
+
+        @Test
+        void testWaitingPlayerIsToldWhenHostLeaves() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
             verify(lobbyEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
                                                                      new GameMessage.GameJoinFailed(null,
                                                                                                     "host_left_game",
                                                                                                     GAME_ID)));
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testHostLeavingBeforeHostingClosesGameWithConnectingPlayers() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(lobbyEmitter, never()).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                              new GameMessage.GameJoinFailed(null,
+                                                                                                             "host_left_game",
+                                                                                                             GAME_ID)));
+        }
+
+        @Test
+        void testPlayerWhoLeftWhileWaitingIsNotToldHostLeft() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            verify(lobbyEmitter, never()).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                              new GameMessage.GameJoinFailed(null,
+                                                                                                             "host_left_game",
+                                                                                                             GAME_ID)));
         }
 
         @Test
         void testHostGameSettingIsApplied() {
             hostLobby();
+            int updatesBefore = recordedEvents.ofType(GameUpdateEvent.class).size();
             GameOption.Title setting = new GameOption.Title("new title");
 
             send(HOST, setting);
 
-            verify(gameSettingsHandler).handleGameSetup(setting);
+            verify(gameSettings).processGameSetting(setting);
+            assertEquals(updatesBefore + 1, recordedEvents.ofType(GameUpdateEvent.class).size());
         }
 
         @Test
@@ -596,7 +713,7 @@ class GameHandlerTest {
 
             send(PLAYER, new GameOption.Title("new title"));
 
-            verify(gameSettingsHandler, never()).handleGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -606,7 +723,7 @@ class GameHandlerTest {
 
             send(HOST, new GameOption.Title("new title"));
 
-            verify(gameSettingsHandler, never()).handleGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -616,18 +733,16 @@ class GameHandlerTest {
 
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verify(gpgEmitter).send(gpgTo(PLAYER_SESSION_ID, new GPGMessage.IceMsg(HOST.id(), "candidate")));
+            verify(gpgEmitter).send(gpgTo(PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate")));
         }
 
         @Test
-        @SuppressWarnings("unchecked")
         void testIceMessageForUnknownReceiverIgnored() {
             hostLobby();
-            clearInvocations(gpgEmitter);
 
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verifyNoInteractions(gpgEmitter);
+            verify(gpgEmitter, never()).send(gpgTo(PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate")));
         }
 
         @Test
@@ -638,7 +753,19 @@ class GameHandlerTest {
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verify(gpgEmitter).send(gpgTo(NEW_SESSION_ID, new GPGMessage.IceMsg(HOST.id(), "candidate")));
+            verify(gpgEmitter).send(
+                    OutboundGPGMessage.forSession(NEW_SESSION_ID, new GPGMessage.IceMsg(HOST.id(), "candidate")));
+        }
+
+        @Test
+        void testMessageFromReplacedSessionIgnored() {
+            hostLobby();
+            joinLobby(PLAYER);
+            gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID);
+
+            sendFromSession(PLAYER_SESSION_ID, PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
 
         @Test
@@ -649,14 +776,30 @@ class GameHandlerTest {
         }
 
         @Test
+        void testRemoveSessionForPlayerNotInGame() {
+            hostLobby();
+
+            assertFalse(gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id()));
+        }
+
+        @Test
+        void testRemoveOldSessionIgnored() {
+            hostLobby();
+            joinLobby(PLAYER);
+            gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID);
+
+            assertFalse(gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id()));
+        }
+
+        @Test
         void testPlayerNotReachingLobbyIsRemoved() {
             hostLobby();
             launch(PLAYER);
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            verify(gameSettingsHandler, never()).removePlayer(PLAYER.id());
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(gameSettings).removePlayer(PLAYER.id());
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
         }
 
@@ -667,43 +810,7 @@ class GameHandlerTest {
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
 
-            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
-        }
-
-        @Test
-        void testDisconnectedPlayerIsRemovedAfterTimeout() {
-            hostLobby();
-            joinLobby(PLAYER);
-
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
-            scheduledExecutorService.advance(PLAYER_TIMEOUT);
-
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            verify(gameSettingsHandler).removePlayer(PLAYER.id());
-        }
-
-        @Test
-        void testReconnectedPlayerIsNotRemoved() {
-            hostLobby();
-            joinLobby(PLAYER);
-
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
-            scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
-
-            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
-        }
-
-        @Test
-        void testDisconnectFromOldSessionIgnored() {
-            hostLobby();
-            joinLobby(PLAYER);
-            gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID);
-
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
-            scheduledExecutorService.advance(PLAYER_TIMEOUT.multipliedBy(2));
-
-            verify(playerGameStates, never()).removePlaying(anyInt(), anyInt());
+            assertTrue(recordedEvents.ofType(GamePlayerEvent.Left.class).isEmpty());
         }
 
         @Test
@@ -714,10 +821,10 @@ class GameHandlerTest {
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            verify(gameSettingsHandler).removePlayer(PLAYER.id());
-            verify(gpgEmitter).send(gpgTo(HOST_SESSION_ID, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
-            verify(gpgEmitter).send(gpgTo(OTHER_SESSION_ID, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(gameSettings).removePlayer(PLAYER.id());
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+            verify(gpgEmitter).send(gpgTo(OTHER, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
         }
 
@@ -728,35 +835,93 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            verify(gameRegistry).remove(gameHandler);
-            verify(gameLaunchCreateEmitter, never()).send(any(GameLaunchResult.Success.class));
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
-            assertEquals(GameStatus.CLOSED, lastStagedUpdate().gameInfo().state());
+            assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
         }
 
         @Test
-        void testCloseGameTwiceOnlyClosesOnce() {
+        void testCloseGameReleasesRemainingPlayers() {
             hostLobby();
+            joinLobby(PLAYER);
 
             gameHandler.closeGame();
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
+        }
+
+        @Test
+        void testClosingGameDoesNotDisconnectPeersOrPublishPerPlayer() {
+            hostLobby();
+            joinLobby(PLAYER);
+            joinLobby(OTHER);
+            int updatesBefore = recordedEvents.ofType(GameUpdateEvent.class).size();
+
             gameHandler.closeGame();
 
-            verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
-            verify(gameRegistry).remove(gameHandler);
+            verify(gpgEmitter, never()).send(
+                    ArgumentMatchers.<OutboundGPGMessage<GPGMessage.Server>>argThat(
+                            message -> message.message().content() instanceof GPGMessage.DisconnectFromPeer));
+            assertEquals(updatesBefore + 1, recordedEvents.ofType(GameUpdateEvent.class).size());
+            assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
+            assertEquals(3, recordedEvents.ofType(GamePlayerEvent.Left.class).size());
+        }
+
+        @Test
+        void testClosingGameStopsTimeoutsOfConnectingPlayers() {
+            hostLobby();
+            launch(PLAYER);
+
+            gameHandler.closeGame();
+            scheduledExecutorService.advance(PLAYER_TIMEOUT);
+
+            assertEquals(1, recordedEvents.ofType(GamePlayerEvent.Left.class)
+                                          .stream()
+                                          .filter(left -> left.playerId() == PLAYER.id())
+                                          .count());
+        }
+
+        @Test
+        void testClosingGameTellsPlayersWaitingForHost() {
+            initialize();
+            launch(HOST);
+            launch(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
+
+            gameHandler.closeGame();
+
+            verify(lobbyEmitter).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
+                                                                     new GameMessage.GameJoinFailed(null,
+                                                                                                    "host_left_game",
+                                                                                                    GAME_ID)));
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testSessionChangesAfterCloseAreRejected() {
+            hostLobby();
+            joinLobby(PLAYER);
+            gameHandler.closeGame();
+
+            assertFalse(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertFalse(gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id()));
         }
 
         @Test
         void testMessagesAfterCloseAreDropped() {
             hostLobby();
             gameHandler.closeGame();
-            clearInvocations(gameSettingsHandler);
+            clearInvocations(gameSettings);
 
             send(HOST, new GameOption.Title("new title"));
 
-            verify(gameSettingsHandler, never()).handleGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -767,7 +932,7 @@ class GameHandlerTest {
             GameOption.Title setting = new GameOption.Title("new title");
             send(HOST, setting);
 
-            verify(gameSettingsHandler).handleGameSetup(setting);
+            verify(gameSettings).processGameSetting(setting);
         }
 
         @Test
@@ -778,7 +943,7 @@ class GameHandlerTest {
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
             assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
-            verifyNoInteractions(gameLaunchCreateEmitter);
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Launched.class).isEmpty());
         }
 
         @Test
@@ -789,59 +954,162 @@ class GameHandlerTest {
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
             assertEquals(GameHandler.State.INITIALIZING, gameHandler.getState());
-            verifyNoInteractions(gameLaunchCreateEmitter);
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Launched.class).isEmpty());
+        }
+    }
+
+    @Nested
+    class DisconnectedPlayers {
+
+        @Test
+        void testHostDisconnectedFromLobbyClosesGameAfterGracePeriod() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            disconnect(HOST);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.minusSeconds(1));
+
+            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+
+            scheduledExecutorService.advance(Duration.ofSeconds(1));
+
+            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testHostReconnectingToLobbyKeepsGameOpen() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(HOST);
+
+            assertTrue(gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
+
+            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.class).isEmpty());
+        }
+
+        @Test
+        void testNonHostDisconnectedFromLobbyKeepsGameOpen() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            disconnect(PLAYER);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
+
+            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.class).isEmpty());
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+        }
+
+        @Test
+        void testHostDisconnectTimerDoesNotCloseLaunchedGame() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(HOST);
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
+
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Closed.class).isEmpty());
+        }
+
+        @Test
+        void testAllPlayersDisconnectedFromLiveGameFinishesAfterGracePeriod() {
+            startLiveGame();
+
+            disconnect(HOST);
+            disconnect(PLAYER);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.minusSeconds(1));
+
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+
+            scheduledExecutorService.advance(Duration.ofSeconds(1));
+
+            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(1, recordedEvents.ofType(GameLifecycleEvent.Finished.class).size());
+        }
+
+        @Test
+        void testReconnectingPlayerKeepsLiveGameOpen() {
+            startLiveGame();
+            disconnect(HOST);
+            disconnect(PLAYER);
+
+            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
+
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testLiveGameStaysOpenWhileAnyPlayerConnected() {
+            startLiveGame();
+
+            disconnect(HOST);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
+
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testDisconnectedRemainingPlayerClosesGameAfterOthersEnded() {
+            startLiveGame();
+            disconnect(PLAYER);
+
+            send(HOST, new GPGMessage.GameEnded());
+
+            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
+
+            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
         }
     }
 
     @Nested
     class VisibilityFilter {
 
-        private void hostLobbyWith(Visibility visibility) {
-            initialize(gameDetails(visibility, null));
-            launch(HOST);
-            send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
-        }
-
         @Test
         void testPublicGameVisibleToAll() {
-            hostLobbyWith(new Visibility.Public(Set.of()));
+            hostLobby(gameDetails(new Visibility.Public(Set.of()), null));
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
-            verifyNoInteractions(gameHandlerRepository);
+            assertTrue(isVisibleWithoutLookingUpRating(PLAYER));
         }
 
         @Test
         void testPublicGameHiddenFromFoes() {
-            hostLobbyWith(new Visibility.Public(Set.of(PLAYER.id())));
-            when(gameHandlerRepository.loadPlayerRating(anyInt(), anyInt())).thenReturn(Optional.empty());
+            hostLobby(gameDetails(new Visibility.Public(Set.of(PLAYER.id())), null));
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
-            assertTrue(gameHandler.isVisibleToPlayer(OTHER));
+            assertFalse(isVisibleWithoutRating(PLAYER));
+            assertTrue(isVisibleWithoutRating(OTHER));
         }
 
         @Test
         void testPrivateGameVisibleOnlyToFriends() {
-            hostLobbyWith(new Visibility.Private(Set.of(PLAYER.id())));
-            when(gameHandlerRepository.loadPlayerRating(anyInt(), anyInt())).thenReturn(Optional.empty());
+            hostLobby(gameDetails(new Visibility.Private(Set.of(PLAYER.id())), null));
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
-            assertFalse(gameHandler.isVisibleToPlayer(OTHER));
+            assertTrue(isVisibleWithoutRating(PLAYER));
+            assertFalse(isVisibleWithoutRating(OTHER));
         }
 
         @Test
         void testGameAlwaysVisibleToPlayersInIt() {
-            hostLobbyWith(new Visibility.Private(Set.of()));
+            hostLobby(gameDetails(new Visibility.Private(Set.of()), null));
 
-            assertTrue(gameHandler.isVisibleToPlayer(HOST));
+            assertTrue(isVisibleWithoutLookingUpRating(HOST));
         }
 
         @Test
         void testLiveGameVisibleToAll() {
-            hostLobbyWith(new Visibility.Private(Set.of()));
+            hostLobby(gameDetails(new Visibility.Private(Set.of()), null));
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            assertTrue(gameHandler.isVisibleToPlayer(OTHER));
+            assertTrue(isVisibleWithoutLookingUpRating(OTHER));
         }
     }
 
@@ -851,118 +1119,94 @@ class GameHandlerTest {
         static final RatingRange ENFORCED_RANGE = new RatingRange(true, 1000, 2000);
 
         private void hostLobbyWith(Visibility visibility, RatingRange ratingRange) {
-            initialize(new GameDetails(visibility, null, GLOBAL, GameType.PlayerControlled.CUSTOM, FAF_MOD, HOST,
-                                       ratingRange));
-            launch(HOST);
-            send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
-        }
-
-        /**
-         * Gives the player a rating with no deviation, so their displayed rating is exactly {@code rating}.
-         */
-        private void givenRating(GamePlayer player, double rating) {
-            when(gameHandlerRepository.loadPlayerRating(player.id(), GLOBAL.id())).thenReturn(
-                    Optional.of(new LeaderboardRating(GLOBAL.id(), rating, 0)));
+            hostLobby(new GameDetails(visibility, null, GLOBAL, GameType.PlayerControlled.CUSTOM, FAF_MOD, HOST,
+                                      ratingRange));
         }
 
         @Test
         void testEnforcedRangeShowsPlayerInRange() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            givenRating(PLAYER, 1500);
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
-            verify(gameHandlerRepository).loadPlayerRating(PLAYER.id(), GLOBAL.id());
+            assertTrue(isVisibleWithRating(PLAYER, 1500));
         }
 
         @Test
         void testEnforcedRangeHidesPlayerBelowMin() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            givenRating(PLAYER, 999);
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
+            assertFalse(isVisibleWithRating(PLAYER, 999));
         }
 
         @Test
         void testEnforcedRangeHidesPlayerAboveMax() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            givenRating(PLAYER, 2001);
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
+            assertFalse(isVisibleWithRating(PLAYER, 2001));
         }
 
         @Test
         void testEnforcedRangeUsesDisplayedRating() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            when(gameHandlerRepository.loadPlayerRating(PLAYER.id(), GLOBAL.id())).thenReturn(
-                    Optional.of(new LeaderboardRating(GLOBAL.id(), 1500, 200)));
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
+            assertFalse(isVisibleWithRating(PLAYER, new LeaderboardRating(GLOBAL.id(), 1500, 200)));
         }
 
         @Test
         void testEnforcedRangeTreatsMissingRatingAsZero() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            when(gameHandlerRepository.loadPlayerRating(PLAYER.id(), GLOBAL.id())).thenReturn(Optional.empty());
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
+            assertFalse(isVisibleWithoutRating(PLAYER));
         }
 
         @Test
         void testEnforcedRangeStillHidesFoes() {
             hostLobbyWith(new Visibility.Public(Set.of(PLAYER.id())), ENFORCED_RANGE);
-            givenRating(PLAYER, 1500);
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
+            assertFalse(isVisibleWithRating(PLAYER, 1500));
         }
 
         @Test
         void testEnforcedRangeStillHidesNonFriends() {
             hostLobbyWith(new Visibility.Private(Set.of()), ENFORCED_RANGE);
-            givenRating(PLAYER, 1500);
 
-            assertFalse(gameHandler.isVisibleToPlayer(PLAYER));
+            assertFalse(isVisibleWithRating(PLAYER, 1500));
         }
 
         @Test
         void testEnforcedRangeAlwaysShowsPlayersInGame() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            givenRating(HOST, 0);
 
-            assertTrue(gameHandler.isVisibleToPlayer(HOST));
+            assertTrue(isVisibleWithRating(HOST, 0));
         }
 
         @Test
         void testEnforcedRangeWithoutBoundsVisibleToAll() {
             hostLobbyWith(new Visibility.Public(Set.of()), new RatingRange(true, null, null));
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
-            verifyNoInteractions(gameHandlerRepository);
+            assertTrue(isVisibleWithoutLookingUpRating(PLAYER));
         }
 
         @Test
         void testUnenforcedRangeVisibleToAll() {
             hostLobbyWith(new Visibility.Public(Set.of()), new RatingRange(false, 1000, 2000));
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
-            verifyNoInteractions(gameHandlerRepository);
+            assertTrue(isVisibleWithoutLookingUpRating(PLAYER));
         }
 
         @Test
         void testUnenforcedRangeIgnoredWhenFilteringFoes() {
             hostLobbyWith(new Visibility.Public(Set.of(OTHER.id())), new RatingRange(false, 1000, 2000));
-            givenRating(PLAYER, 0);
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
+            assertTrue(isVisibleWithRating(PLAYER, 0));
         }
 
         @Test
         void testLiveGameIgnoresEnforcedRange() {
             hostLobbyWith(new Visibility.Public(Set.of()), ENFORCED_RANGE);
-            givenRating(PLAYER, 0);
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            assertTrue(gameHandler.isVisibleToPlayer(PLAYER));
+            assertTrue(isVisibleWithoutLookingUpRating(PLAYER));
         }
     }
 
@@ -980,10 +1224,9 @@ class GameHandlerTest {
 
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
             assertFalse(gameHandler.isJoinable());
-            verify(gameHandlerRepository).saveLaunchStats(GAME_ID, launchedAt, launchStats(GameValidity.VALID),
-                                                          gameDetails());
-            verify(gameLaunchCreateEmitter).send(new GameLaunchResult.Success(GAME_ID));
-            GameInfo gameInfo = lastStagedUpdate().gameInfo();
+            assertEquals(List.of(new GameLifecycleEvent.Launched(GAME_ID, gameDetails(), launchedAt, LAUNCH_STATS)),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            GameInfo gameInfo = lastUpdate().gameInfo();
             assertEquals(GameStatus.PLAYING, gameInfo.state());
             assertEquals(launchedAt.getEpochSecond(), gameInfo.launchedAt());
         }
@@ -994,7 +1237,7 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            verify(gameLaunchCreateEmitter).send(new GameLaunchResult.Success(GAME_ID));
+            assertEquals(1, recordedEvents.ofType(GameLifecycleEvent.Launched.class).size());
         }
 
         @Test
@@ -1003,7 +1246,7 @@ class GameHandlerTest {
 
             send(HOST, new GameOption.Title("new title"));
 
-            verify(gameSettingsHandler, never()).handleGameSetup(any());
+            verify(gameSettings, never()).processGameSetting(any());
         }
 
         @Test
@@ -1012,19 +1255,20 @@ class GameHandlerTest {
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            verify(gameSettingsHandler, never()).removePlayer(anyInt());
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(gameSettings, never()).removePlayer(PLAYER.id());
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
         }
 
         @Test
-        void testGameContinuesUntilAllPlayersEnded() {
+        void testGameContinuesWhileConnectedPlayersRemain() {
             startLiveGame();
 
             send(HOST, new GPGMessage.GameEnded());
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
             assertEquals(GameHandler.State.LIVE, gameHandler.getState());
-            verify(gameRegistry, never()).remove(any());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Closed.class).isEmpty());
         }
 
         @Test
@@ -1040,78 +1284,26 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(GAME_ID, endedAt, GameValidity.VALID, Set.of(new TeamResult(
-                    Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))), new TeamResult(
-                    Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.DEFEAT, -10)))));
-            verify(gameResultsCreateEmitter).send(new GameResultsCreate(GAME_ID, GLOBAL.technicalName()));
-            verify(playerGameStates).removePlaying(HOST.id(), GAME_ID);
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            verify(gameRegistry).remove(gameHandler);
-            verifyNoInteractions(gameLaunchFailEmitter);
+            Set<TeamResult> teamResults = Set.of(
+                    new TeamResult(Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))),
+                    new TeamResult(Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.DEFEAT, -10))));
+            assertTrue(recordedEvents.contains(
+                    new GameLifecycleEvent.Finished(GAME_ID, gameDetails(), endedAt,
+                                                    new GameFinishStats(GameValidity.VALID, teamResults))));
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
+            verify(gameMetrics).recordGameEnd(gameDetails(), GameHandler.State.LIVE);
             assertEquals(GameHandler.State.ENDED, gameHandler.getState());
-            assertEquals(GameStatus.CLOSED, lastStagedUpdate().gameInfo().state());
+            assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
         }
 
         @Test
-        void testCloseLiveGameFinishesGame() {
+        void testCloseLiveGameWithoutResultsFinishesWithUnknownResult() {
             startLiveGame();
 
             gameHandler.closeGame();
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.UNKNOWN_RESULT), any());
-            verify(gameResultsCreateEmitter).send(new GameResultsCreate(GAME_ID, GLOBAL.technicalName()));
-            verifyNoInteractions(gameLaunchFailEmitter);
-        }
-
-        @Test
-        void testEndedPlayerDisconnectingIsRemoved() {
-            startLiveGame();
-            send(PLAYER, new GPGMessage.GameEnded());
-
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
-
-            verify(playerGameStates).removePlaying(PLAYER.id(), GAME_ID);
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
-        }
-
-        @Test
-        void testGameClosesWhenRemainingPlayerTimesOutAfterOthersEnded() {
-            startLiveGame();
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
-            send(HOST, new GPGMessage.GameEnded());
-
-            verify(gameRegistry, never()).remove(any());
-
-            scheduledExecutorService.advance(PLAYER_TIMEOUT);
-
-            verify(gameRegistry).remove(gameHandler);
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
-        }
-
-        @Test
-        void testReconnectingPlayerKeepsGameOpenAfterOthersEnded() {
-            startLiveGame();
-            gameHandler.markPlayerDisconnected(PLAYER_SESSION_ID, PLAYER.id());
-            send(HOST, new GPGMessage.GameEnded());
-
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
-            scheduledExecutorService.advance(Duration.ofMinutes(10));
-
-            verify(gameRegistry, never()).remove(any());
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
-        }
-
-        @Test
-        void testLaunchValidityIsUsedWhenResultsAgree() {
-            when(gameSettingsHandler.createGameStats()).thenReturn(launchStats(GameValidity.HAS_AI_PLAYERS));
-            startLiveGame();
-            send(HOST, result(HOST_ARMY, VICTORY, 10));
-            send(HOST, result(PLAYER_ARMY, DEFEAT, -10));
-
-            send(HOST, new GPGMessage.GameEnded());
-            send(PLAYER, new GPGMessage.GameEnded());
-
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.HAS_AI_PLAYERS), any());
+            assertEquals(GameValidity.UNKNOWN_RESULT, finishStats().validity());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
         }
 
         @Test
@@ -1126,7 +1318,7 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.TOO_MANY_DESYNCS), any());
+            assertEquals(GameValidity.TOO_MANY_DESYNCS, finishStats().validity());
         }
 
         @Test
@@ -1141,14 +1333,42 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            verify(gameHandlerRepository).saveFinishStats(eq(GAME_ID), any(), eq(GameValidity.VALID), any());
+            assertEquals(GameValidity.VALID, finishStats().validity());
         }
     }
 
+    /**
+     * Records every game event fired, in order.
+     */
     @Singleton
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
+    static class RecordedEvents {
+
+        private final List<GameEvent> events = new CopyOnWriteArrayList<>();
+
+        void onGameEvent(@Observes GameEvent event) {
+            events.add(event);
+        }
+
+        List<GameEvent> all() {
+            return List.copyOf(events);
+        }
+
+        boolean contains(GameEvent event) {
+            return events.contains(event);
+        }
+
+        <T> List<T> ofType(Class<T> type) {
+            return events.stream().filter(type::isInstance).map(type::cast).toList();
+        }
+    }
 
     static class ExecutorProducer {
+        @Produces
+        @Dependent
+        GameSetup gameSetup() {
+            return Objects.requireNonNull(gameSetup, "Call initialize before using the game handler");
+        }
+
         @Produces
         @Singleton
         ManualScheduledExecutorService executor() {

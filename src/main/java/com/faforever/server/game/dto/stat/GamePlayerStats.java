@@ -1,4 +1,6 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.game.dto.stat;
+
+import com.faforever.server.game.dto.setting.SlotHolder;
 
 public record GamePlayerStats(
         SlotHolder.Occupied slotHolder,

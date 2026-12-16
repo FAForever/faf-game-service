@@ -1,14 +1,15 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
-import com.faforever.server.game.PlayerGameState.LaunchId;
+import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
-import com.faforever.server.game.dto.RatingRange;
-import com.faforever.server.game.dto.Visibility;
+import com.faforever.server.game.dto.setting.RatingRange;
+import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.InboundGameMessage;
@@ -31,18 +32,18 @@ import java.nio.charset.StandardCharsets;
 public class GameMessageHandler {
 
     private final Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter;
-    private final PlayerGameStateRegistry playerGameStates;
+    private final PlayerGameStateRegistry playerGameStatesRegistry;
     private final GameRegistry gameRegistry;
     private final GameMessageHandlerRepository gameMessageHandlerRepository;
     private final GameObjectRepository gameObjectRepository;
     private final MeterRegistry meterRegistry;
 
     GameMessageHandler(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
-                       PlayerGameStateRegistry playerGameStates, GameRegistry gameRegistry,
+                       PlayerGameStateRegistry playerGameStatesRegistry, GameRegistry gameRegistry,
                        GameMessageHandlerRepository gameMessageHandlerRepository,
                        GameObjectRepository gameObjectRepository, MeterRegistry meterRegistry) {
         this.outboundEmitter = outboundEmitter;
-        this.playerGameStates = playerGameStates;
+        this.playerGameStatesRegistry = playerGameStatesRegistry;
         this.gameRegistry = gameRegistry;
         this.gameMessageHandlerRepository = gameMessageHandlerRepository;
         this.gameObjectRepository = gameObjectRepository;
@@ -139,13 +140,13 @@ public class GameMessageHandler {
         GameDetails gameDetails = new GameDetails(visibility, hostMessage.password(), leaderboard,
                                                   GameType.PlayerControlled.CUSTOM, featuredMod, host,
                                                   new RatingRange(enforceRatingRange, ratingMin, ratingMax));
-        LaunchId launchId = new LaunchId.Host(requestId);
-        if (!playerGameStates.tryPrepareLaunch(host.id(), gameDetails.gameType(), launchId)) {
+        StartId startId = new StartId.Host(requestId);
+        if (!playerGameStatesRegistry.tryPrepareStart(host.id(), gameDetails.gameType(), startId)) {
             return hostFailed(sessionId, requestId, "player_not_ready");
         }
 
         GameHandler gameHandler = gameRegistry.create(title, mapName, gameDetails);
-        if (!playerGameStates.launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, host), launchId)) {
+        if (!playerGameStatesRegistry.start(gameHandler, new PlayerLaunchDetails.Manual(sessionId, host), startId)) {
             gameHandler.closeGame();
             return hostFailed(sessionId, requestId, "player_not_ready");
         }
@@ -186,11 +187,14 @@ public class GameMessageHandler {
             return joinFailed(sessionId, requestId, "bad_password", gameId);
         }
 
-        if (!gameHandler.isVisibleToPlayer(player)) {
+        if (!gameHandler.isVisibleToPlayer(playerId,
+                                           leaderboard -> gameMessageHandlerRepository.loadPlayerRating(playerId,
+                                                                                                        leaderboard.id())
+                                                                                      .orElse(null))) {
             return joinFailed(sessionId, requestId, "not_eligible", gameId);
         }
 
-        if (!playerGameStates.launch(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), null)) {
+        if (!playerGameStatesRegistry.start(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), null)) {
             return joinFailed(sessionId, requestId, "player_not_ready", gameId);
         }
 
@@ -215,13 +219,14 @@ public class GameMessageHandler {
             return false;
         }
 
-        if (!playerGameStates.tryRestore(playerId, gameId)) {
-            LOG.warn("Trying to reconnect player to game they are not a part of: game id {}", gameId);
+        if (!playerGameStatesRegistry.tryRestore(playerId, gameId)) {
+            LOG.warn("Trying to reconnect player to game while they are not in the proper state: game id {}", gameId);
             return false;
         }
 
         if (!gameHandler.updatePlayerSession(playerId, sessionId)) {
-            playerGameStates.removePlaying(playerId, gameId);
+            LOG.warn("Trying to reconnect player to game they are not a part of: game id {}", gameId);
+            playerGameStatesRegistry.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));
             return false;
         }
 

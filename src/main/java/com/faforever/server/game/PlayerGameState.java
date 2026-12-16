@@ -8,7 +8,7 @@ sealed interface PlayerGameState {
 
     record Playing(int gameId) implements PlayerGameState {}
 
-    record Launching(LaunchId launchId) implements PlayerGameState {}
+    record Starting(StartId startId) implements PlayerGameState {}
 
     record Locked(
             GameType.ServiceControlled gameType,
@@ -20,13 +20,13 @@ sealed interface PlayerGameState {
          * time.
          */
         boolean isExpired(Instant now) {
-            return now.isAfter(expirationTime);
+            return !now.isBefore(expirationTime);
         }
     }
 
-    sealed interface LaunchId {
-        record Host(String requestId) implements LaunchId {}
+    sealed interface StartId {
+        record Host(String requestId) implements StartId {}
 
-        record Service(String requestId) implements LaunchId {}
+        record Service(String requestId) implements StartId {}
     }
 }

@@ -161,10 +161,6 @@ class GameHandler {
 
     boolean updatePlayerSession(int playerId, long sessionId) {
         return withLock(() -> {
-            if (state == State.ENDED) {
-                LOG.warn("Trying to update session when game already ended");
-                return false;
-            }
             PlayerConnection playerConnection = playerConnections.get(playerId);
             if (playerConnection == null) {
                 LOG.warn("Trying to update session for player that is not connected to the game");
@@ -178,10 +174,6 @@ class GameHandler {
 
     boolean removePlayerSession(long sessionId, int playerId) {
         return withLock(() -> {
-            if (state == State.ENDED) {
-                LOG.warn("Trying to remove player when game already ended");
-                return false;
-            }
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
             if (playerConnection == null) {
                 LOG.debug("Trying to disconnect session for player session that is not connected to the game");
@@ -331,7 +323,15 @@ class GameHandler {
         }
 
         LOG.info("Launching game");
-        onLaunch();
+        launchedAt = instantSource.instant();
+        state = State.LIVE;
+        playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
+        publishUpdate();
+        // The rule for closing on disconnects changes from the host to every player
+        checkAllGone();
+
+        GameLaunchStats launchStats = gameSettings.createGameStats();
+        gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, launchStats));
     }
 
     private void forwardIceMessage(int receiverId, String iceMessage, int playerId) {
@@ -368,7 +368,10 @@ class GameHandler {
             LOG.info("Hosting game");
             sendGpg(playerConnection, new GPGMessage.HostGame(gameSettings.getMapFolderName()));
             playerConnection.stage = Stage.JOINED;
-            onHosted();
+            hostedAt = instantSource.instant();
+            state = State.LOBBY;
+            playerGameFilter = GameListings.createFilter(details, playerConnections::containsKey);
+            publishUpdate();
             // Players who reached the lobby before the host were waiting for it to host
             playersWaitingForHost().forEach(this::joinPeers);
         } else if (state == State.INITIALIZING) {
@@ -376,29 +379,6 @@ class GameHandler {
         } else {
             joinPeers(playerConnection);
         }
-    }
-
-    private void onHosted() {
-        if (state != State.INITIALIZING) {
-            LOG.warn("Tried marking game as hosted that is already hosted");
-            return;
-        }
-        hostedAt = instantSource.instant();
-        state = State.LOBBY;
-        playerGameFilter = GameListings.createFilter(details, playerConnections::containsKey);
-        publishUpdate();
-    }
-
-    private void onLaunch() {
-        launchedAt = instantSource.instant();
-        state = State.LIVE;
-        playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
-        publishUpdate();
-        // The rule for closing on disconnects changes from the host to every player
-        checkAllGone();
-
-        GameLaunchStats launchStats = gameSettings.createGameStats();
-        gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, instantSource.instant(), launchStats));
     }
 
     private void joinPeers(PlayerConnection joiner) {
@@ -431,10 +411,6 @@ class GameHandler {
         return playerConnections.values().stream().filter(connection -> connection.stage == Stage.IN_LOBBY).toList();
     }
 
-    private void tellWaitingPlayersHostLeft() {
-        playersWaitingForHost().forEach(waiting -> sendJoinFailed(waiting, "host_left_game"));
-    }
-
     private void sendJoinFailed(PlayerConnection playerConnection, String reason) {
         lobbyEmitter.send(OutboundGameMessage.forSession(playerConnection.sessionId,
                                                          new GameMessage.GameJoinFailed(null, reason, gameId)));
@@ -446,11 +422,6 @@ class GameHandler {
         if (!playerConnections.remove(playerId, playerConnection)) {
             LOG.warn("Tried removing player connection that was no longer associated with player id");
             return;
-        }
-
-        if (isHost(playerConnection) && state == State.INITIALIZING) {
-            LOG.warn("Host left before hosting the game");
-            closeGame();
         }
 
         // Only joined players are connected to each other, so only they have a peer connection to drop
@@ -471,7 +442,7 @@ class GameHandler {
     }
 
     private void releaseAllPlayers() {
-        tellWaitingPlayersHostLeft();
+        playersWaitingForHost().forEach(waiting -> sendJoinFailed(waiting, "host_left_game"));
         Set<PlayerConnection> remainingConnections = Set.copyOf(playerConnections.values());
         playerConnections.clear();
         remainingConnections.forEach(playerConnection -> {
@@ -510,9 +481,9 @@ class GameHandler {
         }
     }
 
-    /// The players the game cannot go on without: the host while in the lobby, or every player otherwise.
+    /// The players the game cannot go on without: the host until the game launches, or every player once it has.
     private List<PlayerConnection> requiredConnections() {
-        if (state == State.LOBBY) {
+        if (state == State.INITIALIZING || state == State.LOBBY) {
             return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
         }
         return List.copyOf(playerConnections.values());
@@ -558,8 +529,8 @@ class GameHandler {
     }
 
     private GameInfo createGameInfo() {
-        return withLock(() -> GameListings.createGameInfo(gameId, details, state, gameSettings, this::connectedPlayer,
-                                                          hostedAt, launchedAt));
+        return GameListings.createGameInfo(gameId, details, state, gameSettings, this::connectedPlayer, hostedAt,
+                                           launchedAt);
     }
 
     private @Nullable GamePlayer connectedPlayer(int playerId) {

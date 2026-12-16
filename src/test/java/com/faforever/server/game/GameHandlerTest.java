@@ -38,6 +38,7 @@ import com.faforever.server.testutil.ManualScheduledExecutorService;
 import io.micrometer.core.instrument.LongTaskTimer;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.TestConfigProperty;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
@@ -70,6 +71,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -80,6 +82,7 @@ import static org.mockito.Mockito.when;
 @QuarkusComponentTest
 class GameHandlerTest {
 
+    private static final int MAX_BUFFERED_MESSAGES = 2;
     private static final int GAME_ID = 101;
     private static final long HOST_SESSION_ID = 10;
     private static final long PLAYER_SESSION_ID = 20;
@@ -755,6 +758,64 @@ class GameHandlerTest {
             sendFromSession(PLAYER_SESSION_ID, PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
             assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+        }
+
+        @Test
+        void testMessagesFromNewSessionReplayedWhenRestored() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+
+            sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "first"));
+            sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "second"));
+            verify(gpgEmitter, never()).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "first")));
+
+            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+
+            var inOrder = inOrder(gpgEmitter);
+            inOrder.verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "first")));
+            inOrder.verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "second")));
+        }
+
+        @Test
+        void testMessagesFromOtherSessionNotReplayedWhenRestored() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            sendFromSession(OTHER_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate"));
+            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+
+            verify(gpgEmitter, never()).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate")));
+        }
+
+        @Test
+        @TestConfigProperty(key = "faf.max-message-queue-size", value = "" + GameHandlerTest.MAX_BUFFERED_MESSAGES)
+        void testBufferedMessagesReplayedOnlyOnce() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate"));
+            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate")));
+        }
+
+        @Test
+        void testMessagesFromUnrecognizedSessionBeyondLimitDropped() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            for (int i = 0; i <= MAX_BUFFERED_MESSAGES; i++) {
+                sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate" + i));
+            }
+            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+
+            for (int i = 0; i < MAX_BUFFERED_MESSAGES; i++) {
+                verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate" + i)));
+            }
+            verify(gpgEmitter, never()).send(
+                    gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate" + MAX_BUFFERED_MESSAGES)));
         }
 
         @Test

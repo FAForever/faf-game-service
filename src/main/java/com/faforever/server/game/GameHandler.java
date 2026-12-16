@@ -27,6 +27,7 @@ import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
@@ -35,6 +36,7 @@ import org.slf4j.MDC;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +75,7 @@ class GameHandler {
     private final GameResults gameResults = new GameResults();
 
     private final InstantSource instantSource;
+    private final int maxUnrecognizedSessionMessages;
 
     // Concurrent because the lobby filter checks membership without the game lock
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
@@ -97,7 +100,8 @@ class GameHandler {
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
-                GameSettings gameSettings, GameMetrics gameMetrics, InstantSource instantSource) {
+                GameSettings gameSettings, GameMetrics gameMetrics, InstantSource instantSource,
+                @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize) {
         this.lobbyEmitter = lobbyEmitter;
         this.gpgEmitter = gpgEmitter;
         this.gpgMessageExecutor = gpgMessageExecutor;
@@ -106,6 +110,7 @@ class GameHandler {
         this.gameMetrics = gameMetrics;
         this.instantSource = instantSource;
         this.scheduledExecutorService = scheduledExecutorService;
+        this.maxUnrecognizedSessionMessages = maxMessageQueueSize == 0 ? Integer.MAX_VALUE : maxMessageQueueSize;
         this.gameId = gameSetup.gameId();
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
@@ -168,6 +173,7 @@ class GameHandler {
             }
             playerConnection.sessionId = sessionId;
             setConnectedToServer(playerConnection, true);
+            replayUnrecognizedSessionMessages(playerConnection, sessionId);
             return true;
         });
     }
@@ -258,7 +264,7 @@ class GameHandler {
         }
 
         if (playerConnection.sessionId != message.sessionId()) {
-            LOG.warn("Received gpg message for player session different from registered session");
+            bufferUnrecognizedSessionMessage(playerConnection, message);
             return;
         }
 
@@ -294,6 +300,27 @@ class GameHandler {
             case GPGMessage.Unknown unknown -> LOG.info("Received unknown GPG message: {}", unknown);
             case GPGMessage.Invalid invalid -> LOG.info("Received invalid GPG message: {}", invalid);
         }
+    }
+
+    /// The player's game can send messages from a new session before the player restores their connection to the game
+    /// with it, so they are held until then.
+    private void bufferUnrecognizedSessionMessage(PlayerConnection playerConnection,
+                                                  InboundGPGMessage<GPGMessage.Client> message) {
+        if (playerConnection.unrecognizedSessionMessages.size() >= maxUnrecognizedSessionMessages) {
+            LOG.warn("Dropping gpg message from unrecognized player session, buffer is full");
+            return;
+        }
+        LOG.debug("Buffering gpg message from unrecognized player session until the player restores it");
+        playerConnection.unrecognizedSessionMessages.add(message);
+    }
+
+    /// Runs inline with the game lock held rather than on the gpg message executor, so the buffered messages are
+    /// processed before any message from the session that is still queued on the executor.
+    private void replayUnrecognizedSessionMessages(PlayerConnection playerConnection, long sessionId) {
+        List<InboundGPGMessage<GPGMessage.Client>> buffered = List.copyOf(
+                playerConnection.unrecognizedSessionMessages);
+        playerConnection.unrecognizedSessionMessages.clear();
+        buffered.stream().filter(message -> message.sessionId() == sessionId).forEach(this::processGPGMessage);
     }
 
     private void handleGameState(PlayerConnection playerConnection, GPGMessage.GameState.Value value) {
@@ -582,6 +609,8 @@ class GameHandler {
     private static final class PlayerConnection {
         private final GamePlayer player;
         private final Future<?> timeoutFuture;
+        /// GPG messages from sessions other than [#sessionId], in the order they were received.
+        private final List<InboundGPGMessage<GPGMessage.Client>> unrecognizedSessionMessages = new ArrayList<>();
 
         private long sessionId;
         private Stage stage = Stage.LAUNCHING;

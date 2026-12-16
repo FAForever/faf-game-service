@@ -45,7 +45,6 @@ import java.util.stream.Collectors;
 
 @Slf4j
 @ApplicationScoped
-@RunOnVirtualThread
 class PlayerRegistry {
 
     private final Event<PlayerEvent> playerEvent;
@@ -101,6 +100,7 @@ class PlayerRegistry {
     @Incoming("player-session-state")
     @Timed(value = "faf.player.session.update", histogram = true)
     @MDCPopulated
+    @RunOnVirtualThread
     void handlePlayerSessionStatus(@MeterTag(key = "state",
                                              resolver = PlayerSessionStateResolver.class) PlayerSessionState playerSessionStatus) {
         switch (playerSessionStatus.state()) {
@@ -170,6 +170,7 @@ class PlayerRegistry {
     @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @Timed(value = "faf.player.session.remove", histogram = true)
+    @RunOnVirtualThread
     void removeExpiredSessions() {
         Instant evaluationTime = instantSource.instant();
 
@@ -202,6 +203,7 @@ class PlayerRegistry {
     @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @Timed(value = "faf.player.leaderboard.update", histogram = true)
+    @RunOnVirtualThread
     void updatePlayerLeaderboardRatings() {
         Instant currentRatingUpdateTime = lastRatingUpdateTime;
         lastRatingUpdateTime = instantSource.instant();
@@ -240,6 +242,7 @@ class PlayerRegistry {
     @Scheduled(every = "1s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @Timed(value = "faf.player.game.update", histogram = true)
+    @RunOnVirtualThread
     void sendDirtyGames() {
         Map<Integer, GameInfoWithFilter> frozenDirtyGames = Map.copyOf(dirtyGames);
         if (frozenDirtyGames.isEmpty()) {

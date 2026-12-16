@@ -25,6 +25,7 @@ Use the Gradle wrapper (`./gradlew` on POSIX, `.\gradlew.bat` on Windows).
 | Compile (runs Error Prone and NullAway) | `./gradlew compileJava compileTestJava`                                    |
 | Run all tests                           | `./gradlew test`                                                           |
 | Run one test class                      | `./gradlew test --tests 'com.faforever.server.game.GameHandlerTest'`       |
+| Skip the integration tests (no Docker)  | `./gradlew test -PskipIntegrationTests`                                    |
 | Full build                              | `./gradlew build`                                                          |
 | Dev mode                                | `./gradlew quarkusDev` (needs MariaDB and RabbitMQ, see `application.yml`) |
 
@@ -79,7 +80,8 @@ All code is in `src/main/java/com/faforever/server/`:
 
 Tests are in `src/test/java/com/faforever/server/`, in the same package as the class under test. `testutil/` has
 `ManualInstantSource`, `CallerThreadExecutorService` and `ManualScheduledExecutorService` for deterministic time and
-threading; `game/MockGameHandlers` produces mocked `GameHandler`s for component tests.
+threading. Keep a test-only bean that replaces a real one (such as `GameRegistryTest.MockGameHandlers`, which produces
+mocked `GameHandler`s) as a static nested class of the test that uses it, so the integration tests don't pick it up.
 
 ## Code conventions
 
@@ -145,10 +147,15 @@ threading; `game/MockGameHandlers` produces mocked `GameHandler`s for component 
       and
       ends with `integration-test-cleanup.sql`. When the test data covers a new table, add it to the cleanup script.
     - Drive the app from the outside with `RabbitMQTestClient` (its channels are in the `%test` profile) and pick
-      messages by routing key. Use the `IntegrationTestBase` helpers: `connect`/`disconnect`, `inbound(...)`,
-      `send(...)` with a `ClientMessageCase`, `nextOutbound(...)`, `testDatabase.exists(...)` and `eventually()` (never
-      sleep). Always open sessions through `connect`, as online players stay in `PlayerRegistry`'s memory for the whole
-      run.
+      messages by routing key; `next` drops every message before the match, so take messages in the order they are sent.
+      Use the `IntegrationTestBase`
+      helpers: `connect`/`disconnect`, `send(...)` with a `ClientMessageCase`, `nextOutbound(...)`,
+      `nextLobbyMessage(...)`, the game flows (`host`, `hostLobby`, `join`, `setUpTwoPlayerGame`),
+      `testDatabase.exists(...)` and `eventually()` (never sleep). Always open sessions through `connect`: sessions,
+      games and player game states stay in memory for the whole run, and the base class closes every game, frees every
+      player and ends the sessions after each test.
+    - `PlayerRegistryTestAccess` and `GameTestAccess` (test sources, in the `player` and `game` packages) expose the
+      package-private registries to the integration tests.
     - `MessageRoutingIntegrationTest` covers exchanges, routing keys and message properties, one class per handler
       covers
       each message's happy path, and `ServiceContractIntegrationTest` pins the JSON other services see. The client

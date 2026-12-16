@@ -1,0 +1,104 @@
+package com.faforever.server.integration;
+
+import io.quarkus.test.common.WithTestResource;
+import io.quarkus.test.junit.QuarkusTest;
+import org.json.JSONException;
+import org.junit.jupiter.api.Test;
+import org.skyscreamer.jsonassert.JSONAssert;
+import org.skyscreamer.jsonassert.JSONCompareMode;
+import tools.jackson.databind.JsonNode;
+
+import java.util.Set;
+
+import static com.faforever.server.integration.ClientMessageCase.gpg;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.is;
+
+/// Pins the JSON the other services receive, as published through the broker. A failure here means another service
+/// would see the change.
+@QuarkusTest
+@WithTestResource(FafDbMigrationResource.class)
+class ServiceContractIntegrationTest extends IntegrationTestBase {
+
+    @Test
+    void playerLockResponse() throws InterruptedException, JSONException {
+        rabbit.publishToLobby("player.lock.request", lockRequest("lock-1", HOST_ID, "acquire"),
+                              RabbitMQTestClient.LOBBY_QUEUE);
+
+        JSONAssert.assertEquals("""
+                                {"request_id": "lock-1", "state": {"@type": "accepted"}}
+                                """, rabbit.lobbyMessages().next(RabbitMQTestClient.LOBBY_QUEUE).body(),
+                                JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void gameLaunchResponse() throws InterruptedException, JSONException {
+        long hostSessionId = connect(HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+
+        rabbit.publishToLobby("game.launch.request", launchRequest("launch-1", hostSessionId, joinerSessionId),
+                              RabbitMQTestClient.LOBBY_QUEUE);
+
+        String response = rabbit.lobbyMessages().next(RabbitMQTestClient.LOBBY_QUEUE).body();
+        int gameId = jsonMapper.readTree(response).path("state").path("game_id").asInt();
+        JSONAssert.assertEquals("""
+                                {"request_id": "launch-1", "state": {"@type": "accepted", "game_id": %d}}
+                                """.formatted(gameId), response, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void gameLaunchSuccessAndGameResults() throws InterruptedException, JSONException {
+        long hostSessionId = connect(HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        rabbit.publishToLobby("game.launch.request", launchRequest("launch-1", hostSessionId, joinerSessionId),
+                              RabbitMQTestClient.LOBBY_QUEUE);
+        int gameId = json(rabbit.lobbyMessages().next(RabbitMQTestClient.LOBBY_QUEUE)).path("state")
+                                                                                      .path("game_id")
+                                                                                      .asInt();
+        nextOutbound(forSession(hostSessionId), "game_launch");
+        nextOutbound(forSession(joinerSessionId), "game_launch");
+        send(gpg("GameState", "Lobby"), hostSessionId, HOST_ID);
+        nextOutbound(forSession(hostSessionId), "HostGame");
+
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+
+        JSONAssert.assertEquals("""
+                                {"@type": "success", "game_id": %d}
+                                """.formatted(gameId), lobbyBody("game.launch.success", gameId),
+                                JSONCompareMode.NON_EXTENSIBLE);
+
+        send(gpg("GameState", "Ended"), hostSessionId, HOST_ID);
+        send(gpg("GameState", "Ended"), joinerSessionId, JOINER_ID);
+
+        JSONAssert.assertEquals("""
+                                {"game_id": %d, "rating_type": "ladder_1v1"}
+                                """.formatted(gameId), lobbyBody("success.gameResults.create", gameId),
+                                JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void gameLaunchFailure() throws InterruptedException, JSONException {
+        long sessionId = connect(HOST_ID);
+        int gameId = hostLobby(sessionId, HOST_ID);
+
+        send(gpg("GameState", "Ended"), sessionId, HOST_ID);
+
+        JSONAssert.assertEquals("""
+                                {"@type": "failure", "game_id": %d}
+                                """.formatted(gameId), lobbyBody("game.launch.failure", gameId),
+                                JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void schemaDetails() throws InterruptedException {
+        rabbit.publishToLobby("schema.request", "{}", RabbitMQTestClient.LOBBY_QUEUE);
+
+        JsonNode details = json(rabbit.lobbyMessages().next(RabbitMQTestClient.LOBBY_QUEUE));
+        assertThat(Set.copyOf(details.propertyNames()), is(Set.of("command", "direction", "schema", "route")));
+        assertThat(details.path("schema").isObject(), is(true));
+    }
+
+    private String lobbyBody(String routingKey, int gameId) throws InterruptedException {
+        return rabbit.lobbyMessages().next(routingKey, received -> forGame(gameId).test(json(received))).body();
+    }
+}

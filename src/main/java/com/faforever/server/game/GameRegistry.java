@@ -32,7 +32,6 @@ import java.util.stream.Collectors;
 /// Owns the active [GameHandler]s and assigns their game ids.
 @Slf4j
 @ApplicationScoped
-@RunOnVirtualThread
 class GameRegistry {
 
     private final Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter;
@@ -110,6 +109,7 @@ class GameRegistry {
 
     @Scheduled(every = "15s", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @RunOnVirtualThread
     void updateGameMultiGauge() {
         List<MultiGauge.Row<Number>> rows = games.values()
                                                  .stream()

@@ -20,13 +20,20 @@ import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -290,4 +297,39 @@ class GameRegistryTest {
 
     @Singleton
     static class TestMeterRegistry extends SimpleMeterRegistry {}
+
+    /// Produces mocked [GameHandler]s, recording which handlers were created and destroyed. Each handler reports the
+    /// game id and details of the [GameSetup] it was created with.
+    @Singleton
+    static class MockGameHandlers {
+
+        private final List<GameHandler> created = Collections.synchronizedList(new ArrayList<>());
+        private final List<GameHandler> destroyed = Collections.synchronizedList(new ArrayList<>());
+
+        GameHandler getLastCreated() {
+            return created.getLast();
+        }
+
+        boolean wasDestroyed(GameHandler gameHandler) {
+            return destroyed.contains(gameHandler);
+        }
+
+        int getDestroyedCount(GameHandler gameHandler) {
+            return Collections.frequency(destroyed, gameHandler);
+        }
+
+        @Produces
+        @Dependent
+        GameHandler gameHandler(GameSetup gameSetup) {
+            GameHandler gameHandler = Mockito.mock(GameHandler.class);
+            when(gameHandler.getGameId()).thenReturn(gameSetup.gameId());
+            when(gameHandler.getDetails()).thenReturn(gameSetup.details());
+            created.add(gameHandler);
+            return gameHandler;
+        }
+
+        void dispose(@Disposes GameHandler gameHandler) {
+            destroyed.add(gameHandler);
+        }
+    }
 }

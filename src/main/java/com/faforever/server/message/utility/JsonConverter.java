@@ -7,6 +7,7 @@ import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Message;
+import tools.jackson.databind.JavaType;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.lang.reflect.Type;
@@ -35,14 +36,13 @@ public class JsonConverter implements MessageConverter {
 
     @Override
     public Message<?> convert(Message<?> in, Type target) {
-        if (!(target instanceof Class<?> clazz)) {
-            throw new IllegalArgumentException("Unknown target type");
-        }
+        // The full type, as a payload can be generic (for example Map<String, String>)
+        JavaType javaType = jsonMapper.constructType(target);
         try {
             return in.withPayload(switch (in.getPayload()) {
-                case JsonObject jsonObject -> jsonObject.mapTo(clazz);
-                case byte[] byteArray -> jsonMapper.readValue(byteArray, clazz);
-                case String string -> jsonMapper.readValue(string, clazz);
+                case JsonObject jsonObject -> jsonMapper.convertValue(jsonObject.getMap(), javaType);
+                case byte[] byteArray -> jsonMapper.readValue(byteArray, javaType);
+                case String string -> jsonMapper.readValue(string, javaType);
                 default -> throw new IllegalArgumentException("Unknown payload type");
             });
         } catch (RuntimeException e) {

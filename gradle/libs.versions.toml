@@ -25,6 +25,8 @@ quarkus-smallrye-health = { module = "io.quarkus:quarkus-smallrye-health" }
 quarkus-junit = { module = "io.quarkus:quarkus-junit" }
 quarkus-junit-component = { module = "io.quarkus:quarkus-junit-component" }
 quarkus-junit-mockito = { module = "io.quarkus:quarkus-junit-mockito" }
+testcontainers = { module = "org.testcontainers:testcontainers" }
+awaitility = { module = "org.awaitility:awaitility" }
 
 # Other (versions managed by the Quarkus BOM)
 micrometer-java21 = { module = "io.micrometer:micrometer-java21" }

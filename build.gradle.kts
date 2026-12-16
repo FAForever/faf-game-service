@@ -60,6 +60,8 @@ dependencies {
     testImplementation(libs.hamcrest)
     testImplementation(libs.jsonassert)
     testImplementation(libs.networknt.json.schema.validator)
+    testImplementation(libs.testcontainers)
+    testImplementation(libs.awaitility)
 }
 
 testlogger {
@@ -80,6 +82,13 @@ nullaway {
 }
 
 tasks.withType<Test> {
+    // The integration tests need Docker for Dev Services; leave them out with -PskipIntegrationTests
+    val skipIntegrationTests = providers.gradleProperty("skipIntegrationTests").isPresent
+    useJUnitPlatform {
+        if (skipIntegrationTests) {
+            excludeTags("integration")
+        }
+    }
     systemProperty("java.util.logging.manager", "org.jboss.logmanager.LogManager")
     val agentPath = mockitoAgent.asPath
     jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-javaagent:$agentPath") })
@@ -102,4 +111,10 @@ tasks.withType<JavaCompile> {
 
 tasks.withType<QuarkusDev> {
     notCompatibleWithConfigurationCache("Access disallowed types")
+    // Dev mode uses the gitops-stack Tilt services by default. Switch to Dev Services containers with
+    // ./gradlew quarkusDev -Dquarkus.profile=dev,devservices
+    jvmArguments.add(
+        providers.systemProperty("quarkus.profile")
+            .orElse("dev,tiltservices")
+            .map { "-Dquarkus.profile=$it" })
 }

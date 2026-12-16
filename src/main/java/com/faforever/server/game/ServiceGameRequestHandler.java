@@ -38,7 +38,6 @@ import java.util.stream.Collectors;
 /// Handles player lock and game launch requests from other services.
 @Slf4j
 @ApplicationScoped
-@RunOnVirtualThread
 @RequiredArgsConstructor
 class ServiceGameRequestHandler {
 
@@ -55,6 +54,7 @@ class ServiceGameRequestHandler {
     @Incoming("player-lock-request")
     @Outgoing("player-lock-response")
     @Timed(value = "faf.player.lock.handle", histogram = true)
+    @RunOnVirtualThread
     Message<PlayerLockResponse> handlePlayerLockRequest(Message<PlayerLockRequest> message) {
         PlayerLockRequest request = message.getPayload();
 
@@ -93,6 +93,7 @@ class ServiceGameRequestHandler {
     @Outgoing("game-launch-response")
     @Timed(value = "faf.game.launch", histogram = true)
     @Counted(value = "faf.games.action", extraTags = {"type", "service-launch"})
+    @RunOnVirtualThread
     Message<ServiceGameResponse> handleServiceLaunchRequest(Message<ServiceGameRequest> message) {
         ServiceGameRequest request = message.getPayload();
         GameType.ServiceControlled gameType = request.gameType();

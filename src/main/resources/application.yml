@@ -31,7 +31,7 @@ quarkus:
     profile: test,devservices
 
 faf:
-  minimum-database-version: 143
+  minimum-database-version: 144
   max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
 
 # Shared by the application's channels and the integration test channels
@@ -191,6 +191,11 @@ mp:
   quarkus:
     scheduler:
       enabled: false
+    datasource:
+      jdbc:
+        additional-jdbc-properties:
+          # TestDatabase runs each integration test script as one statement
+          allowMultiQueries: true
     log:
       console:
         json:
@@ -198,6 +203,42 @@ mp:
       category:
         "com.faforever":
           level: DEBUG
+  # The integration tests' RabbitMQTestClient, which plays the lobby gateway and the other services
+  mp:
+    messaging:
+      outgoing:
+        test-lobby:
+          connector: smallrye-rabbitmq
+          exchange:
+            name: ${reference.faf.lobby-exchange}
+            durable: true
+        test-client:
+          connector: smallrye-rabbitmq
+          exchange:
+            name: ${reference.faf.client-exchange}
+            durable: true
+      incoming:
+        # The queue name is also the routing key for replies sent to it through the default exchange
+        test-lobby-messages:
+          connector: smallrye-rabbitmq
+          queue:
+            name: test-lobby-messages
+            exclusive: true
+            auto-delete: true
+          exchange:
+            name: ${reference.faf.lobby-exchange}
+            durable: true
+          routing-keys: "#"
+        test-client-messages:
+          connector: smallrye-rabbitmq
+          queue:
+            name: test-client-messages
+            exclusive: true
+            auto-delete: true
+          exchange:
+            name: ${reference.faf.client-exchange}
+            durable: true
+          routing-keys: "#"
 
 "%devservices":
   quarkus:

@@ -172,9 +172,3 @@ mocked `GameHandler`s) as a static nested class of the test that uses it, so the
   `LobbySchemaRegistrarTest`.
 - **Service messages:** when you add or change a message exchanged with another service, update
   `ServiceMessageSerializationTest`, and coordinate the change with the service on the other side.
-
-## Git
-
-- Work on a branch, not `main`. Commit messages are short imperative sentences (for example "Breakup GameTracker to
-  isolate responsibilities").
-- Before committing, run `./gradlew build` and make sure it passes. It includes static analysis.

@@ -125,6 +125,15 @@ public class PlayerGameStateRegistry {
         states.remove(playerId, new Playing(gameId));
     }
 
+    /// Lets the game the player is playing know their session is still open, which reconnects them to a game restored
+    /// after this service restarted.
+    void onSessionExisting(@Observes PlayerSessionLifecycleEvent.Existing event) {
+        GameHandler gameHandler = getGame(event.playerId());
+        if (gameHandler != null) {
+            gameHandler.confirmPlayerSession(event.playerId(), event.sessionId());
+        }
+    }
+
     /// Marks the player disconnected from the game they are playing. Their playing state is only cleared when the game
     /// accepts the disconnect, so a session already replaced by a restore keeps it; locks and starts are kept.
     void onSessionGone(@Observes PlayerSessionLifecycleEvent.Gone event) {

@@ -56,6 +56,36 @@ class GameResults {
         }
     }
 
+    GameSnapshot.Results snapshot() {
+        List<GameSnapshot.ReportedResult> reported = reportedArmyResults.entrySet().stream().flatMap(
+                army -> army.getValue().entrySet().stream().map(report -> {
+                    ResultDetails result = report.getValue();
+                    return new GameSnapshot.ReportedResult(army.getKey(), report.getKey(),
+                                                           outcomeName(result.outcome()), result.score(),
+                                                           result.metadata());
+                })).toList();
+        return new GameSnapshot.Results(desyncs, reported);
+    }
+
+    /// Replaces the reported results and desyncs with the ones in `results`, from [#snapshot].
+    void restore(GameSnapshot.Results results) {
+        desyncs = results.desyncs();
+        reportedArmyResults.clear();
+        results.reported()
+               .forEach(report -> reportedArmyResults.computeIfAbsent(report.army(), _ -> new ConcurrentHashMap<>())
+                                                     .put(report.playerId(), new ResultDetails(
+                                                             ResultDetails.Outcome.of(report.outcome()),
+                                                             report.score(), report.metadata())));
+    }
+
+    /// The outcome as the game sends it, which [ResultDetails.Outcome#of] parses back to the same outcome.
+    private static String outcomeName(ResultDetails.Outcome outcome) {
+        return switch (outcome) {
+            case ResultDetails.Outcome.Known known -> known.name();
+            case ResultDetails.Outcome.Unknown(String value) -> value;
+        };
+    }
+
     /// The game is valid unless it had more than [#MAX_DESYNCS] desyncs or the team results do not agree on a single
     /// outcome.
     GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {

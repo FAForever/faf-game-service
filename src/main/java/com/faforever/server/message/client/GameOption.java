@@ -16,6 +16,7 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
     static GameOption of(KeyValue keyValue) {
         final OptionValue value = keyValue.value();
         return switch (keyValue.key().toLowerCase(Locale.ROOT)) {
+            case "title" -> new Title(value.strValue());
             case "victory" -> Victory.of(value.strValue());
             case "unranked" -> Unranked.of(value.strValue());
             case "teamlock" -> TeamLock.of(value.strValue());

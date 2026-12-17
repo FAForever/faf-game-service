@@ -10,9 +10,23 @@ quarkus:
   datasource:
     '"faf-lobby"':
       db-kind: mariadb
+    '"game-snapshots"':
+      db-kind: postgresql
   hibernate-orm:
     '"faf-lobby"':
       datasource: faf-lobby
+    '"game-snapshots"':
+      datasource: game-snapshots
+      # Flyway migrates the schema
+      schema-management:
+        strategy: none
+  flyway:
+    # The FAF database schema belongs to faf-db; this service never migrates it
+    '"faf-lobby"':
+      active: false
+    '"game-snapshots"':
+      migrate-at-start: true
+      locations: db/game-snapshots
   management:
     enabled: true
   http:
@@ -37,11 +51,17 @@ quarkus:
 faf:
   minimum-database-version: 144
   max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
+  game-snapshot:
+    # A game whose last change is older than this when the service starts is closed rather than resumed
+    max-age: ${reference.faf.game-snapshot-max-age-ms}ms
 
 # Shared by the application's channels and the integration test channels
 reference:
   faf:
     instance-id: ${HOSTNAME:local}
+    # In milliseconds, the unit of a queue's message TTL. Also the message TTL of the durable queues that keep the
+    # messages changing games while the service restarts: an older message would only reach a game closed on restore
+    game-snapshot-max-age-ms: ${GAME_SNAPSHOT_MAX_AGE_MS:600000}
     lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
     client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
     routing-key:
@@ -120,22 +140,33 @@ mp:
         connector: smallrye-rabbitmq
         queue:
           name: game.message.game.${reference.faf.instance-id}
-          exclusive: true
-          auto-delete: true
+          durable: true
+          exclusive: false
+          auto-delete: false
+          ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
           durable: true
         routing-keys: ${reference.faf.routing-key.game-inbound}
+        # Paused until GameSnapshotRestorer has restored the recorded games (GameSnapshotRestorer.PAUSED_CHANNELS)
+        pausable:
+          ~: true
+          initially-paused: true
       gpg-inbound:
         connector: smallrye-rabbitmq
         queue:
           name: game.message.gpg.${reference.faf.instance-id}
-          exclusive: true
-          auto-delete: true
+          durable: true
+          exclusive: false
+          auto-delete: false
+          ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
           durable: true
         routing-keys: ${reference.faf.routing-key.gpg-inbound}
+        pausable:
+          ~: true
+          initially-paused: true
       player-session-state:
         connector: smallrye-rabbitmq
         queue:
@@ -146,6 +177,9 @@ mp:
           name: ${reference.faf.lobby-exchange}
           durable: true
         routing-keys: ${reference.faf.routing-key.player-session-update}
+        pausable:
+          ~: true
+          initially-paused: true
       lobby-schema-request:
         connector: smallrye-rabbitmq
         exchange:
@@ -163,9 +197,14 @@ mp:
           durable: true
         queue:
           name: game.launch.request.${reference.faf.instance-id}
-          exclusive: true
-          auto-delete: true
+          durable: true
+          exclusive: false
+          auto-delete: false
+          ttl: ${reference.faf.game-snapshot-max-age-ms}
         routing-keys: ${reference.faf.routing-key.game-launch-request}
+        pausable:
+          ~: true
+          initially-paused: true
       player-lock-request:
         connector: smallrye-rabbitmq
         exchange:
@@ -176,6 +215,9 @@ mp:
           exclusive: true
           auto-delete: true
         routing-keys: ${reference.faf.routing-key.player-lock-request}
+        pausable:
+          ~: true
+          initially-paused: true
 
 # Not set for devservices: Dev Services only start when these are unset
 "%prod,tiltservices":
@@ -186,6 +228,11 @@ mp:
         password: ${DATABASE_PASSWORD:banana}
         jdbc:
           url: jdbc:mariadb://${LOBBY_DATABASE_HOST:localhost}:${LOBBY_DATABASE_PORT:3306}/${LOBBY_DATABASE_NAME:faf_lobby}?ssl=false
+      '"game-snapshots"':
+        username: ${DATABASE_USERNAME:faf-game-service}
+        password: ${DATABASE_PASSWORD:banana}
+        jdbc:
+          url: jdbc:postgresql://${SNAPSHOT_DATABASE_HOST:localhost}:${SNAPSHOT_DATABASE_PORT:5432}/${SNAPSHOT_DATABASE_NAME:faf-game-snapshots}
   rabbitmq-host: ${RABBITMQ_HOST:localhost}
   rabbitmq-port: ${RABBITMQ_PORT:5672}
   rabbitmq-username: ${RABBITMQ_USER:faf-game-service}
@@ -272,5 +319,8 @@ mp:
           level: DEBUG
     hibernate-orm:
       '"faf-lobby"':
+        log:
+          sql: true
+      '"game-snapshots"':
         log:
           sql: true

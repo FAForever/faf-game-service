@@ -154,6 +154,40 @@ class GameRegistryTest {
         assertSame(second, gameRegistry.get(MAX_GAME_ID + 2));
     }
 
+    private static GameSnapshot snapshot(int gameId) {
+        GameSnapshot snapshot = GameSnapshotSerializationTest.SNAPSHOT;
+        return new GameSnapshot(gameId, snapshot.state(), snapshot.hostedAt(), snapshot.launchedAt(),
+                                snapshot.details(), snapshot.players(), snapshot.settings(), snapshot.results());
+    }
+
+    @Test
+    void testRestore() {
+        GameSnapshot snapshot = snapshot(MAX_GAME_ID + 5);
+
+        GameHandler gameHandler = gameRegistry.restore(snapshot);
+
+        assertSame(gameHandlers.getLastCreated(), gameHandler);
+        assertEquals(MAX_GAME_ID + 5, gameHandler.getGameId());
+        assertEquals(snapshot.details().toGameDetails(), gameHandler.getDetails());
+        assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 5));
+        verify(gameHandler).restore(snapshot);
+    }
+
+    @Test
+    void testCreateAfterRestoreAssignsHigherGameIds() {
+        gameRegistry.restore(snapshot(MAX_GAME_ID + 5));
+        gameRegistry.restore(snapshot(MAX_GAME_ID - 5));
+
+        assertEquals(MAX_GAME_ID + 6, create().getGameId());
+    }
+
+    @Test
+    void testRestoreExistingGameFails() {
+        gameRegistry.restore(snapshot(MAX_GAME_ID + 5));
+
+        assertThrows(IllegalStateException.class, () -> gameRegistry.restore(snapshot(MAX_GAME_ID + 5)));
+    }
+
     @Test
     void testGameIdsStartAfterOneWithoutExistingGames() {
         when(gameRegistryRepository.findMaxGameId()).thenReturn(Optional.empty());

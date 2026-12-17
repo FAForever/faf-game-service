@@ -16,6 +16,13 @@ public sealed interface PlayerSessionLifecycleEvent extends PlayerEvent {
         }
     }
 
+    /// A session that was already open, reported again by the lobby gateway: when this service starts and asks for
+    /// every open session, or to extend the session's expiry.
+    record Existing(
+            int playerId,
+            long sessionId
+    ) implements PlayerSessionLifecycleEvent {}
+
     record Gone(
             int playerId,
             long sessionId

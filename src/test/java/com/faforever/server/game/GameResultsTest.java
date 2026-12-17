@@ -1,11 +1,8 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
-import com.faforever.server.domain.GameVictory;
-import com.faforever.server.game.dto.setting.FAFMap;
 import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.stat.GameFinishStats;
-import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.message.client.GPGMessage;
@@ -56,9 +53,33 @@ class GameResultsTest {
         return new GamePlayerStats(slotHolder, DEFAULT_FACTION, army, team, army, army);
     }
 
-    private static GameLaunchStats launchStats(Collection<GamePlayerStats> playerStats, GameValidity validity) {
-        return new GameLaunchStats("title", new FAFMap.Vault(1, true), validity, GameVictory.DEMORALIZATION,
-                                   Set.copyOf(playerStats));
+    @Test
+    void testRestoreFromSnapshot() {
+        gameResults.handleGameResults(PLAYER_1, new GPGMessage.GameResult(1, new ResultDetails(VICTORY, 10,
+                                                                                               List.of("recall"))));
+        gameResults.handleGameResults(PLAYER_2, new GPGMessage.GameResult(1, new ResultDetails(UNKNOWN, 5, List.of())));
+        gameResults.handleGameResults(PLAYER_2, new GPGMessage.GameResult(2, new ResultDetails(MUTUAL_DRAW, -1,
+                                                                                               List.of())));
+        gameResults.recordDesync();
+
+        GameResults restored = new GameResults();
+        restored.restore(gameResults.snapshot());
+
+        assertThat(Set.copyOf(restored.snapshot().reported()), is(Set.copyOf(gameResults.snapshot().reported())));
+        assertThat(restored.snapshot().desyncs(), is(1L));
+        assertThat(restored.computeFinishStats(ONE_VS_ONE), is(gameResults.computeFinishStats(ONE_VS_ONE)));
+    }
+
+    @Test
+    void testRestoreFromSnapshotWithTooManyDesyncs() {
+        for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        GameResults restored = new GameResults();
+        restored.restore(gameResults.snapshot());
+
+        assertThat(restored.computeFinishStats(ONE_VS_ONE).validity(), is(GameValidity.TOO_MANY_DESYNCS));
     }
 
     private GameFinishStats computeFinishStats(long desyncs) {

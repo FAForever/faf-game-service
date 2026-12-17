@@ -68,6 +68,7 @@ class GameHandler {
     private final Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
     private final ExecutorService gpgMessageExecutor;
     private final Event<GameEvent> gameEvent;
+    private final Event<GameSnapshot> snapshotEvent;
 
     private final GameMetrics gameMetrics;
 
@@ -93,12 +94,13 @@ class GameHandler {
     @Getter
     private volatile State state = State.INITIALIZING;
     private volatile PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
-    private volatile GameInfo snapshot;
+    private volatile GameInfo gameInfo;
 
     GameHandler(GameSetup gameSetup,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
+                Event<GameSnapshot> snapshotEvent,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettings gameSettings, GameMetrics gameMetrics, InstantSource instantSource,
                 @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize) {
@@ -106,6 +108,7 @@ class GameHandler {
         this.gpgEmitter = gpgEmitter;
         this.gpgMessageExecutor = gpgMessageExecutor;
         this.gameEvent = gameEvent;
+        this.snapshotEvent = snapshotEvent;
         this.gameSettings = gameSettings;
         this.gameMetrics = gameMetrics;
         this.instantSource = instantSource;
@@ -114,7 +117,7 @@ class GameHandler {
         this.gameId = gameSetup.gameId();
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
-        this.snapshot = createGameInfo();
+        this.gameInfo = createGameInfo();
     }
 
     boolean isJoinable() {
@@ -130,7 +133,7 @@ class GameHandler {
     }
 
     GameInfo getGameInfo() {
-        return snapshot;
+        return gameInfo;
     }
 
     /// A player who is already part of the game is left as they are, keeping their session and peer connections.
@@ -155,6 +158,7 @@ class GameHandler {
             try {
                 lobbyEmitter.send(OutboundGameMessage.forSession(playerConnection.sessionId,
                                                                  launchResponse(playerLaunchDetails)));
+                recordSnapshot();
                 return StartResult.STARTED;
             } catch (RuntimeException e) {
                 LOG.warn("Unable to send launch message", e);
@@ -172,9 +176,55 @@ class GameHandler {
                 return false;
             }
             playerConnection.sessionId = sessionId;
+            recordSnapshot();
             setConnectedToServer(playerConnection, true);
             replayUnrecognizedSessionMessages(playerConnection, sessionId);
             return true;
+        });
+    }
+
+    /// Marks the player connected to the server again if `sessionId` is still the session they play the game from,
+    /// as when the session outlived a restart of this service.
+    void confirmPlayerSession(int playerId, long sessionId) {
+        withLock(() -> {
+            PlayerConnection playerConnection = connectionFor(playerId, sessionId);
+            if (playerConnection != null && !playerConnection.connectedToServer) {
+                LOG.info("Player {} confirmed their session {} to the game", playerId, sessionId);
+                setConnectedToServer(playerConnection, true);
+            }
+        });
+    }
+
+    /// Brings a game just created for `snapshot` back to the state recorded in it.
+    ///
+    /// Every player starts out disconnected from the server, since their session may have ended while the service was
+    /// down. They count as connected again once their session is confirmed ([#confirmPlayerSession]) or restored
+    /// ([#updatePlayerSession]); otherwise the game closes after the disconnect grace period. A player whose game
+    /// had not reached the lobby gets a full [#PLAYER_TIMEOUT] again.
+    void restore(GameSnapshot snapshot) {
+        withLock(() -> {
+            state = snapshot.state();
+            hostedAt = snapshot.hostedAt();
+            launchedAt = snapshot.launchedAt();
+            gameSettings.restore(snapshot.settings());
+            gameResults.restore(snapshot.results());
+            snapshot.players().forEach(restoredPlayer -> {
+                PlayerConnection playerConnection = new PlayerConnection(restoredPlayer.player(),
+                                                                         restoredPlayer.sessionId(),
+                                                                         this::scheduleTimeout);
+                playerConnection.stage = restoredPlayer.stage();
+                playerConnection.connectedToServer = false;
+                playerConnections.put(restoredPlayer.player().id(), playerConnection);
+            });
+            playerGameFilter = switch (state) {
+                case INITIALIZING, ENDED -> PlayerGameFilter.VISIBLE_TO_NONE;
+                case LOBBY -> GameListings.createFilter(details, playerConnections::containsKey);
+                case LIVE -> PlayerGameFilter.VISIBLE_TO_ALL;
+            };
+            LOG.info("Restored game {} in state {} with players {}", gameId, state, playerConnections.keySet());
+
+            publishUpdate();
+            checkAllGone();
         });
     }
 
@@ -276,11 +326,17 @@ class GameHandler {
             case GPGMessage.EnforceRating _ -> {}
             case GPGMessage.Bottleneck bottleneck -> LOG.debug("Bottleneck detected: {}", bottleneck);
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
-            case GPGMessage.Desync _ -> gameResults.recordDesync();
+            case GPGMessage.Desync _ -> {
+                gameResults.recordDesync();
+                recordSnapshot();
+            }
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
             case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
-            case GPGMessage.GameResult gameResult -> gameResults.handleGameResults(playerId, gameResult);
+            case GPGMessage.GameResult gameResult -> {
+                gameResults.handleGameResults(playerId, gameResult);
+                recordSnapshot();
+            }
             case GPGMessage.GameState(GPGMessage.GameState.Value value) -> handleGameState(playerConnection, value);
             case GPGMessage.IceMsg(int receiverId, String iceMessage) ->
                     forwardIceMessage(receiverId, iceMessage, playerId);
@@ -431,6 +487,7 @@ class GameHandler {
                                                                         false));
                          });
         joiner.stage = Stage.JOINED;
+        recordSnapshot();
     }
 
     /// Players only wait in the lobby before the game is hosted; once it is, they are joined as they arrive.
@@ -566,8 +623,26 @@ class GameHandler {
     }
 
     private void publishUpdate() {
-        snapshot = createGameInfo();
-        gameEvent.fire(new GameUpdateEvent(snapshot, playerGameFilter));
+        gameInfo = createGameInfo();
+        gameEvent.fire(new GameUpdateEvent(gameInfo, playerGameFilter));
+        recordSnapshot();
+    }
+
+    /// Called with the game lock held after every change [#restore] needs. An ended game fires none: its snapshot is
+    /// deleted when the game's [GameLifecycleEvent.Closed] event fires.
+    private void recordSnapshot() {
+        if (state == State.ENDED) {
+            return;
+        }
+
+        List<GameSnapshot.Player> players = playerConnections.values()
+                                                             .stream()
+                                                             .map(connection -> new GameSnapshot.Player(
+                                                                     connection.player, connection.sessionId,
+                                                                     connection.stage))
+                                                             .toList();
+        snapshotEvent.fire(new GameSnapshot(gameId, state, hostedAt, launchedAt, GameSnapshot.Details.of(details),
+                                            players, gameSettings.snapshot(), gameResults.snapshot()));
     }
 
     private void withLock(Runnable action) {
@@ -596,7 +671,7 @@ class GameHandler {
         INITIALIZING, LOBBY, LIVE, ENDED
     }
 
-    private enum Stage {
+    enum Stage {
         /// The player times out if their game does not reach the lobby.
         LAUNCHING,
         /// The player's game reached the lobby before the host hosted.

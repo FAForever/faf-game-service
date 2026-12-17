@@ -9,6 +9,7 @@ import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
+import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import jakarta.enterprise.context.Dependent;
@@ -17,8 +18,10 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -53,6 +56,9 @@ class GameSettings {
     private GameOption.Victory.Value victory = new GameOption.Unknown("");
     private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
+    /// The game options this service doesn't know, by option key. The game sends an option again whenever it changes,
+    /// so the latest value replaces the earlier one.
+    private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
 
     GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
         this.gameSettingsHandlerRepository = gameSettingsHandlerRepository;
@@ -97,7 +103,10 @@ class GameSettings {
                          .forEach(slot -> slotHolderMap.putIfAbsent(slot, SlotHolder.Empty.INSTANCE));
             }
             case GameOption.Title(String value) -> gameTitle = value;
-            case GameOption.Other other -> LOG.debug("Received other game option {}", other);
+            case GameOption.Other(String key, OptionValue value) -> {
+                LOG.debug("Received other game option {}: {}", key, value);
+                otherOptions.put(key, value);
+            }
         }
     }
 
@@ -176,6 +185,82 @@ class GameSettings {
 
     public Map<String, String> getSimMods() {
         return simMods.stream().collect(Collectors.toMap(SimMod::uid, SimMod::name));
+    }
+
+    GameSnapshot.Settings snapshot() {
+        // GameOption.of never parses a known key as Other, so the other options can't replace a known one
+        Map<String, String> options = new HashMap<>();
+        otherOptions.forEach((key, value) -> options.put(key, value.strValue()));
+        options.put("AIReplacement", optionValue(aiReplacement));
+        options.put("RestrictedCategories", optionValue(restrictionsEnabled));
+        options.put("CheatsEnabled", optionValue(cheatsEnabled));
+        options.put("Share", optionValue(share));
+        options.put("Unranked", optionValue(unranked));
+        options.put("TeamLock", optionValue(teamLock));
+        options.put("FogOfWar", optionValue(fogOfWar));
+        options.put("GameSpeed", optionValue(gameSpeed));
+        options.put("PrebuiltUnits", optionValue(prebuildUnits));
+        options.put("Victory", optionValue(victory));
+        options.put("NoRushOption", optionValue(noRush));
+        List<GameSnapshot.Slot> slots = slotHolderMap.entrySet()
+                                                     .stream()
+                                                     .map(entry -> new GameSnapshot.Slot(entry.getKey(),
+                                                                                         GameSnapshot.Holder.of(
+                                                                                                 entry.getValue())))
+                                                     .sorted(Comparator.comparingInt(GameSnapshot.Slot::slot))
+                                                     .toList();
+        List<GameSnapshot.Occupant> occupants = slotHolderProperties.entrySet().stream().map(entry -> {
+            SlotProperties properties = entry.getValue();
+            return new GameSnapshot.Occupant(GameSnapshot.Holder.of(entry.getKey()), properties.getSlot(),
+                                             properties.getTeamIndex(), properties.getColorIndex(),
+                                             properties.getArmy(), properties.getFactionIndex());
+        }).toList();
+        List<GameSnapshot.Mod> mods = simMods.stream().map(GameSnapshot.Mod::of).toList();
+        return new GameSnapshot.Settings(gameTitle, mapFolderName, options, slots, occupants, mods);
+    }
+
+    /// Replaces the settings with the ones in `settings`, from [#snapshot]. The options are parsed as the game's
+    /// options are, so the other options come back as [GameOption.Other] with their value as text, even one the game
+    /// sent as an integer.
+    void restore(GameSnapshot.Settings settings) {
+        gameTitle = settings.title();
+        mapFolderName = settings.mapFolderName();
+        otherOptions.clear();
+        settings.options()
+                .forEach(
+                        (key, value) -> handleGameOption(GameOption.of(new KeyValue(key, new OptionValue.Str(value)))));
+
+        slotHolderMap.clear();
+        settings.slots().forEach(slot -> slotHolderMap.put(slot.slot(), slot.holder().toSlotHolder()));
+
+        slotHolderProperties.clear();
+        settings.occupants().forEach(occupant -> {
+            if (!(occupant.holder().toSlotHolder() instanceof SlotHolder.Occupied slotHolder)) {
+                LOG.warn("Ignoring slot options without a player or AI: {}", occupant);
+                return;
+            }
+            SlotProperties properties = new SlotProperties();
+            properties.handleSlotOption(new SlotOption.Slot(occupant.slot()));
+            properties.handleSlotOption(new SlotOption.Team(occupant.team()));
+            properties.handleSlotOption(new SlotOption.Color(occupant.color()));
+            properties.handleSlotOption(new SlotOption.Army(occupant.army()));
+            properties.handleSlotOption(new SlotOption.Faction(occupant.faction()));
+            slotHolderProperties.put(slotHolder, properties);
+        });
+
+        simMods = settings.simMods().stream().map(GameSnapshot.Mod::toSimMod).collect(Collectors.toSet());
+    }
+
+    /// The value as the game sends it, which [GameOption#of] parses back to the same value.
+    private static String optionValue(Object value) {
+        return switch (value) {
+            case GameOption.Unknown(String unknown) -> unknown;
+            case GameOption.NoRushOption.On(int minutes) -> Integer.toString(minutes);
+            case GameOption.NoRushOption.Off _ -> "off";
+            // Share option values are the names without underscores; no other option's names have underscores
+            case Enum<?> known -> known.name().replace("_", "");
+            default -> throw new IllegalArgumentException("Unknown game option value " + value);
+        };
     }
 
     GameLaunchStats createGameStats() {

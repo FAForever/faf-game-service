@@ -618,6 +618,34 @@ class PlayerGameStateRegistryTest {
     }
 
     @Nested
+    class SessionExisting {
+
+        private void sessionExisting() {
+            registry.onSessionExisting(new PlayerSessionLifecycleEvent.Existing(PLAYER_ID, SESSION_ID));
+        }
+
+        @Test
+        void testExistingSessionConfirmsSessionToGame() {
+            GameHandler gameHandler = gameHandler();
+            when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
+            play(GAME_ID);
+
+            sessionExisting();
+
+            verify(gameHandler).confirmPlayerSession(PLAYER_ID, SESSION_ID);
+            assertState(new Playing(GAME_ID));
+        }
+
+        @Test
+        void testExistingSessionOfFreePlayer() {
+            sessionExisting();
+
+            verify(gameRegistry, never()).get(anyInt());
+            assertNoState();
+        }
+    }
+
+    @Nested
     class SessionGone {
 
         private void sessionGone() {

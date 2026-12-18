@@ -48,8 +48,6 @@ public class GameMessageHandler {
         this.meterRegistry = meterRegistry;
     }
 
-    /// Handles the request and records it in the `faf.games.action` metric, tagged with the action type and
-    /// whether it succeeded. A request that throws is recorded as a failure.
     @Incoming("game-inbound")
     void handleRequest(InboundGameMessage<GameMessage.Client> request) {
         boolean success = false;
@@ -61,7 +59,6 @@ public class GameMessageHandler {
         }
     }
 
-    /// @return whether the player hosted, joined or reconnected to the game
     boolean processRequest(InboundGameMessage<GameMessage.Client> request) {
         long sessionId = request.sessionId();
         int playerId = request.playerId();
@@ -148,7 +145,6 @@ public class GameMessageHandler {
         return true;
     }
 
-    /// @return false, so callers can return it as the outcome of the request
     private boolean hostFailed(long sessionId, String requestId, String reason) {
         outboundEmitter.send(
                 OutboundGameMessage.forSession(sessionId, new GameMessage.GameHostFailed(requestId, reason)));
@@ -191,7 +187,6 @@ public class GameMessageHandler {
         return true;
     }
 
-    /// @return false, so callers can return it as the outcome of the request
     private boolean joinFailed(long sessionId, String requestId, String reason, int gameId) {
         outboundEmitter.send(
                 OutboundGameMessage.forSession(sessionId, new GameMessage.GameJoinFailed(requestId, reason, gameId)));

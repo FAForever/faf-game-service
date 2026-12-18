@@ -23,9 +23,6 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
-/// Tracks what each player is doing with respect to games and owns every transition between those states. A player
-/// with no entry is free, and an expired [Locked] state is treated as free. Expired locks and
-/// playing states for games no longer in the [GameRegistry] are cleaned up periodically.
 @Slf4j
 @ApplicationScoped
 public class PlayerGameStateRegistry {
@@ -123,6 +120,15 @@ public class PlayerGameStateRegistry {
 
     private void removePlaying(int playerId, int gameId) {
         states.remove(playerId, new Playing(gameId));
+    }
+
+    /// Lets the game the player is playing know their session is still open, which reconnects them to a game restored
+    /// after this service restarted.
+    void onSessionExisting(@Observes PlayerSessionLifecycleEvent.Existing event) {
+        GameHandler gameHandler = getGame(event.playerId());
+        if (gameHandler != null) {
+            gameHandler.refreshPlayerSession(event.playerId(), event.sessionId());
+        }
     }
 
     /// Marks the player disconnected from the game they are playing. Their playing state is only cleared when the game

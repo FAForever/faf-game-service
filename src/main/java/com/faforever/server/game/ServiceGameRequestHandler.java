@@ -35,7 +35,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/// Handles player lock and game launch requests from other services.
 @Slf4j
 @ApplicationScoped
 @RequiredArgsConstructor

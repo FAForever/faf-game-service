@@ -112,9 +112,12 @@ class PlayerRegistry {
                 LOG.info("Registered new session");
             }
 
-            case PlayerSessionState.State.Existing(Duration secondsToExpiry) ->
-                    registerPlayerSession(playerSessionStatus.sessionId(), playerSessionStatus.playerId(),
-                                          secondsToExpiry);
+            case PlayerSessionState.State.Existing(Duration secondsToExpiry) -> {
+                Player player = registerPlayerSession(playerSessionStatus.sessionId(), playerSessionStatus.playerId(),
+                                                      secondsToExpiry);
+                playerEvent.fire(new PlayerSessionLifecycleEvent.Existing(player.getId(),
+                                                                          playerSessionStatus.sessionId()));
+            }
             case PlayerSessionState.State.Gone() -> unregisterSession(playerSessionStatus.sessionId());
         }
     }

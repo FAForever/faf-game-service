@@ -1,5 +1,7 @@
 package com.faforever.server.game;
 
+import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.game.event.GameUpdateEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
@@ -21,9 +23,28 @@ public class GameTestAccess {
     /// did still has its host playing it, unless the host's session ended.
     private final Set<Integer> knownGameIds = ConcurrentHashMap.newKeySet();
 
-    GameTestAccess(GameRegistry gameRegistry, PlayerGameStateRegistry playerGameStates) {
+    private final GameSnapshotRestorer snapshotRestorer;
+
+    GameTestAccess(GameRegistry gameRegistry, PlayerGameStateRegistry playerGameStates,
+                   GameSnapshotRestorer snapshotRestorer) {
         this.gameRegistry = gameRegistry;
         this.playerGameStates = playerGameStates;
+        this.snapshotRestorer = snapshotRestorer;
+    }
+
+    /// Acts as if the service restarted: drops the game and its players' states without closing the game, as a
+    /// stopped service would, then restores the recorded games as the service does when it starts. The game's snapshot
+    /// must have been recorded already.
+    public void restartGame(int gameId) {
+        // Removes and destroys the handler without closing the game, so its snapshot is kept
+        gameRegistry.onGameClosed(new GameLifecycleEvent.Cancelled(gameId));
+        playerGameStates.getStates().forEach((playerId, state) -> {
+            if (state instanceof PlayerGameState.Playing(int playingGameId) && playingGameId == gameId) {
+                playerGameStates.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));
+            }
+        });
+
+        snapshotRestorer.restore();
     }
 
     void onGameUpdate(@Observes GameUpdateEvent event) {

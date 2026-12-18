@@ -13,6 +13,9 @@ quarkus-container-image-docker = { module = "io.quarkus:quarkus-container-image-
 quarkus-messaging-rabbitmq = { module = "io.quarkus:quarkus-messaging-rabbitmq" }
 quarkus-config-yaml = { module = "io.quarkus:quarkus-config-yaml" }
 quarkus-jdbc-mariadb = { module = "io.quarkus:quarkus-jdbc-mariadb" }
+quarkus-jdbc-postgresql = { module = "io.quarkus:quarkus-jdbc-postgresql" }
+quarkus-flyway = { module = "io.quarkus:quarkus-flyway" }
+quarkus-flyway-postgresql = { module = "io.quarkus:quarkus-flyway-postgresql" }
 quarkus-jackson = { module = "io.quarkus:quarkus-jackson" }
 quarkus-scheduler = { module = "io.quarkus:quarkus-scheduler" }
 quarkus-hibernate-orm = { module = "io.quarkus:quarkus-hibernate-orm" }

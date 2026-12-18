@@ -15,6 +15,7 @@ import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.GameType;
+import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
@@ -203,6 +204,94 @@ class GameSettingsTest {
         apply(optionCase.option());
 
         assertThat(computeValidity(), is(optionCase.expected()));
+    }
+
+    /// Creates the settings of a new game for the same setup and restores them from a snapshot of [#gameSettings].
+    private GameSettings restoredFromSnapshot() {
+        GameSettings restored = new GameSettings(gameSettingsRepository, GAME_SETUP);
+        restored.restore(gameSettings.snapshot());
+        return restored;
+    }
+
+    /// The occupants come from a concurrent map, so their order is not part of the snapshot.
+    private static void assertSameSnapshot(GameSnapshot.Settings actual, GameSnapshot.Settings expected) {
+        assertThat(Set.copyOf(actual.occupants()), is(Set.copyOf(expected.occupants())));
+        assertThat(Set.copyOf(actual.simMods()), is(Set.copyOf(expected.simMods())));
+        assertThat(actual.slots(), is(expected.slots()));
+        assertThat(actual.options(), is(expected.options()));
+        assertThat(actual.title(), is(expected.title()));
+        assertThat(actual.mapFolderName(), is(expected.mapFolderName()));
+    }
+
+    @Test
+    void testRestoreFromSnapshot() {
+        apply(aiOptions("AI: Rufus", 3, TEAM_2));
+        when(gameSettingsRepository.findMod("mod-uid")).thenReturn(new SimMod.Vault("mod-uid", "Mod", true));
+        when(gameSettingsRepository.findMod("other-uid")).thenReturn(new SimMod.Unknown("other-uid"));
+        apply(new GPGMessage.GameMods.Uids(List.of("mod-uid", "other-uid")));
+
+        GameSettings restored = restoredFromSnapshot();
+
+        assertSameSnapshot(restored.snapshot(), gameSettings.snapshot());
+        assertThat(restored.getGameTitle(), is("Test Game"));
+        assertThat(restored.getMapFolderName(), is(MAP_FOLDER_NAME));
+        assertThat(restored.getNumSlots(), is(NUM_SLOTS));
+        assertThat(restored.getSimMods(), is(Map.of("mod-uid", "Mod", "other-uid", "Unknown Sim Mod")));
+        assertThat(restored.getTeamPlayerMap(), is(gameSettings.getTeamPlayerMap()));
+        assertThat(restored.createGameStats(), is(gameSettings.createGameStats()));
+    }
+
+    @Test
+    void testUnknownGameOptionsAreKeptWithTheirLatestValue() {
+        apply(new GameOption.Other("Timeouts", new OptionValue.Int(3)),
+              new GameOption.Other("Score", new OptionValue.Str("yes")),
+              new GameOption.Other("Score", new OptionValue.Str("no")));
+
+        Map<String, String> options = gameSettings.snapshot().options();
+        assertThat(options.get("Score"), is("no"));
+        assertThat(options.get("Timeouts"), is("3"));
+    }
+
+    @Test
+    void testRestoreKeepsUnknownGameOptions() {
+        apply(new GameOption.Other("Timeouts", new OptionValue.Int(3)),
+              new GameOption.Other("Score", new OptionValue.Str("no")));
+
+        GameSettings restored = restoredFromSnapshot();
+
+        assertSameSnapshot(restored.snapshot(), gameSettings.snapshot());
+    }
+
+    @Test
+    void testRestoreReplacesUnknownGameOptions() {
+        GameSettings restored = new GameSettings(gameSettingsRepository, GAME_SETUP);
+        restored.processGameSetting(new GameOption.Other("Stale", new OptionValue.Str("value")));
+
+        restored.restore(gameSettings.snapshot());
+
+        assertThat(restored.snapshot().options().containsKey("Stale"), is(false));
+    }
+
+    @Test
+    void testRestoreFromSnapshotOfNewGame() {
+        GameSettings newGameSettings = new GameSettings(gameSettingsRepository, GAME_SETUP);
+        GameSettings restored = new GameSettings(gameSettingsRepository, GAME_SETUP);
+
+        restored.restore(newGameSettings.snapshot());
+
+        assertSameSnapshot(restored.snapshot(), newGameSettings.snapshot());
+        assertThat(restored.getNumSlots(), is(0));
+    }
+
+    @ParameterizedTest
+    @FieldSource({"INVALID_OPTIONS", "VALID_OPTIONS"})
+    void testRestoreKeepsOptionValue(@SkipInject OptionCase optionCase) {
+        apply(optionCase.option());
+
+        GameSettings restored = restoredFromSnapshot();
+
+        assertSameSnapshot(restored.snapshot(), gameSettings.snapshot());
+        assertThat(restored.createGameStats().validity(), is(optionCase.expected()));
     }
 
     @Test

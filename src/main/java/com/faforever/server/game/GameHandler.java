@@ -68,6 +68,7 @@ class GameHandler {
     private final Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter;
     private final ExecutorService gpgMessageExecutor;
     private final Event<GameEvent> gameEvent;
+    private final Event<GameSnapshot> snapshotEvent;
 
     private final GameMetrics gameMetrics;
 
@@ -77,7 +78,6 @@ class GameHandler {
     private final InstantSource instantSource;
     private final int maxUnrecognizedSessionMessages;
 
-    // Concurrent because the lobby filter checks membership without the game lock
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
@@ -93,12 +93,13 @@ class GameHandler {
     @Getter
     private volatile State state = State.INITIALIZING;
     private volatile PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
-    private volatile GameInfo snapshot;
+    private volatile GameInfo gameInfo;
 
     GameHandler(GameSetup gameSetup,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
+                Event<GameSnapshot> snapshotEvent,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettings gameSettings, GameMetrics gameMetrics, InstantSource instantSource,
                 @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize) {
@@ -106,6 +107,7 @@ class GameHandler {
         this.gpgEmitter = gpgEmitter;
         this.gpgMessageExecutor = gpgMessageExecutor;
         this.gameEvent = gameEvent;
+        this.snapshotEvent = snapshotEvent;
         this.gameSettings = gameSettings;
         this.gameMetrics = gameMetrics;
         this.instantSource = instantSource;
@@ -114,7 +116,7 @@ class GameHandler {
         this.gameId = gameSetup.gameId();
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
-        this.snapshot = createGameInfo();
+        this.gameInfo = createGameInfo();
     }
 
     boolean isJoinable() {
@@ -130,10 +132,9 @@ class GameHandler {
     }
 
     GameInfo getGameInfo() {
-        return snapshot;
+        return gameInfo;
     }
 
-    /// A player who is already part of the game is left as they are, keeping their session and peer connections.
     StartResult startPlayer(PlayerLaunchDetails playerLaunchDetails) {
         return withLock(() -> {
             if (state == State.LIVE || state == State.ENDED) {
@@ -155,6 +156,7 @@ class GameHandler {
             try {
                 lobbyEmitter.send(OutboundGameMessage.forSession(playerConnection.sessionId,
                                                                  launchResponse(playerLaunchDetails)));
+                recordSnapshot();
                 return StartResult.STARTED;
             } catch (RuntimeException e) {
                 LOG.warn("Unable to send launch message", e);
@@ -172,9 +174,47 @@ class GameHandler {
                 return false;
             }
             playerConnection.sessionId = sessionId;
+            recordSnapshot();
             setConnectedToServer(playerConnection, true);
             replayUnrecognizedSessionMessages(playerConnection, sessionId);
             return true;
+        });
+    }
+
+    void refreshPlayerSession(int playerId, long sessionId) {
+        withLock(() -> {
+            PlayerConnection playerConnection = connectionFor(playerId, sessionId);
+            if (playerConnection != null && !playerConnection.connectedToServer) {
+                LOG.info("Refreshed session {} for player {} to the game", playerId, sessionId);
+                setConnectedToServer(playerConnection, true);
+            }
+        });
+    }
+
+    void restore(GameSnapshot snapshot) {
+        withLock(() -> {
+            state = snapshot.state();
+            hostedAt = snapshot.hostedAt();
+            launchedAt = snapshot.launchedAt();
+            gameSettings.restore(snapshot.settings());
+            gameResults.restore(snapshot.results());
+            snapshot.players().forEach(restoredPlayer -> {
+                PlayerConnection playerConnection = new PlayerConnection(restoredPlayer.player(),
+                                                                         restoredPlayer.sessionId(),
+                                                                         this::scheduleTimeout);
+                playerConnection.stage = restoredPlayer.stage();
+                playerConnection.connectedToServer = false;
+                playerConnections.put(restoredPlayer.player().id(), playerConnection);
+            });
+            playerGameFilter = switch (state) {
+                case INITIALIZING, ENDED -> PlayerGameFilter.VISIBLE_TO_NONE;
+                case LOBBY -> GameListings.createFilter(details, playerConnections::containsKey);
+                case LIVE -> PlayerGameFilter.VISIBLE_TO_ALL;
+            };
+            LOG.info("Restored game {} in state {} with players {}", gameId, state, playerConnections.keySet());
+
+            publishUpdate();
+            checkAllGone();
         });
     }
 
@@ -276,11 +316,17 @@ class GameHandler {
             case GPGMessage.EnforceRating _ -> {}
             case GPGMessage.Bottleneck bottleneck -> LOG.debug("Bottleneck detected: {}", bottleneck);
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
-            case GPGMessage.Desync _ -> gameResults.recordDesync();
+            case GPGMessage.Desync _ -> {
+                gameResults.recordDesync();
+                recordSnapshot();
+            }
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
             case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
-            case GPGMessage.GameResult gameResult -> gameResults.handleGameResults(playerId, gameResult);
+            case GPGMessage.GameResult gameResult -> {
+                gameResults.handleGameResults(playerId, gameResult);
+                recordSnapshot();
+            }
             case GPGMessage.GameState(GPGMessage.GameState.Value value) -> handleGameState(playerConnection, value);
             case GPGMessage.IceMsg(int receiverId, String iceMessage) ->
                     forwardIceMessage(receiverId, iceMessage, playerId);
@@ -302,8 +348,6 @@ class GameHandler {
         }
     }
 
-    /// The player's game can send messages from a new session before the player restores their connection to the game
-    /// with it, so they are held until then.
     private void bufferUnrecognizedSessionMessage(PlayerConnection playerConnection,
                                                   InboundGPGMessage<GPGMessage.Client> message) {
         if (playerConnection.unrecognizedSessionMessages.size() >= maxUnrecognizedSessionMessages) {
@@ -314,8 +358,6 @@ class GameHandler {
         playerConnection.unrecognizedSessionMessages.add(message);
     }
 
-    /// Runs inline with the game lock held rather than on the gpg message executor, so the buffered messages are
-    /// processed before any message from the session that is still queued on the executor.
     private void replayUnrecognizedSessionMessages(PlayerConnection playerConnection, long sessionId) {
         List<InboundGPGMessage<GPGMessage.Client>> buffered = List.copyOf(
                 playerConnection.unrecognizedSessionMessages);
@@ -431,9 +473,9 @@ class GameHandler {
                                                                         false));
                          });
         joiner.stage = Stage.JOINED;
+        recordSnapshot();
     }
 
-    /// Players only wait in the lobby before the game is hosted; once it is, they are joined as they arrive.
     private List<PlayerConnection> playersWaitingForHost() {
         return playerConnections.values().stream().filter(connection -> connection.stage == Stage.IN_LOBBY).toList();
     }
@@ -566,8 +608,24 @@ class GameHandler {
     }
 
     private void publishUpdate() {
-        snapshot = createGameInfo();
-        gameEvent.fire(new GameUpdateEvent(snapshot, playerGameFilter));
+        gameInfo = createGameInfo();
+        gameEvent.fire(new GameUpdateEvent(gameInfo, playerGameFilter));
+        recordSnapshot();
+    }
+
+    private void recordSnapshot() {
+        if (state == State.ENDED) {
+            return;
+        }
+
+        List<GameSnapshot.Player> players = playerConnections.values()
+                                                             .stream()
+                                                             .map(connection -> new GameSnapshot.Player(
+                                                                     connection.player, connection.sessionId,
+                                                                     connection.stage))
+                                                             .toList();
+        snapshotEvent.fire(new GameSnapshot(gameId, state, hostedAt, launchedAt, GameSnapshot.Details.of(details),
+                                            players, gameSettings.snapshot(), gameResults.snapshot()));
     }
 
     private void withLock(Runnable action) {
@@ -596,12 +654,9 @@ class GameHandler {
         INITIALIZING, LOBBY, LIVE, ENDED
     }
 
-    private enum Stage {
-        /// The player times out if their game does not reach the lobby.
+    enum Stage {
         LAUNCHING,
-        /// The player's game reached the lobby before the host hosted.
         IN_LOBBY,
-        /// The player hosted, or joined the host and every player who joined before them.
         JOINED
     }
 

@@ -41,7 +41,6 @@ class GameResults {
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
     private long desyncs;
 
-    /// More than [#MAX_DESYNCS] desyncs make the finished game invalid.
     void recordDesync() {
         desyncs++;
     }
@@ -56,8 +55,34 @@ class GameResults {
         }
     }
 
-    /// The game is valid unless it had more than [#MAX_DESYNCS] desyncs or the team results do not agree on a single
-    /// outcome.
+    GameSnapshot.Results snapshot() {
+        List<GameSnapshot.ReportedResult> reported = reportedArmyResults.entrySet().stream().flatMap(
+                army -> army.getValue().entrySet().stream().map(report -> {
+                    ResultDetails result = report.getValue();
+                    return new GameSnapshot.ReportedResult(army.getKey(), report.getKey(),
+                                                           outcomeName(result.outcome()), result.score(),
+                                                           result.metadata());
+                })).toList();
+        return new GameSnapshot.Results(desyncs, reported);
+    }
+
+    void restore(GameSnapshot.Results results) {
+        desyncs = results.desyncs();
+        reportedArmyResults.clear();
+        results.reported()
+               .forEach(report -> reportedArmyResults.computeIfAbsent(report.army(), _ -> new ConcurrentHashMap<>())
+                                                     .put(report.playerId(), new ResultDetails(
+                                                             ResultDetails.Outcome.of(report.outcome()),
+                                                             report.score(), report.metadata())));
+    }
+
+    private static String outcomeName(ResultDetails.Outcome outcome) {
+        return switch (outcome) {
+            case ResultDetails.Outcome.Known known -> known.name();
+            case ResultDetails.Outcome.Unknown(String value) -> value;
+        };
+    }
+
     GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
         Set<TeamResult> teamResults = gamePlayerStats
                 .stream()
@@ -132,9 +157,6 @@ class GameResults {
         return new TeamResult.ArmyResult(outcome, score);
     }
 
-    /// Whether the most voted outcome is accepted over the next most voted outcome. It is accepted when it is
-    /// unopposed, when more than one vote backs it against a single opposing vote, or when it leads by at least 3
-    /// votes. Tied outcomes are never decisive.
     private static boolean isDecisive(long topVotes, long nextVotes) {
         return nextVotes == 0 || (topVotes > 1 && nextVotes == 1) || topVotes >= nextVotes + 3;
     }

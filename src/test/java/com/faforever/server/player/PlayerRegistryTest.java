@@ -1,6 +1,5 @@
 package com.faforever.server.player;
 
-import com.faforever.server.game.PlayerGameStateRegistry;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.message.client.GameMessage;
@@ -74,8 +73,6 @@ class PlayerRegistryTest {
     PlayerRegistry playerRegistry;
 
     @InjectMock
-    private PlayerGameStateRegistry playerGameStates;
-    @InjectMock
     private PlayerTrackerRepository playerTrackerRepository;
     @InjectMock
     private Event<PlayerEvent> playerEventSignal;
@@ -122,6 +119,21 @@ class PlayerRegistryTest {
             verify(playerEventSignal).fire(
                     new PlayerSessionLifecycleEvent.New(PLAYER_ID, SESSION_ID, player.getLeaderboardRatings()));
             // The game list for a new session is sent by GameRegistry, which observes the event
+            verifyNoInteractions(outboundEmitter);
+        }
+
+        @Test
+        void testRegisterExistingSession() {
+            Player player = new Player(PLAYER_ID, PLAYER_NAME);
+            when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
+
+            playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
+                                                                            new PlayerSessionState.State.Existing(
+                                                                                    Duration.ofSeconds(1))));
+
+            assertTrue(player.hasSession(SESSION_ID));
+            // Games restored after a restart reconnect the player when their session is reported again
+            verify(playerEventSignal).fire(new PlayerSessionLifecycleEvent.Existing(PLAYER_ID, SESSION_ID));
             verifyNoInteractions(outboundEmitter);
         }
 

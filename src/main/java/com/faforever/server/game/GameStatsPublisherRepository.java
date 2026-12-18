@@ -62,7 +62,7 @@ interface GameStatsPublisherRepository {
     @Transactional(Transactional.TxType.MANDATORY)
     void updateGameEndTime(int gameId, Instant endInstant);
 
-    @Query("update GameEntity e set e.validity = :newValidity where e.id = :gameId and e.validity = GameValidity.VALID")
+    @Query("update GameEntity e set e.validity = :newValidity where e.id = :gameId and e.validity = com.faforever.server.domain.GameValidity.VALID")
     @Transactional(Transactional.TxType.MANDATORY)
     void updateGameEndValidity(int gameId, GameValidity newValidity);
 

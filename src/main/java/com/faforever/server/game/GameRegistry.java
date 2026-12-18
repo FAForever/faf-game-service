@@ -29,7 +29,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
-/// Owns the active [GameHandler]s and assigns their game ids.
 @Slf4j
 @ApplicationScoped
 class GameRegistry {
@@ -43,8 +42,17 @@ class GameRegistry {
     private final Map<Integer, GameHandler> games = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
 
-    /// The setup of the game [#create] is creating, bound only while it creates the game's handler.
+    /// The setup of the game [#create] or [#restore] is creating, bound only while it creates the game's handler.
     private static final ScopedValue<GameSetup> GAME_SETUP = ScopedValue.newInstance();
+
+    /// Produces the setup of the game being created, which the `@Dependent` [GameHandler] and the beans
+    /// created with it are injected with. Fails if injected anywhere outside [#create] and [#restore].
+    @Produces
+    @Dependent
+    static GameSetup gameSetup() {
+        return GAME_SETUP.orElseThrow(
+                () -> new IllegalStateException("GameSetup can only be injected while a game is being created"));
+    }
 
     GameRegistry(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
                  GameRegistryRepository gameRegistryRepository, Instance<GameHandler> gameHandlerInstance,
@@ -67,13 +75,20 @@ class GameRegistry {
         return gameHandler;
     }
 
-    /// Produces the setup of the game being created, which the `@Dependent` [GameHandler] and the beans
-    /// created with it are injected with. Fails if injected anywhere outside [#create].
-    @Produces
-    @Dependent
-    static GameSetup gameSetup() {
-        return GAME_SETUP.orElseThrow(
-                () -> new IllegalStateException("GameSetup can only be injected while a game is being created"));
+    GameHandler restore(GameSnapshot snapshot) {
+        int gameId = snapshot.gameId();
+        if (games.containsKey(gameId)) {
+            throw new IllegalStateException("Game %d already exists".formatted(gameId));
+        }
+
+        GameSnapshot.Settings settings = snapshot.settings();
+        GameSetup gameSetup = new GameSetup(gameId, settings.title(), settings.mapFolderName(),
+                                            snapshot.details().toGameDetails());
+        GameHandler gameHandler = ScopedValue.where(GAME_SETUP, gameSetup).call(gameHandlerInstance::get);
+        games.put(gameId, gameHandler);
+        gameCounter.accumulateAndGet(gameId, Math::max);
+        gameHandler.restore(snapshot);
+        return gameHandler;
     }
 
     @Nullable GameHandler get(int gameId) {

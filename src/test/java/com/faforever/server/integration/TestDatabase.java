@@ -16,8 +16,11 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Optional;
 
 /// The scripts run outside any transaction, so the application sees the data as soon as they have run. Each runs as
 /// one statement (`allowMultiQueries` in the `%test` profile).
@@ -28,13 +31,16 @@ class TestDatabase {
     private static final String CLEANUP = "db/integration-test-cleanup.sql";
 
     private final javax.sql.DataSource dataSource;
+    private final javax.sql.DataSource snapshotDataSource;
     private final SessionFactory sessionFactory;
     private final String testData = readScript(TEST_DATA);
     private final String cleanup = readScript(CLEANUP);
 
     TestDatabase(@DataSource(DataStores.FAF_LOBBY) javax.sql.DataSource dataSource,
+                 @DataSource(DataStores.GAME_SNAPSHOTS) javax.sql.DataSource snapshotDataSource,
                  @PersistenceUnit(DataStores.FAF_LOBBY) SessionFactory sessionFactory) {
         this.dataSource = dataSource;
+        this.snapshotDataSource = snapshotDataSource;
         this.sessionFactory = sessionFactory;
     }
 
@@ -44,6 +50,26 @@ class TestDatabase {
 
     void cleanUp() {
         execute(CLEANUP, cleanup);
+        try (Connection connection = snapshotDataSource.getConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("DELETE FROM game_snapshot");
+        } catch (SQLException e) {
+            throw new IllegalStateException("Deleting the game snapshots failed", e);
+        }
+    }
+
+    /// @return the snapshot recorded for the game, as JSON
+    Optional<String> gameSnapshot(int gameId) {
+        try (Connection connection = snapshotDataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT snapshot::text FROM game_snapshot WHERE game_id = ?")) {
+            statement.setInt(1, gameId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() ? Optional.of(resultSet.getString(1)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Reading the snapshot of game " + gameId + " failed", e);
+        }
     }
 
     /// Uses a stateless session, so it always reads the database rather than a cache.

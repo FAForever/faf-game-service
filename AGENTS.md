@@ -56,10 +56,10 @@ All code is in `src/main/java/com/faforever/server/`:
       from other services.
     - `GameStatsPublisher` writes launched and finished games to the database and announces them to other services;
       `GameMetrics` records game metrics.
-    - `GameSnapshotRecorder` writes each open game's latest `GameSnapshot` to the game snapshot database, in the
-      background on one daemon platform thread (`@GameSnapshotExecutor`), keeping only the latest waiting write per
-      game. The writes run one at a time, which keeps each game's writes in order; the executor must stay
-      single-threaded.
+    - `GameSnapshotRecorder` writes each open game's latest `GameSnapshot` to the game snapshot database on a virtual
+      thread per task (`@GameSnapshotExecutor`). Each game has at most one task, which drains the game's changes, so its
+      writes stay in order; never hand a game's next write to another task. A failed write is retried with doubling
+      backoff (`faf.game-snapshot.write-attempts`, `write-retry-backoff`), then given up.
       `GameHandler` fires the `GameSnapshot` as a CDI event under the game lock after every change a restore needs, and
       the recorder observes it; the recorder deletes a game's snapshot when its `GameLifecycleEvent.Closed` event fires.
       On startup, once SmallRye has wired the channels (games inject emitters, which can't connect earlier) but while

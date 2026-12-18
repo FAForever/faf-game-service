@@ -11,11 +11,12 @@ import java.util.concurrent.Executors;
 @ApplicationScoped
 class GameSnapshotExecutorProducer {
 
+    /// A virtual thread per task. [GameSnapshotRecorder] keeps each game to one task.
     @Produces
     @Dependent
     @GameSnapshotExecutor
     ExecutorService gameSnapshotExecutor() {
-        return Executors.newSingleThreadExecutor(Thread.ofPlatform().name("game-snapshot").daemon(true).factory());
+        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("game-snapshot-", 0).factory());
     }
 
     void shutdownGameSnapshotExecutor(@Disposes @GameSnapshotExecutor ExecutorService executorService) {

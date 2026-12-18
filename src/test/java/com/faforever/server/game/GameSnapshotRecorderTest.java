@@ -14,6 +14,7 @@ import io.quarkus.jackson.runtime.JsonMapperProducer;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.TestConfigProperty;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.Produces;
@@ -22,6 +23,7 @@ import jakarta.inject.Singleton;
 import org.json.JSONException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.skyscreamer.jsonassert.JSONAssert;
 
 import java.time.Duration;
@@ -33,20 +35,25 @@ import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @QuarkusComponentTest({JsonMapperProducer.class, JacksonCustomizer.class})
+@TestConfigProperty(key = "faf.game-snapshot.max-snapshot-write-attempts", value = "3")
+@TestConfigProperty(key = "faf.game-snapshot.snapshot-write-retry-backoff", value = "0ms")
 class GameSnapshotRecorderTest {
 
     private static final GameSnapshot SNAPSHOT = GameSnapshotSerializationTest.SNAPSHOT;
@@ -170,15 +177,64 @@ class GameSnapshotRecorderTest {
     }
 
     @Test
-    void testFailedWriteDoesNotStopLaterWrites() {
+    void testFailedWriteIsRetried() {
         doThrow(new IllegalStateException("database down")).doNothing().when(repository).save(any());
 
         snapshotEvent.fire(SNAPSHOT);
         writer.runAll();
-        snapshotEvent.fire(SNAPSHOT);
-        writer.runAll();
 
         savedEntities(2);
+    }
+
+    @Test
+    void testFailedDeleteIsRetried() {
+        doThrow(new IllegalStateException("database down")).doNothing().when(repository).deleteByGameId(GAME_ID);
+
+        closed(GAME_ID);
+        writer.runAll();
+
+        verify(repository, times(2)).deleteByGameId(GAME_ID);
+    }
+
+    @Test
+    void testRetryWritesTheLatestChange() {
+        AtomicBoolean failed = new AtomicBoolean();
+        doAnswer(_ -> {
+            if (failed.compareAndSet(false, true)) {
+                snapshotEvent.fire(snapshotIn(GameHandler.State.LIVE));
+                throw new IllegalStateException("database down");
+            }
+            return null;
+        }).when(repository).save(any());
+
+        snapshotEvent.fire(snapshotIn(GameHandler.State.LOBBY));
+        writer.runAll();
+
+        assertThat(savedEntities(2).getLast().getSnapshot().contains("\"LIVE\""), is(true));
+    }
+
+    @Test
+    void testWriteIsGivenUpAfterTheLastAttempt() {
+        doThrow(new IllegalStateException("database down")).when(repository).save(any());
+
+        snapshotEvent.fire(SNAPSHOT);
+        writer.runAll();
+        savedEntities(3);
+
+        // The given up game's next change starts a new task
+        snapshotEvent.fire(SNAPSHOT);
+        writer.runAll();
+        savedEntities(6);
+    }
+
+    @Test
+    void testFailedWriteIsNotRetriedOnceShuttingDown() {
+        doThrow(new IllegalStateException("database down")).when(repository).save(any());
+        snapshotEvent.fire(SNAPSHOT);
+
+        recorder.flushOnShutdown(new ShutdownEvent());
+
+        savedEntities(1);
     }
 
     @Test
@@ -189,6 +245,41 @@ class GameSnapshotRecorderTest {
         recorder.flushOnShutdown(new ShutdownEvent());
 
         savedEntities(1);
+    }
+
+    @Test
+    void testChangeDuringWriteIsWrittenNext() {
+        // The game changes while its first snapshot is being written
+        AtomicBoolean changed = new AtomicBoolean();
+        doAnswer(_ -> {
+            if (changed.compareAndSet(false, true)) {
+                snapshotEvent.fire(snapshotIn(GameHandler.State.LIVE));
+            }
+            return null;
+        }).when(repository).save(any());
+
+        snapshotEvent.fire(snapshotIn(GameHandler.State.LOBBY));
+        writer.runAll();
+
+        List<GameSnapshotEntity> saved = savedEntities(2);
+        assertThat(saved.get(0).getSnapshot().contains("\"LOBBY\""), is(true));
+        assertThat(saved.get(1).getSnapshot().contains("\"LIVE\""), is(true));
+    }
+
+    /// The running task writes the change itself, so it is written even though the executor no longer takes tasks.
+    @Test
+    void testGameClosedDuringShutdownWhileWritingIsDeleted() {
+        doAnswer(_ -> {
+            closed(GAME_ID);
+            return null;
+        }).when(repository).save(any());
+        snapshotEvent.fire(SNAPSHOT);
+
+        recorder.flushOnShutdown(new ShutdownEvent());
+
+        InOrder inOrder = inOrder(repository);
+        inOrder.verify(repository).save(any());
+        inOrder.verify(repository).deleteByGameId(GAME_ID);
     }
 
     @Test

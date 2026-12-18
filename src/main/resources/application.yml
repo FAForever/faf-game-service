@@ -54,6 +54,9 @@ faf:
   game-snapshot:
     # A game whose last change is older than this when the service starts is closed rather than resumed
     max-age: ${reference.faf.game-snapshot-max-age-ms}ms
+    # A failed write is retried after this, doubled after each further failure, until it has been tried this often
+    max-snapshot-write-attempts: ${GAME_SNAPSHOT_WRITE_ATTEMPTS:5}
+    snapshot-write-retry-backoff: ${GAME_SNAPSHOT_WRITE_RETRY_BACKOFF:100ms}
 
 # Shared by the application's channels and the integration test channels
 reference:

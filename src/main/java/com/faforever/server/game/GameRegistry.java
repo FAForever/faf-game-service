@@ -29,7 +29,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
-/// Owns the active [GameHandler]s and assigns their game ids.
 @Slf4j
 @ApplicationScoped
 class GameRegistry {
@@ -76,7 +75,6 @@ class GameRegistry {
         return gameHandler;
     }
 
-    /// Recreates the game recorded in `snapshot` under its original id. Games created afterwards get higher ids.
     GameHandler restore(GameSnapshot snapshot) {
         int gameId = snapshot.gameId();
         if (games.containsKey(gameId)) {

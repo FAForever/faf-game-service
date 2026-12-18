@@ -35,7 +35,6 @@ import java.util.concurrent.TimeUnit;
 @ApplicationScoped
 class GameSnapshotRecorder {
 
-    /// The version of the [GameSnapshot] JSON format this release writes and reads.
     static final int FORMAT_VERSION = 1;
 
     private static final Duration SHUTDOWN_TIMEOUT = Duration.ofSeconds(10);
@@ -46,7 +45,6 @@ class GameSnapshotRecorder {
     private final InstantSource instantSource;
     private final MeterRegistry meterRegistry;
 
-    /// The write each game is waiting for. A game has an entry exactly while a task to write it is queued.
     private final Map<Integer, PendingWrite> pendingWrites = new ConcurrentHashMap<>();
 
     GameSnapshotRecorder(GameSnapshotRepository gameSnapshotRepository, JsonMapper jsonMapper,
@@ -63,7 +61,6 @@ class GameSnapshotRecorder {
         schedule(snapshot.gameId(), new PendingWrite.Save(snapshot, instantSource.instant()));
     }
 
-    /// A closed game is never restored. The deletion replaces a save still waiting for the game.
     void onGameClosed(@Observes GameLifecycleEvent.Closed event) {
         schedule(event.gameId(), new PendingWrite.Delete());
     }
@@ -110,8 +107,6 @@ class GameSnapshotRecorder {
         }
     }
 
-    /// Reads the recorded snapshots. Snapshots in another format, or that can't be read, can't be restored and are
-    /// deleted.
     List<Recorded> loadAll() {
         List<Recorded> recorded = new ArrayList<>();
         for (GameSnapshotEntity entity : gameSnapshotRepository.findAll()) {
@@ -136,8 +131,6 @@ class GameSnapshotRecorder {
         return recorded;
     }
 
-    /// Finishes the writes still waiting before the database connections close. Changes made after this are not
-    /// recorded.
     void flushOnShutdown(@Observes @Priority(Interceptor.Priority.PLATFORM_AFTER) ShutdownEvent event) {
         writerExecutor.shutdown();
         try {
@@ -150,7 +143,6 @@ class GameSnapshotRecorder {
         }
     }
 
-    /// @param recordedAt when the game's last recorded change happened
     record Recorded(
             GameSnapshot snapshot,
             Instant recordedAt

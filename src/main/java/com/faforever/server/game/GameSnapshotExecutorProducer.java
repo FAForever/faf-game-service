@@ -11,9 +11,6 @@ import java.util.concurrent.Executors;
 @ApplicationScoped
 class GameSnapshotExecutorProducer {
 
-    /// Runs tasks one at a time in submission order on one platform thread, so a game's snapshot writes reach the
-    /// database in the order they were recorded. The thread is a daemon so it never keeps the JVM alive; the recorder
-    /// finishes its writes on shutdown.
     @Produces
     @Dependent
     @GameSnapshotExecutor

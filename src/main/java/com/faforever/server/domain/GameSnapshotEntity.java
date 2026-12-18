@@ -29,7 +29,6 @@ public class GameSnapshotEntity {
     @Column(name = "format_version")
     private int formatVersion;
 
-    /// The snapshot as JSON text. PostgreSQL doesn't convert text to `jsonb` on its own, hence the cast.
     @Column(name = "snapshot")
     @JdbcTypeCode(SqlTypes.JSON)
     private String snapshot;

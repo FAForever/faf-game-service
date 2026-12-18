@@ -27,7 +27,6 @@ import java.util.List;
 @ApplicationScoped
 class GameSnapshotRestorer {
 
-    /// The incoming channels that start paused and are resumed once the games are restored.
     static final List<String> PAUSED_CHANNELS = List.of("game-inbound", "gpg-inbound", "player-session-state",
                                                         "game-launch-request", "player-lock-request");
 
@@ -50,9 +49,6 @@ class GameSnapshotRestorer {
         this.maxAge = maxAge;
     }
 
-    /// Runs after the messaging channels are wired (at priority 1000): restoring a game creates [GameRegistry] and
-    /// [GameHandler]s, which inject emitters, and closing a stale game sends messages. The paused consumers are resumed
-    /// even when the restore fails, so the service keeps working without its old games.
     void restoreOnStart(@Observes @Priority(Interceptor.Priority.LIBRARY_AFTER) StartupEvent event) {
         try {
             restore();
@@ -81,8 +77,6 @@ class GameSnapshotRestorer {
         LOG.info("Restored {} of {} recorded games", restored, recordedGames.size());
     }
 
-    /// The players are put back into the game before it is restored, so that a game closing as it is restored releases
-    /// them as it would any other game.
     private GameHandler restore(GameSnapshot snapshot) {
         snapshot.players().forEach(player -> {
             int playerId = player.player().id();

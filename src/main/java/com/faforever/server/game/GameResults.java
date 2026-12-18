@@ -41,7 +41,6 @@ class GameResults {
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
     private long desyncs;
 
-    /// More than [#MAX_DESYNCS] desyncs make the finished game invalid.
     void recordDesync() {
         desyncs++;
     }
@@ -67,7 +66,6 @@ class GameResults {
         return new GameSnapshot.Results(desyncs, reported);
     }
 
-    /// Replaces the reported results and desyncs with the ones in `results`, from [#snapshot].
     void restore(GameSnapshot.Results results) {
         desyncs = results.desyncs();
         reportedArmyResults.clear();
@@ -78,7 +76,6 @@ class GameResults {
                                                              report.score(), report.metadata())));
     }
 
-    /// The outcome as the game sends it, which [ResultDetails.Outcome#of] parses back to the same outcome.
     private static String outcomeName(ResultDetails.Outcome outcome) {
         return switch (outcome) {
             case ResultDetails.Outcome.Known known -> known.name();
@@ -86,8 +83,6 @@ class GameResults {
         };
     }
 
-    /// The game is valid unless it had more than [#MAX_DESYNCS] desyncs or the team results do not agree on a single
-    /// outcome.
     GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
         Set<TeamResult> teamResults = gamePlayerStats
                 .stream()
@@ -162,9 +157,6 @@ class GameResults {
         return new TeamResult.ArmyResult(outcome, score);
     }
 
-    /// Whether the most voted outcome is accepted over the next most voted outcome. It is accepted when it is
-    /// unopposed, when more than one vote backs it against a single opposing vote, or when it leads by at least 3
-    /// votes. Tied outcomes are never decisive.
     private static boolean isDecisive(long topVotes, long nextVotes) {
         return nextVotes == 0 || (topVotes > 1 && nextVotes == 1) || topVotes >= nextVotes + 3;
     }

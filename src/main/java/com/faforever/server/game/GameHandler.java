@@ -78,7 +78,6 @@ class GameHandler {
     private final InstantSource instantSource;
     private final int maxUnrecognizedSessionMessages;
 
-    // Concurrent because the lobby filter checks membership without the game lock
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
@@ -136,7 +135,6 @@ class GameHandler {
         return gameInfo;
     }
 
-    /// A player who is already part of the game is left as they are, keeping their session and peer connections.
     StartResult startPlayer(PlayerLaunchDetails playerLaunchDetails) {
         return withLock(() -> {
             if (state == State.LIVE || state == State.ENDED) {
@@ -183,24 +181,16 @@ class GameHandler {
         });
     }
 
-    /// Marks the player connected to the server again if `sessionId` is still the session they play the game from,
-    /// as when the session outlived a restart of this service.
-    void confirmPlayerSession(int playerId, long sessionId) {
+    void refreshPlayerSession(int playerId, long sessionId) {
         withLock(() -> {
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
             if (playerConnection != null && !playerConnection.connectedToServer) {
-                LOG.info("Player {} confirmed their session {} to the game", playerId, sessionId);
+                LOG.info("Refreshed session {} for player {} to the game", playerId, sessionId);
                 setConnectedToServer(playerConnection, true);
             }
         });
     }
 
-    /// Brings a game just created for `snapshot` back to the state recorded in it.
-    ///
-    /// Every player starts out disconnected from the server, since their session may have ended while the service was
-    /// down. They count as connected again once their session is confirmed ([#confirmPlayerSession]) or restored
-    /// ([#updatePlayerSession]); otherwise the game closes after the disconnect grace period. A player whose game
-    /// had not reached the lobby gets a full [#PLAYER_TIMEOUT] again.
     void restore(GameSnapshot snapshot) {
         withLock(() -> {
             state = snapshot.state();
@@ -358,8 +348,6 @@ class GameHandler {
         }
     }
 
-    /// The player's game can send messages from a new session before the player restores their connection to the game
-    /// with it, so they are held until then.
     private void bufferUnrecognizedSessionMessage(PlayerConnection playerConnection,
                                                   InboundGPGMessage<GPGMessage.Client> message) {
         if (playerConnection.unrecognizedSessionMessages.size() >= maxUnrecognizedSessionMessages) {
@@ -370,8 +358,6 @@ class GameHandler {
         playerConnection.unrecognizedSessionMessages.add(message);
     }
 
-    /// Runs inline with the game lock held rather than on the gpg message executor, so the buffered messages are
-    /// processed before any message from the session that is still queued on the executor.
     private void replayUnrecognizedSessionMessages(PlayerConnection playerConnection, long sessionId) {
         List<InboundGPGMessage<GPGMessage.Client>> buffered = List.copyOf(
                 playerConnection.unrecognizedSessionMessages);
@@ -490,7 +476,6 @@ class GameHandler {
         recordSnapshot();
     }
 
-    /// Players only wait in the lobby before the game is hosted; once it is, they are joined as they arrive.
     private List<PlayerConnection> playersWaitingForHost() {
         return playerConnections.values().stream().filter(connection -> connection.stage == Stage.IN_LOBBY).toList();
     }
@@ -628,8 +613,6 @@ class GameHandler {
         recordSnapshot();
     }
 
-    /// Called with the game lock held after every change [#restore] needs. An ended game fires none: its snapshot is
-    /// deleted when the game's [GameLifecycleEvent.Closed] event fires.
     private void recordSnapshot() {
         if (state == State.ENDED) {
             return;
@@ -672,11 +655,8 @@ class GameHandler {
     }
 
     enum Stage {
-        /// The player times out if their game does not reach the lobby.
         LAUNCHING,
-        /// The player's game reached the lobby before the host hosted.
         IN_LOBBY,
-        /// The player hosted, or joined the host and every player who joined before them.
         JOINED
     }
 

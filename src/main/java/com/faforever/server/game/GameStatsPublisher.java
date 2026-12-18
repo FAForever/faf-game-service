@@ -19,8 +19,6 @@ import org.eclipse.microprofile.reactive.messaging.Emitter;
 
 import java.time.Instant;
 
-/// Records the milestones of a game's lifecycle in the database and announces them to the other services: a game that
-/// launched, one that was cancelled before launching, and one that finished.
 @ApplicationScoped
 @Slf4j
 class GameStatsPublisher {

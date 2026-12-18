@@ -56,8 +56,6 @@ class GameSettings {
     private GameOption.Victory.Value victory = new GameOption.Unknown("");
     private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
-    /// The game options this service doesn't know, by option key. The game sends an option again whenever it changes,
-    /// so the latest value replaces the earlier one.
     private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
 
     GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
@@ -219,9 +217,6 @@ class GameSettings {
         return new GameSnapshot.Settings(gameTitle, mapFolderName, options, slots, occupants, mods);
     }
 
-    /// Replaces the settings with the ones in `settings`, from [#snapshot]. The options are parsed as the game's
-    /// options are, so the other options come back as [GameOption.Other] with their value as text, even one the game
-    /// sent as an integer.
     void restore(GameSnapshot.Settings settings) {
         gameTitle = settings.title();
         mapFolderName = settings.mapFolderName();
@@ -251,7 +246,6 @@ class GameSettings {
         simMods = settings.simMods().stream().map(GameSnapshot.Mod::toSimMod).collect(Collectors.toSet());
     }
 
-    /// The value as the game sends it, which [GameOption#of] parses back to the same value.
     private static String optionValue(Object value) {
         return switch (value) {
             case GameOption.Unknown(String unknown) -> unknown;

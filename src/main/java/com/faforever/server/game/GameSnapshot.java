@@ -39,10 +39,6 @@ record GameSnapshot(
         players = List.copyOf(players);
     }
 
-    /// The [GameDetails], with the game type as its name and the visibility flattened.
-    ///
-    /// @param friendsOnly         whether only the host's friends can see the game ([Visibility.Private])
-    /// @param visibilityPlayerIds the friends who can see a friends-only game, or the foes who can't see a one
     record Details(
             boolean friendsOnly,
             Set<Integer> visibilityPlayerIds,
@@ -85,9 +81,6 @@ record GameSnapshot(
             GameHandler.Stage stage
     ) {}
 
-    /// The state of [GameSettings].
-    ///
-    /// @param options the game options as text, by option key, including the ones this service doesn't know
     record Settings(
             String title,
             String mapFolderName,
@@ -110,7 +103,6 @@ record GameSnapshot(
             Holder holder
     ) {}
 
-    /// The slot options set for a player or AI, whether or not it holds a slot.
     record Occupant(
             Holder holder,
             int slot,
@@ -120,7 +112,6 @@ record GameSnapshot(
             int faction
     ) {}
 
-    /// A [SlotHolder]: a player, an AI, or neither for an empty slot.
     record Holder(
             @Nullable
             Integer playerId,
@@ -153,7 +144,6 @@ record GameSnapshot(
         }
     }
 
-    /// A [SimMod]; one without a name is [SimMod.Unknown].
     record Mod(
             String uid,
             @Nullable
@@ -173,7 +163,6 @@ record GameSnapshot(
         }
     }
 
-    /// The state of [GameResults].
     record Results(
             long desyncs,
             List<ReportedResult> reported
@@ -184,9 +173,6 @@ record GameSnapshot(
         }
     }
 
-    /// A result a player reported for an army.
-    ///
-    /// @param outcome the outcome as the game sends it
     record ReportedResult(
             int army,
             int playerId,

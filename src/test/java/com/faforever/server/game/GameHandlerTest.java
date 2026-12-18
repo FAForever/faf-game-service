@@ -1663,7 +1663,7 @@ class GameHandlerTest {
         void testConfirmedSessionKeepsRestoredGameOpen() {
             restore(lobbySnapshot());
 
-            gameHandler.confirmPlayerSession(HOST.id(), HOST_SESSION_ID);
+            gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
 
             assertFalse(closed());
@@ -1673,7 +1673,7 @@ class GameHandlerTest {
         void testConfirmingAnotherSessionDoesNotReconnect() {
             restore(lobbySnapshot());
 
-            gameHandler.confirmPlayerSession(HOST.id(), OTHER_SESSION_ID);
+            gameHandler.refreshPlayerSession(HOST.id(), OTHER_SESSION_ID);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
 
             assertTrue(closed());
@@ -1709,7 +1709,7 @@ class GameHandlerTest {
             restore(snapshot(GameHandler.State.INITIALIZING,
                              List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID, GameHandler.Stage.LAUNCHING)),
                              NO_RESULTS));
-            gameHandler.confirmPlayerSession(HOST.id(), HOST_SESSION_ID);
+            gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
 
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 

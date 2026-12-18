@@ -15,8 +15,6 @@ sealed interface PlayerGameState {
             Instant expirationTime
     ) implements PlayerGameState {
 
-        /// Whether the lock no longer blocks other transitions. The lock is still in force at exactly its expiration
-        /// time.
         boolean isExpired(Instant now) {
             return !now.isBefore(expirationTime);
         }

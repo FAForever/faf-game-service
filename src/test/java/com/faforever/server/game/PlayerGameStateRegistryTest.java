@@ -632,7 +632,7 @@ class PlayerGameStateRegistryTest {
 
             sessionExisting();
 
-            verify(gameHandler).confirmPlayerSession(PLAYER_ID, SESSION_ID);
+            verify(gameHandler).refreshPlayerSession(PLAYER_ID, SESSION_ID);
             assertState(new Playing(GAME_ID));
         }
 

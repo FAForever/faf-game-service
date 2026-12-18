@@ -17,7 +17,6 @@ interface GameSnapshotRepository {
     @Find
     List<GameSnapshotEntity> findAll();
 
-    /// Inserts the snapshot, or replaces the one recorded for its game.
     @Save
     void save(GameSnapshotEntity snapshot);
 

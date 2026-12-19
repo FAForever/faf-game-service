@@ -278,12 +278,12 @@ class GameSettings {
         FAFMap map = gameSettingsHandlerRepository.findMap(mapFolderName);
         GameValidity validity = computePrelaunchValidity(gamePlayerStats, map);
         GameVictory victory = switch (this.victory) {
-            case com.faforever.server.message.client.GameOption.Victory.Known.DEMORALIZATION ->
+            case GameOption.Victory.Known.DEMORALIZATION ->
                     GameVictory.DEMORALIZATION;
-            case com.faforever.server.message.client.GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
-            case com.faforever.server.message.client.GameOption.Victory.Known.DECAPITATION -> GameVictory.DECAPITATION;
-            case com.faforever.server.message.client.GameOption.Victory.Known.SANDBOX -> GameVictory.SANDBOX;
-            case com.faforever.server.message.client.GameOption.Victory.Known.ERADICATION -> GameVictory.ERADICATION;
+            case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
+            case GameOption.Victory.Known.DECAPITATION -> GameVictory.DECAPITATION;
+            case GameOption.Victory.Known.SANDBOX -> GameVictory.SANDBOX;
+            case GameOption.Victory.Known.ERADICATION -> GameVictory.ERADICATION;
             case GameOption.Unknown(String unknown) -> {
                 LOG.warn("Unknown victory set {}. Saving as sandbox instead", unknown);
                 yield GameVictory.SANDBOX;
@@ -332,20 +332,20 @@ class GameSettings {
             return GameValidity.MULTI_TEAM;
         }
 
-        if (aiReplacement != com.faforever.server.message.client.GameOption.TrueFalse.FALSE) {
+        if (aiReplacement != GameOption.TrueFalse.FALSE) {
             return GameValidity.HAS_AI_PLAYERS;
         }
 
-        if (fogOfWar != com.faforever.server.message.client.GameOption.FogOfWar.Known.EXPLORED) {
+        if (fogOfWar != GameOption.FogOfWar.Known.EXPLORED) {
             return GameValidity.NO_FOG_OF_WAR;
         }
 
-        if (cheatsEnabled != com.faforever.server.message.client.GameOption.TrueFalse.FALSE ||
-            gameSpeed != com.faforever.server.message.client.GameOption.GameSpeed.Known.NORMAL) {
+        if (cheatsEnabled != GameOption.TrueFalse.FALSE ||
+            gameSpeed != GameOption.GameSpeed.Known.NORMAL) {
             return GameValidity.CHEATS_ENABLED;
         }
 
-        if (prebuildUnits != com.faforever.server.message.client.GameOption.TrueFalse.FALSE) {
+        if (prebuildUnits != GameOption.TrueFalse.FALSE) {
             return GameValidity.PREBUILT_ENABLED;
         }
 
@@ -353,15 +353,15 @@ class GameSettings {
             return GameValidity.NORUSH_ENABLED;
         }
 
-        if (restrictionsEnabled != com.faforever.server.message.client.GameOption.TrueFalse.FALSE) {
+        if (restrictionsEnabled != GameOption.TrueFalse.FALSE) {
             return GameValidity.BAD_UNIT_RESTRICTIONS;
         }
 
-        if (teamLock != com.faforever.server.message.client.GameOption.TeamLock.Known.LOCKED) {
+        if (teamLock != GameOption.TeamLock.Known.LOCKED) {
             return GameValidity.UNLOCKED_TEAMS;
         }
 
-        if (unranked != com.faforever.server.message.client.GameOption.TrueFalse.FALSE) {
+        if (unranked != GameOption.TrueFalse.FALSE) {
             return GameValidity.HOST_SET_UNRANKED;
         }
 
@@ -384,13 +384,13 @@ class GameSettings {
             return GameValidity.UNEVEN_TEAMS_NOT_RANKED;
         }
 
-        if (!Set.<GameOption.Victory.Value>of(com.faforever.server.message.client.GameOption.Victory.Known.DECAPITATION,
-                                              com.faforever.server.message.client.GameOption.Victory.Known.DEMORALIZATION)
+        if (!Set.<GameOption.Victory.Value>of(GameOption.Victory.Known.DECAPITATION,
+                                              GameOption.Victory.Known.DEMORALIZATION)
                 .contains(victory) ||
             !Set.<GameOption.Share.Value>of(
-                    com.faforever.server.message.client.GameOption.Share.Known.SHARE_UNTIL_DEATH,
-                    com.faforever.server.message.client.GameOption.Share.Known.FULL_SHARE,
-                    com.faforever.server.message.client.GameOption.Share.Known.PARTIAL_SHARE).contains(share)) {
+                    GameOption.Share.Known.SHARE_UNTIL_DEATH,
+                    GameOption.Share.Known.FULL_SHARE,
+                    GameOption.Share.Known.PARTIAL_SHARE).contains(share)) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 
@@ -402,23 +402,23 @@ class GameSettings {
     }
 
     private GameValidity computeCoopValidity() {
-        if (victory != com.faforever.server.message.client.GameOption.Victory.Known.SANDBOX) {
+        if (victory != GameOption.Victory.Known.SANDBOX) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 
-        if (teamSpawn != com.faforever.server.message.client.GameOption.TeamSpawn.Known.FIXED) {
+        if (teamSpawn != GameOption.TeamSpawn.Known.FIXED) {
             return GameValidity.SPAWN_NOT_FIXED;
         }
 
-        if (revealCivilians != com.faforever.server.message.client.GameOption.TrueFalse.FALSE) {
+        if (revealCivilians != GameOption.TrueFalse.FALSE) {
             return GameValidity.CIVILIANS_REVEALED;
         }
 
-        if (difficulty != com.faforever.server.message.client.GameOption.Difficulty.Known.HARD) {
+        if (difficulty != GameOption.Difficulty.Known.HARD) {
             return GameValidity.WRONG_DIFFICULTY;
         }
 
-        if (expansion != com.faforever.server.message.client.GameOption.TrueFalse.TRUE) {
+        if (expansion != GameOption.TrueFalse.TRUE) {
             return GameValidity.EXPANSION_DISABLED;
         }
 

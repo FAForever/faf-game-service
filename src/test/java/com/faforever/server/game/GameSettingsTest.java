@@ -1013,6 +1013,34 @@ class GameSettingsTest {
     }
 
     @Test
+    void playerRemovedByDecreasingSlotsStaysRemovedWhenSlotsIncrease() {
+        apply(new GameOption.Slots(1));
+        apply(new GameOption.Slots(NUM_SLOTS));
+
+        assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+    }
+
+    @Test
+    void aiRemovedByDecreasingSlotsStaysRemovedWhenSlotsIncrease() {
+        apply(aiOptions("AI: Easy", 3, TEAM_2));
+        apply(new GameOption.Slots(2));
+        apply(new GameOption.Slots(NUM_SLOTS));
+
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
+    void playerRemovedByDecreasingSlotsCanRetakeSlotAfterIncrease() {
+        apply(new GameOption.Slots(1));
+        apply(new GameOption.Slots(NUM_SLOTS));
+
+        apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.StartSpot(2)));
+
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
     void playerInSlotAboveLimitDoesNotAddSlot() {
         apply(playerOptions(3, NUM_SLOTS + 1, TEAM_1));
 
@@ -1025,6 +1053,22 @@ class GameSettingsTest {
         apply(aiOptions("AI: Easy", NUM_SLOTS + 1, TEAM_2));
 
         assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
+    void playerInSlotAboveLimitStaysOutWhenSlotsIncrease() {
+        apply(playerOptions(3, NUM_SLOTS + 1, TEAM_1));
+        apply(new GameOption.Slots(NUM_SLOTS + 1));
+
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+    }
+
+    @Test
+    void aiInSlotAboveLimitStaysOutWhenSlotsIncrease() {
+        apply(aiOptions("AI: Easy", NUM_SLOTS + 1, TEAM_2));
+        apply(new GameOption.Slots(NUM_SLOTS + 1));
+
         assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 

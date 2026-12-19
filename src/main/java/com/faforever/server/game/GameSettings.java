@@ -105,7 +105,13 @@ class GameSettings {
             case GameOption.PrebuiltUnits(GameOption.PrebuiltUnits.Value value) -> prebuildUnits = value;
             case GameOption.TeamLock(GameOption.TeamLock.Value value) -> teamLock = value;
             case GameOption.Victory(GameOption.Victory.Value value) -> victory = value;
-            case GameOption.Slots(int value) -> numSlots = value;
+            case GameOption.Slots(int value) -> {
+                int previousNumSlots = numSlots;
+                numSlots = value;
+                for (int i = numSlots + 1; i <= previousNumSlots; i++) {
+                    clearSlot(i);
+                }
+            }
             case GameOption.Title(String value) -> gameTitle = value;
             case GameOption.RevealCivilians(GameOption.RevealCivilians.Value value) -> revealCivilians = value;
             case GameOption.TeamSpawn(GameOption.TeamSpawn.Value value) -> teamSpawn = value;
@@ -127,8 +133,12 @@ class GameSettings {
     }
 
     private void handleSlotOption(SlotOption option, SlotHolder.Occupied slotHolder) {
-        // The latest holder to take a start spot replaces whoever was on it
-        if (option instanceof SlotOption.StartSpot(int startSpot) && startSpot > 0) {
+        if (option instanceof SlotOption.StartSpot(int startSpot) && startSpot > numSlots) {
+            // Like a spot removed by decreasing Slots: the holder stays out even if Slots later grows to include it
+            LOG.warn("Start spot received outside bounds set by Slots: {} {}", slotHolder, option);
+            option = new SlotOption.StartSpot(-1);
+        } else if (option instanceof SlotOption.StartSpot(int startSpot) && startSpot > 0) {
+            // The latest holder to take a start spot replaces whoever was on it
             clearSlot(startSpot, slotHolder);
         }
         slotHolderProperties.computeIfAbsent(slotHolder, _ -> new SlotProperties()).handleSlotOption(option);

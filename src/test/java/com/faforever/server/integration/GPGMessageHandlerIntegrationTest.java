@@ -1,9 +1,12 @@
 package com.faforever.server.integration;
 
+import com.faforever.server.domain.CoopLeaderboardEntity;
 import com.faforever.server.domain.GameEntity;
 import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GamePlayerStatsEntity;
+import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
+import com.faforever.server.domain._CoopLeaderboardEntity;
 import com.faforever.server.domain._GameEntity;
 import com.faforever.server.domain._GamePlayerStatsEntity;
 import io.quarkus.test.common.WithTestResource;
@@ -11,6 +14,8 @@ import io.quarkus.test.junit.QuarkusTest;
 import jakarta.data.restrict.Restrict;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+
+import java.time.LocalTime;
 
 import static com.faforever.server.integration.ClientMessageCase.gpg;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -102,6 +107,53 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
                 _GamePlayerStatsEntity.playerId.equalTo(JOINER_ID),
                 _GamePlayerStatsEntity.outcome.equalTo(GameOutcome.DEFEAT),
                 _GamePlayerStatsEntity.score.equalTo(-1))), is(true));
+    }
+
+    /// Hosts a coop game for the host and the joiner, launches it, has the host report the operation and ends it.
+    ///
+    /// @return the game id
+    private int playCoopGame(boolean primary, boolean secondary) throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID, "coop");
+        long joinerSessionId = connect(JOINER_ID);
+        join(joinerSessionId, JOINER_ID, gameId);
+        setUpCoopGame(hostSessionId);
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+        nextLobbyMessage("game.launch.success", forGame(gameId));
+
+        send(gpg("OperationComplete", primary ? 1 : 0, secondary ? 1 : 0, "00:42:17"), hostSessionId, HOST_ID);
+        send(gpg("GameState", "Ended"), hostSessionId, HOST_ID);
+        send(gpg("GameState", "Ended"), joinerSessionId, JOINER_ID);
+        nextLobbyMessage("success.gameResults.create", forGame(gameId));
+        return gameId;
+    }
+
+    @Test
+    void completedCoopOperationIsRecordedOnTheCoopLeaderboard() throws InterruptedException {
+        int gameId = playCoopGame(true, true);
+
+        assertThat(testDatabase.exists(GameEntity.class, Restrict.all(
+                _GameEntity.id.equalTo(gameId),
+                _GameEntity.featuredModId.equalTo(COOP_FEATURED_MOD_ID),
+                _GameEntity.validity.equalTo(GameValidity.COOP_NOT_RANKED),
+                _GameEntity.endDateTime.notNull())), is(true));
+        assertThat(testDatabase.exists(CoopLeaderboardEntity.class, Restrict.all(
+                _CoopLeaderboardEntity.gameId.equalTo(gameId),
+                _CoopLeaderboardEntity.coopMapId.equalTo(COOP_MISSION_ID),
+                _CoopLeaderboardEntity.numPlayers.equalTo(2),
+                _CoopLeaderboardEntity.secondary.equalTo(true),
+                _CoopLeaderboardEntity.completionTime.equalTo(LocalTime.of(0, 42, 17)))), is(true));
+    }
+
+    @Test
+    void failedCoopOperationIsNotRecordedOnTheCoopLeaderboard() throws InterruptedException {
+        int gameId = playCoopGame(false, false);
+
+        assertThat(testDatabase.exists(GameEntity.class, Restrict.all(
+                _GameEntity.id.equalTo(gameId),
+                _GameEntity.validity.equalTo(GameValidity.COOP_NOT_RANKED))), is(true));
+        assertThat(testDatabase.exists(CoopLeaderboardEntity.class, _CoopLeaderboardEntity.gameId.equalTo(gameId)),
+                   is(false));
     }
 
     @Test

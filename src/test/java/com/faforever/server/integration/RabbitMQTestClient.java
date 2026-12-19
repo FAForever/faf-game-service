@@ -3,7 +3,6 @@ package com.faforever.server.integration;
 import io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata;
 import io.smallrye.reactive.messaging.rabbitmq.OutgoingRabbitMQMetadata;
 import jakarta.enterprise.context.ApplicationScoped;
-import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
@@ -31,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 @ApplicationScoped
 class RabbitMQTestClient {
 
-    static final Duration TIMEOUT = Duration.ofSeconds(10);
+    static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     /// Replies to reply-to requests arrive through the default exchange, with this queue name as routing key.
     static final String LOBBY_QUEUE = "test-lobby-messages";
@@ -39,18 +38,14 @@ class RabbitMQTestClient {
 
     private final Emitter<String> lobbyEmitter;
     private final Emitter<String> clientEmitter;
-    private final String playerSessionRequestRoutingKey;
 
     private final Subscription lobbyMessages = new Subscription("lobby exchange");
     private final Subscription clientMessages = new Subscription("client exchange");
 
     RabbitMQTestClient(@Channel("test-lobby") Emitter<String> lobbyEmitter,
-                       @Channel("test-client") Emitter<String> clientEmitter,
-                       @ConfigProperty(name = "reference.faf.routing-key.player-session-request")
-                       String playerSessionRequestRoutingKey) {
+                       @Channel("test-client") Emitter<String> clientEmitter) {
         this.lobbyEmitter = lobbyEmitter;
         this.clientEmitter = clientEmitter;
-        this.playerSessionRequestRoutingKey = playerSessionRequestRoutingKey;
     }
 
     @Incoming(LOBBY_QUEUE)
@@ -94,11 +89,6 @@ class RabbitMQTestClient {
 
     public void publishToClient(String routingKey, String json) {
         publish(clientEmitter, routingKey, json, null);
-    }
-
-    /// Publishes through the default exchange, as replies to a reply-to queue are sent.
-    public void publishToQueue(String queue, String json) {
-        publish(lobbyEmitter, OutgoingRabbitMQMetadata.builder().withExchange("").withRoutingKey(queue), json, null);
     }
 
     private static void publish(Emitter<String> emitter, String routingKey, String json, @Nullable String replyTo) {

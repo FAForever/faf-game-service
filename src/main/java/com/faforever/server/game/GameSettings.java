@@ -9,6 +9,7 @@ import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
+import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
@@ -37,6 +38,8 @@ class GameSettings {
 
     private final GameSettingsRepository gameSettingsHandlerRepository;
 
+    private final GameType gameType;
+
     private final Map<Integer, SlotHolder> slotHolderMap = new ConcurrentHashMap<>();
     private final Map<SlotHolder.Occupied, SlotProperties> slotHolderProperties = new ConcurrentHashMap<>();
 
@@ -48,18 +51,23 @@ class GameSettings {
     private GameOption.RestrictedCategories.Value restrictionsEnabled = new GameOption.Unknown("");
     private GameOption.CheatsEnabled.Value cheatsEnabled = new GameOption.Unknown("");
     private GameOption.Share.Value share = new GameOption.Unknown("");
+    private GameOption.TeamSpawn.Value teamSpawn = new GameOption.Unknown("");
     private GameOption.Unranked.Value unranked = new GameOption.Unknown("");
+    private GameOption.RevealCivilians.Value revealCivilians = new GameOption.Unknown("");
     private GameOption.TeamLock.Value teamLock = new GameOption.Unknown("");
     private GameOption.FogOfWar.Value fogOfWar = new GameOption.Unknown("");
     private GameOption.GameSpeed.Value gameSpeed = new GameOption.Unknown("");
     private GameOption.PrebuiltUnits.Value prebuildUnits = new GameOption.Unknown("");
     private GameOption.Victory.Value victory = new GameOption.Unknown("");
     private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
+    private GameOption.Difficulty.Value difficulty = new GameOption.Unknown("");
+    private GameOption.Expansion.Value expansion = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
     private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
 
     GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
         this.gameSettingsHandlerRepository = gameSettingsHandlerRepository;
+        this.gameType = gameSetup.details().gameType();
         this.gameTitle = gameSetup.title();
         this.mapFolderName = gameSetup.mapName();
     }
@@ -101,6 +109,10 @@ class GameSettings {
                          .forEach(slot -> slotHolderMap.putIfAbsent(slot, SlotHolder.Empty.INSTANCE));
             }
             case GameOption.Title(String value) -> gameTitle = value;
+            case GameOption.RevealCivilians(GameOption.RevealCivilians.Value value) -> revealCivilians = value;
+            case GameOption.TeamSpawn(GameOption.TeamSpawn.Value value) -> teamSpawn = value;
+            case GameOption.Difficulty(GameOption.Difficulty.Value value) -> difficulty = value;
+            case GameOption.Expansion(GameOption.Expansion.Value value) -> expansion = value;
             case GameOption.Other(String key, OptionValue value) -> {
                 LOG.debug("Received other game option {}: {}", key, value);
                 otherOptions.put(key, value);
@@ -200,6 +212,10 @@ class GameSettings {
         options.put("PrebuiltUnits", optionValue(prebuildUnits));
         options.put("Victory", optionValue(victory));
         options.put("NoRushOption", optionValue(noRush));
+        options.put("TeamSpawn", optionValue(teamSpawn));
+        options.put("RevealCivilians", optionValue(revealCivilians));
+        options.put("Difficulty", optionValue(difficulty));
+        options.put("Expansion", optionValue(expansion));
         List<GameSnapshot.Slot> slots = slotHolderMap.entrySet()
                                                      .stream()
                                                      .map(entry -> new GameSnapshot.Slot(entry.getKey(),
@@ -251,13 +267,14 @@ class GameSettings {
             case GameOption.Unknown(String unknown) -> unknown;
             case GameOption.NoRushOption.On(int minutes) -> Integer.toString(minutes);
             case GameOption.NoRushOption.Off _ -> "off";
-            // Share option values are the names without underscores; no other option's names have underscores
-            case Enum<?> known -> known.name().replace("_", "");
+            // Share option values are the names without underscores
+            case GameOption.Share.Known share -> share.name().replace("_", "");
+            case Enum<?> known -> known.name();
             default -> throw new IllegalArgumentException("Unknown game option value " + value);
         };
     }
 
-    GameLaunchStats createGameStats() {
+    GameLaunchStats computeLaunchStats() {
         FAFMap map = gameSettingsHandlerRepository.findMap(mapFolderName);
         GameValidity validity = computePrelaunchValidity(map);
         GameVictory victory = switch (this.victory) {
@@ -316,19 +333,6 @@ class GameSettings {
             return GameValidity.MULTI_TEAM;
         }
 
-        if (Set.copyOf(teamSizeMap.values()).size() != 1) {
-            return GameValidity.UNEVEN_TEAMS_NOT_RANKED;
-        }
-
-        long numPlayers = teamSizeMap.values().stream().mapToLong(Long::longValue).sum();
-        if (numPlayers < 2) {
-            return GameValidity.SINGLE_PLAYER;
-        }
-
-        if (numPlayers > 2 && teamSizeMap.containsKey(FFA_TEAM)) {
-            return GameValidity.FFA_NOT_RANKED;
-        }
-
         if (aiReplacement != GameOption.TrueFalse.FALSE) {
             return GameValidity.HAS_AI_PLAYERS;
         }
@@ -361,6 +365,25 @@ class GameSettings {
             return GameValidity.HOST_SET_UNRANKED;
         }
 
+        return gameType == GameType.PlayerControlled.COOP ?
+               computeCoopValidity() :
+               computeNonCoopValidity(map, teamSizeMap);
+    }
+
+    private GameValidity computeNonCoopValidity(FAFMap map, Map<Integer, Long> teamSizeMap) {
+        long numPlayers = teamSizeMap.values().stream().mapToLong(Long::longValue).sum();
+        if (numPlayers > 2 && teamSizeMap.containsKey(FFA_TEAM)) {
+            return GameValidity.FFA_NOT_RANKED;
+        }
+
+        if (numPlayers < 2) {
+            return GameValidity.SINGLE_PLAYER;
+        }
+
+        if (Set.copyOf(teamSizeMap.values()).size() != 1) {
+            return GameValidity.UNEVEN_TEAMS_NOT_RANKED;
+        }
+
         if (!Set.<GameOption.Victory.Value>of(GameOption.Victory.Known.DECAPITATION,
                                               GameOption.Victory.Known.DEMORALIZATION).contains(victory) ||
             !Set.<GameOption.Share.Value>of(GameOption.Share.Known.SHARE_UNTIL_DEATH, GameOption.Share.Known.FULL_SHARE,
@@ -373,6 +396,30 @@ class GameSettings {
         }
 
         return GameValidity.VALID;
+    }
+
+    private GameValidity computeCoopValidity() {
+        if (victory != GameOption.Victory.Known.SANDBOX) {
+            return GameValidity.WRONG_VICTORY_CONDITION;
+        }
+
+        if (teamSpawn != GameOption.TeamSpawn.Known.FIXED) {
+            return GameValidity.SPAWN_NOT_FIXED;
+        }
+
+        if (revealCivilians != GameOption.TrueFalse.FALSE) {
+            return GameValidity.CIVILIANS_REVEALED;
+        }
+
+        if (difficulty != GameOption.Difficulty.Known.HARD) {
+            return GameValidity.WRONG_DIFFICULTY;
+        }
+
+        if (expansion != GameOption.TrueFalse.TRUE) {
+            return GameValidity.EXPANSION_DISABLED;
+        }
+
+        return GameValidity.COOP_NOT_RANKED;
     }
 
     @Getter

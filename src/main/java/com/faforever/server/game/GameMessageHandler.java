@@ -128,8 +128,11 @@ public class GameMessageHandler {
             return hostFailed(sessionId, requestId, "unknown_player");
         }
 
+        GameType.PlayerControlled gameType = featuredModTechnicalName.equalsIgnoreCase("coop") ?
+                                             GameType.PlayerControlled.COOP :
+                                             GameType.PlayerControlled.CUSTOM;
         GameDetails gameDetails = new GameDetails(visibility, hostMessage.password(), leaderboard,
-                                                  GameType.PlayerControlled.CUSTOM, featuredMod, host,
+                                                  gameType, featuredMod, host,
                                                   new RatingRange(enforceRatingRange, ratingMin, ratingMax));
         StartId startId = new StartId.Host(requestId);
         if (!playerGameStatesRegistry.tryPrepareStart(host.id(), gameDetails.gameType(), startId)) {

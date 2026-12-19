@@ -17,12 +17,17 @@ record ClientMessageCase(
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     static ClientMessageCase hostGame(String requestId, String title, String mapName, @Nullable String password) {
+        return hostGame(requestId, title, mapName, password, "faf");
+    }
+
+    static ClientMessageCase hostGame(String requestId, String title, String mapName, @Nullable String password,
+                                      String featuredMod) {
         Map<String, Object> message = new HashMap<>(Map.of(
                 "command", "game_host",
                 "request_id", requestId,
                 "title", title,
                 "mapname", mapName,
-                "mod", "faf",
+                "mod", featuredMod,
                 "access", password == null ? "public" : "password",
                 "visibility", "public",
                 "enforce_rating_range", false));

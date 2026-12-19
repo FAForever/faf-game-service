@@ -1,14 +1,14 @@
 package com.faforever.server.game.dto.stat;
 
-import com.faforever.server.domain.GameValidity;
+import com.faforever.server.message.client.dto.JsonStatsPayload;
 
-import java.util.Set;
+import java.util.Map;
 
 public record GameFinishStats(
-        GameValidity validity,
-        Set<TeamResult> teamResults
+        GameOutcomeStats outcomeStats,
+        Map<GamePlayerStats, JsonStatsPayload.ArmyStats> armyStats
 ) {
     public GameFinishStats {
-        teamResults = Set.copyOf(teamResults);
+        armyStats = Map.copyOf(armyStats);
     }
 }

@@ -8,6 +8,7 @@ import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
@@ -157,7 +158,8 @@ class GameRegistryTest {
     private static GameSnapshot snapshot(int gameId) {
         GameSnapshot snapshot = GameSnapshotSerializationTest.SNAPSHOT;
         return new GameSnapshot(gameId, snapshot.state(), snapshot.hostedAt(), snapshot.launchedAt(),
-                                snapshot.details(), snapshot.players(), snapshot.settings(), snapshot.results());
+                                snapshot.details(), snapshot.players(), snapshot.launchedArmies(),
+                                snapshot.settings(), snapshot.results());
     }
 
     @Test
@@ -226,8 +228,8 @@ class GameRegistryTest {
         GameHandler gameHandler = create();
 
         gameRegistry.onGameClosed(new GameLifecycleEvent.Finished(MAX_GAME_ID + 1, gameDetails(GLOBAL), Instant.EPOCH,
-                                                                  new GameFinishStats(GameValidity.VALID,
-                                                                                      Set.of())));
+                                                                  new GameFinishStats(new GameOutcomeStats.NonCoop(
+                                                                          GameValidity.VALID, Set.of()), Map.of())));
 
         assertTrue(gameHandlers.wasDestroyed(gameHandler));
         assertNull(gameRegistry.get(MAX_GAME_ID + 1));
@@ -284,9 +286,8 @@ class GameRegistryTest {
     void testNewSessionChecksVisibilityWithInitialRatings() {
         LeaderboardRating rating = new LeaderboardRating(GLOBAL.id(), 1500, 50);
         GameHandler gameHandler = createListed(gameInfo(MAX_GAME_ID + 1), true);
-        when(gameHandler.isVisibleToPlayer(eq(PLAYER_ID), any())).thenAnswer(
-                invocation -> rating.equals(
-                        invocation.<Function<Leaderboard, LeaderboardRating>>getArgument(1).apply(GLOBAL)));
+        when(gameHandler.isVisibleToPlayer(eq(PLAYER_ID), any())).thenAnswer(invocation -> rating.equals(
+                invocation.<Function<Leaderboard, LeaderboardRating>>getArgument(1).apply(GLOBAL)));
 
         gameRegistry.onPlayerNewSession(
                 new PlayerSessionLifecycleEvent.New(PLAYER_ID, SESSION_ID, Map.of(GLOBAL.id(), rating)));

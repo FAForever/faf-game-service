@@ -57,6 +57,13 @@ class GameSettingsTest {
                                                                       new FeaturedMod(1, "faf"),
                                                                       new GamePlayer(PLAYER_1, "host"),
                                                                       new RatingRange(false, null, null)));
+    static final GameSetup COOP_GAME_SETUP = new GameSetup(1, "created title", "scmp_002",
+                                                           new GameDetails(new Visibility.Public(Set.of()), null,
+                                                                           new Leaderboard(1, "global"),
+                                                                           GameType.PlayerControlled.COOP,
+                                                                           new FeaturedMod(2, "coop"),
+                                                                           new GamePlayer(PLAYER_1, "host"),
+                                                                           new RatingRange(false, null, null)));
 
     @Inject
     GameSettings gameSettings;
@@ -110,7 +117,7 @@ class GameSettingsTest {
     }
 
     private GameValidity computeValidity() {
-        return gameSettings.createGameStats().validity();
+        return gameSettings.computeLaunchStats().validity();
     }
 
     /// Creates the slot options for a player, using the slot as the army and color and [#DEFAULT_FACTION] as the
@@ -193,10 +200,17 @@ class GameSettingsTest {
             new OptionCase(new GameOption.Share(GameOption.Share.Known.CIVILIAN_DESERT),
                            GameValidity.WRONG_VICTORY_CONDITION));
 
+    /// The coop options only decide the validity of coop games.
     static final List<OptionCase> VALID_OPTIONS = List.of(
             new OptionCase(new GameOption.Victory(GameOption.Victory.Known.DECAPITATION), GameValidity.VALID),
             new OptionCase(new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH), GameValidity.VALID),
-            new OptionCase(new GameOption.Share(GameOption.Share.Known.PARTIAL_SHARE), GameValidity.VALID));
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.PARTIAL_SHARE), GameValidity.VALID),
+            new OptionCase(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.RANDOM), GameValidity.VALID),
+            new OptionCase(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.BALANCED_FLEX_REVEAL),
+                           GameValidity.VALID),
+            new OptionCase(new GameOption.RevealCivilians(GameOption.TrueFalse.TRUE), GameValidity.VALID),
+            new OptionCase(new GameOption.Difficulty(GameOption.Difficulty.Known.EASY), GameValidity.VALID),
+            new OptionCase(new GameOption.Expansion(GameOption.TrueFalse.FALSE), GameValidity.VALID));
 
     @ParameterizedTest
     @FieldSource({"INVALID_OPTIONS", "VALID_OPTIONS"})
@@ -238,7 +252,7 @@ class GameSettingsTest {
         assertThat(restored.getNumSlots(), is(NUM_SLOTS));
         assertThat(restored.getSimMods(), is(Map.of("mod-uid", "Mod", "other-uid", "Unknown Sim Mod")));
         assertThat(restored.getTeamPlayerMap(), is(gameSettings.getTeamPlayerMap()));
-        assertThat(restored.createGameStats(), is(gameSettings.createGameStats()));
+        assertThat(restored.computeLaunchStats(), is(gameSettings.computeLaunchStats()));
     }
 
     @Test
@@ -291,7 +305,172 @@ class GameSettingsTest {
         GameSettings restored = restoredFromSnapshot();
 
         assertSameSnapshot(restored.snapshot(), gameSettings.snapshot());
-        assertThat(restored.createGameStats().validity(), is(optionCase.expected()));
+        assertThat(restored.computeLaunchStats().validity(), is(optionCase.expected()));
+    }
+
+    private static List<GameOption> validCoopOptions() {
+        return List.of(new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
+                       new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.FIXED),
+                       new GameOption.RevealCivilians(GameOption.TrueFalse.FALSE),
+                       new GameOption.Difficulty(GameOption.Difficulty.Known.HARD),
+                       new GameOption.Expansion(GameOption.TrueFalse.TRUE));
+    }
+
+    /// Creates the settings of a coop game with the valid game settings and the coop options a ranked coop game
+    /// needs, followed by `settings`.
+    private GameSettings coopGameSettings(GPGMessage.Client.GameSetting... settings) {
+        GameSettings coopSettings = new GameSettings(gameSettingsRepository, COOP_GAME_SETUP);
+        validGameSettings().forEach(coopSettings::processGameSetting);
+        validCoopOptions().forEach(coopSettings::processGameSetting);
+        List.of(settings).forEach(coopSettings::processGameSetting);
+        return coopSettings;
+    }
+
+    @Test
+    void coopDefaultStateIsCoopNotRanked() {
+        assertThat(coopGameSettings().computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopWithoutCoopOptionsIsWrongVictoryCondition() {
+        GameSettings coopSettings = new GameSettings(gameSettingsRepository, COOP_GAME_SETUP);
+        validGameSettings().forEach(coopSettings::processGameSetting);
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.WRONG_VICTORY_CONDITION));
+    }
+
+    static final List<OptionCase> COOP_OPTIONS = List.of(
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.DECAPITATION),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.Victory(new GameOption.Unknown("custom")),
+                           GameValidity.WRONG_VICTORY_CONDITION),
+            new OptionCase(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.RANDOM), GameValidity.SPAWN_NOT_FIXED),
+            new OptionCase(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.BALANCED_FLEX_REVEAL),
+                           GameValidity.SPAWN_NOT_FIXED),
+            new OptionCase(new GameOption.TeamSpawn(new GameOption.Unknown("equal")), GameValidity.SPAWN_NOT_FIXED),
+            new OptionCase(new GameOption.RevealCivilians(GameOption.TrueFalse.TRUE),
+                           GameValidity.CIVILIANS_REVEALED),
+            new OptionCase(new GameOption.RevealCivilians(new GameOption.Unknown("maybe")),
+                           GameValidity.CIVILIANS_REVEALED),
+            new OptionCase(new GameOption.Difficulty(GameOption.Difficulty.Known.EASY), GameValidity.WRONG_DIFFICULTY),
+            new OptionCase(new GameOption.Difficulty(GameOption.Difficulty.Known.NORMAL),
+                           GameValidity.WRONG_DIFFICULTY),
+            new OptionCase(new GameOption.Difficulty(new GameOption.Unknown("4")), GameValidity.WRONG_DIFFICULTY),
+            new OptionCase(new GameOption.Expansion(GameOption.TrueFalse.FALSE), GameValidity.EXPANSION_DISABLED),
+            new OptionCase(new GameOption.Expansion(new GameOption.Unknown("maybe")),
+                           GameValidity.EXPANSION_DISABLED),
+            // the checks shared with other games still apply to coop
+            new OptionCase(new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE), GameValidity.CHEATS_ENABLED),
+            new OptionCase(new GameOption.AIReplacement(GameOption.TrueFalse.TRUE), GameValidity.HAS_AI_PLAYERS),
+            new OptionCase(new GameOption.Unranked(GameOption.TrueFalse.TRUE), GameValidity.HOST_SET_UNRANKED),
+            // the share condition only matters for other games
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.TRANSFER_TO_KILLER),
+                           GameValidity.COOP_NOT_RANKED));
+
+    @ParameterizedTest
+    @FieldSource("COOP_OPTIONS")
+    void coopSingleOptionChangeComputesValidity(@SkipInject OptionCase optionCase) {
+        GameSettings coopSettings = coopGameSettings(optionCase.option());
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(optionCase.expected()));
+    }
+
+    @ParameterizedTest
+    @FieldSource("COOP_OPTIONS")
+    void testRestoreKeepsCoopOptionValue(@SkipInject OptionCase optionCase) {
+        GameSettings coopSettings = coopGameSettings(optionCase.option());
+        GameSettings restored = new GameSettings(gameSettingsRepository, COOP_GAME_SETUP);
+
+        restored.restore(coopSettings.snapshot());
+
+        assertSameSnapshot(restored.snapshot(), coopSettings.snapshot());
+        assertThat(restored.computeLaunchStats().validity(), is(optionCase.expected()));
+    }
+
+    @Test
+    void testRestoreFromCoopSnapshot() {
+        GameSettings coopSettings = coopGameSettings();
+        GameSettings restored = new GameSettings(gameSettingsRepository, COOP_GAME_SETUP);
+
+        restored.restore(coopSettings.snapshot());
+
+        assertSameSnapshot(restored.snapshot(), coopSettings.snapshot());
+        assertThat(restored.computeLaunchStats(), is(coopSettings.computeLaunchStats()));
+        assertThat(restored.computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopOptionsAreRecordedInSnapshot() {
+        Map<String, String> options = coopGameSettings().snapshot().options();
+
+        assertThat(options.get("TeamSpawn"), is("FIXED"));
+        assertThat(options.get("RevealCivilians"), is("FALSE"));
+        assertThat(options.get("Difficulty"), is("HARD"));
+        assertThat(options.get("Expansion"), is("TRUE"));
+    }
+
+    /// Team spawn values keep their underscores in the snapshot, unlike share values.
+    @Test
+    void teamSpawnWithUnderscoresIsRecordedInSnapshot() {
+        apply(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.BALANCED_REVEAL_MIRRORED));
+
+        assertThat(gameSettings.snapshot().options().get("TeamSpawn"), is("BALANCED_REVEAL_MIRRORED"));
+    }
+
+    @Test
+    void coopSinglePlayerIsCoopNotRanked() {
+        GameSettings coopSettings = coopGameSettings();
+        coopSettings.removePlayer(PLAYER_2);
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopPlayersOnOneTeamIsCoopNotRanked() {
+        GameSettings coopSettings = coopGameSettings(new GPGMessage.PlayerOption(PLAYER_2,
+                                                                                 new SlotOption.Team(TEAM_1)));
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopUnevenTeamsIsCoopNotRanked() {
+        GameSettings coopSettings = coopGameSettings();
+        playerOptions(3, 3, TEAM_1).forEach(coopSettings::processGameSetting);
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopOnUnrankedMapIsCoopNotRanked() {
+        when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(new FAFMap.Vault(1, false));
+
+        assertThat(coopGameSettings().computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopWithThreeTeamsIsMultiTeam() {
+        GameSettings coopSettings = coopGameSettings();
+        playerOptions(3, 3, 4).forEach(coopSettings::processGameSetting);
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.MULTI_TEAM));
+    }
+
+    @Test
+    void coopWrongVictoryTakesPrecedenceOverOtherCoopOptions() {
+        GameSettings coopSettings = coopGameSettings(
+                new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION),
+                new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.RANDOM),
+                new GameOption.Difficulty(GameOption.Difficulty.Known.EASY));
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.WRONG_VICTORY_CONDITION));
+    }
+
+    @Test
+    void coopGameStatsHaveSandboxVictory() {
+        assertThat(coopGameSettings().computeLaunchStats().victory(), is(GameVictory.SANDBOX));
     }
 
     @Test
@@ -500,7 +679,7 @@ class GameSettingsTest {
     void observerIsNotInGamePlayerStats() {
         apply(observerOptions(3));
 
-        assertThat(gameSettings.createGameStats().playerStats().size(), is(2));
+        assertThat(gameSettings.computeLaunchStats().playerStats().size(), is(2));
     }
 
     @Test
@@ -515,7 +694,7 @@ class GameSettingsTest {
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(3)));
 
         assertThat(computeValidity(), is(GameValidity.VALID));
-        assertThat(gameSettings.createGameStats().playerStats().size(), is(2));
+        assertThat(gameSettings.computeLaunchStats().playerStats().size(), is(2));
     }
 
     record VictoryCase(
@@ -536,14 +715,14 @@ class GameSettingsTest {
     void gameStatsHaveVictory(@SkipInject VictoryCase victoryCase) {
         apply(new GameOption.Victory(victoryCase.victory()));
 
-        assertThat(gameSettings.createGameStats().victory(), is(victoryCase.expected()));
+        assertThat(gameSettings.computeLaunchStats().victory(), is(victoryCase.expected()));
     }
 
     static final GamePlayerStats PLAYER_1_STATS = expectedStats(new SlotHolder.Player(PLAYER_1), 1, TEAM_1);
     static final GamePlayerStats PLAYER_2_STATS = expectedStats(new SlotHolder.Player(PLAYER_2), 2, TEAM_2);
 
     /// @param settings applied on top of the default state
-    /// @param expected the player stats expected from [GameSettings#createGameStats()]
+    /// @param expected the player stats expected from [GameSettings#computeLaunchStats()]
     record PlayerStatsCase(
             String description,
             List<GPGMessage.Client.GameSetting> settings,
@@ -635,7 +814,7 @@ class GameSettingsTest {
     void gameStatsHavePlayerStats(@SkipInject PlayerStatsCase playerStatsCase) {
         apply(playerStatsCase.settings());
 
-        assertThat(gameSettings.createGameStats().playerStats(), is(playerStatsCase.expected()));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(playerStatsCase.expected()));
     }
 
     @Test
@@ -668,14 +847,14 @@ class GameSettingsTest {
     void decreasingSlotsKeepsPlayersInRemainingSlots() {
         apply(new GameOption.Slots(2));
 
-        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 
     @Test
     void decreasingSlotsRemovesPlayersInRemovedSlots() {
         apply(new GameOption.Slots(1));
 
-        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
     }
 
     @Test
@@ -683,7 +862,7 @@ class GameSettingsTest {
         apply(playerOptions(3, NUM_SLOTS + 1, TEAM_1));
 
         assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
-        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 
     @Test
@@ -691,7 +870,7 @@ class GameSettingsTest {
         apply(aiOptions("AI: Easy", NUM_SLOTS + 1, TEAM_2));
 
         assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
-        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS, PLAYER_2_STATS)));
     }
 
     @Test
@@ -699,7 +878,7 @@ class GameSettingsTest {
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(NUM_SLOTS + 1)));
 
         assertThat(gameSettings.getNumSlots(), is(NUM_SLOTS));
-        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
     }
 
     @Test
@@ -708,7 +887,7 @@ class GameSettingsTest {
         apply(new GPGMessage.PlayerOption(PLAYER_2, new SlotOption.Slot(2)));
 
         assertThat(gameSettings.getNumSlots(), is(1));
-        assertThat(gameSettings.createGameStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
+        assertThat(gameSettings.computeLaunchStats().playerStats(), is(Set.of(PLAYER_1_STATS)));
     }
 
     @Test

@@ -1,11 +1,15 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
+import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.event.GameEvent;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GamePlayerEvent;
@@ -38,6 +42,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -79,6 +84,7 @@ class GameHandler {
     private final int maxUnrecognizedSessionMessages;
 
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
+    private final Map<GamePlayerStats, String> gamePlayerStatsArmyNameMap = new ConcurrentHashMap<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
 
@@ -206,6 +212,15 @@ class GameHandler {
                 playerConnection.connectedToServer = false;
                 playerConnections.put(restoredPlayer.player().id(), playerConnection);
             });
+            gamePlayerStatsArmyNameMap.clear();
+            snapshot.launchedArmies().forEach(launchedArmy -> {
+                GamePlayerStats gamePlayerStats = launchedArmy.toGamePlayerStats();
+                if (gamePlayerStats == null) {
+                    LOG.warn("Ignoring launched army without a player or AI: {}", launchedArmy);
+                    return;
+                }
+                gamePlayerStatsArmyNameMap.put(gamePlayerStats, launchedArmy.name());
+            });
             playerGameFilter = switch (state) {
                 case INITIALIZING, ENDED -> PlayerGameFilter.VISIBLE_TO_NONE;
                 case LOBBY -> GameListings.createFilter(details, playerConnections::containsKey);
@@ -272,18 +287,30 @@ class GameHandler {
                 }
                 case LIVE -> {
                     LOG.info("Game finished normally");
-                    GameFinishStats finishStats = gameResults.computeFinishStats(gameSettings.getGamePlayerStats());
+                    GameLaunchStats launchStats = gameSettings.computeLaunchStats();
+                    Set<GamePlayerStats> gamePlayerStats = launchStats.playerStats();
+                    GameValidity launchValidity = launchStats.validity();
+                    GameOutcomeStats outcomeStats = details.gameType() == GameType.PlayerControlled.COOP ?
+                                                    gameResults.computeOutcomeStatsCoop(launchValidity,
+                                                                                        gameSettings.getMapFolderName(),
+                                                                                        gamePlayerStats.size()) :
+                                                    gameResults.computeOutcomeStatsNonCoop(launchValidity,
+                                                                                           gamePlayerStats);
+                    Map<GamePlayerStats, JsonStatsPayload.ArmyStats> gamePlayerStatsArmyStatsMap = gameResults.computeArmyStats(
+                            gamePlayerStatsArmyNameMap);
                     gameEvent.fire(new GameLifecycleEvent.Finished(gameId, details, instantSource.instant(),
-                                                                   finishStats));
+                                                                   new GameFinishStats(outcomeStats,
+                                                                                       gamePlayerStatsArmyStatsMap)));
                 }
             }
         });
     }
 
     private void processGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
-        try (var _ = MDC.putCloseable(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
-             var _ = MDC.putCloseable(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
-             var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
+        try (var _ = MDC.putCloseable(MDCInterceptor.SESSION_ID,
+                                      String.valueOf(message.sessionId())); var _ = MDC.putCloseable(
+                MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId())); var _ = MDC.putCloseable(
+                MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
             gameMetrics.timeGpgMessage(message.message().content().getClass().getSimpleName(),
                                        () -> handleGPGMessage(message));
         } catch (RuntimeException e) {
@@ -330,10 +357,15 @@ class GameHandler {
             case GPGMessage.GameState(GPGMessage.GameState.Value value) -> handleGameState(playerConnection, value);
             case GPGMessage.IceMsg(int receiverId, String iceMessage) ->
                     forwardIceMessage(receiverId, iceMessage, playerId);
-            case GPGMessage.JsonStats(JsonStatsPayload jsonStats) -> LOG.info("Stats: {}", jsonStats);
+            case GPGMessage.JsonStats(JsonStatsPayload(List<JsonStatsPayload.@Nullable ArmyStats> armyStats)) -> {
+                gameResults.handleJsonStats(playerId, armyStats);
+                recordSnapshot();
+            }
             case GPGMessage.LaunchStatus launchStatus -> LOG.info("Launch status: {}", launchStatus.status());
-            case GPGMessage.OperationComplete operationComplete ->
-                    LOG.info("Operation complete: {}", operationComplete);
+            case GPGMessage.OperationComplete operationComplete -> {
+                gameResults.handleOperationComplete(playerId, operationComplete);
+                recordSnapshot();
+            }
             case GPGMessage.Rehost _ -> LOG.info("Game rehost requested");
             case GPGMessage.TeamkillHappened teamkillHappened -> LOG.info("Teamkill happened: {}", teamkillHappened);
             case GPGMessage.TeamkillReport teamkillReport -> LOG.info("Teamkill reported: {}", teamkillReport);
@@ -359,8 +391,7 @@ class GameHandler {
     }
 
     private void replayUnrecognizedSessionMessages(PlayerConnection playerConnection, long sessionId) {
-        List<InboundGPGMessage<GPGMessage.Client>> buffered = List.copyOf(
-                playerConnection.unrecognizedSessionMessages);
+        List<InboundGPGMessage<GPGMessage.Client>> buffered = List.copyOf(playerConnection.unrecognizedSessionMessages);
         playerConnection.unrecognizedSessionMessages.clear();
         buffered.stream().filter(message -> message.sessionId() == sessionId).forEach(this::processGPGMessage);
     }
@@ -395,12 +426,30 @@ class GameHandler {
         launchedAt = instantSource.instant();
         state = State.LIVE;
         playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
+        GameLaunchStats launchStats = gameSettings.computeLaunchStats();
+        // Before the update, which records the snapshot the army names are restored from
+        recordArmyNames(launchStats);
         publishUpdate();
         // The rule for closing on disconnects changes from the host to every player
         checkAllGone();
 
-        GameLaunchStats launchStats = gameSettings.createGameStats();
         gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, launchStats));
+    }
+
+    private void recordArmyNames(GameLaunchStats launchStats) {
+        gamePlayerStatsArmyNameMap.clear();
+        launchStats.playerStats().forEach(gamePlayerStats -> {
+            switch (gamePlayerStats.slotHolder()) {
+                case SlotHolder.AI ai -> gamePlayerStatsArmyNameMap.put(gamePlayerStats, ai.name());
+                case SlotHolder.Player player -> {
+                    PlayerConnection playerStatsConnection = playerConnections.get(player.playerId());
+                    if (playerStatsConnection == null) {
+                        return;
+                    }
+                    gamePlayerStatsArmyNameMap.put(gamePlayerStats, playerStatsConnection.player.name());
+                }
+            }
+        });
     }
 
     private void forwardIceMessage(int receiverId, String iceMessage, int playerId) {
@@ -469,8 +518,8 @@ class GameHandler {
                          .filter(peer -> peer != host && peer != joiner && peer.stage == Stage.JOINED)
                          .forEach(peer -> {
                              sendGpg(joiner, new GPGMessage.ConnectToPeer(peer.player.name(), peer.player.id(), true));
-                             sendGpg(peer, new GPGMessage.ConnectToPeer(joiner.player.name(), joiner.player.id(),
-                                                                        false));
+                             sendGpg(peer,
+                                     new GPGMessage.ConnectToPeer(joiner.player.name(), joiner.player.id(), false));
                          });
         joiner.stage = Stage.JOINED;
         recordSnapshot();
@@ -624,8 +673,17 @@ class GameHandler {
                                                                      connection.player, connection.sessionId,
                                                                      connection.stage))
                                                              .toList();
-        snapshotEvent.fire(new GameSnapshot(gameId, state, hostedAt, launchedAt, GameSnapshot.Details.of(details),
-                                            players, gameSettings.snapshot(), gameResults.snapshot()));
+        snapshotEvent.fire(
+                new GameSnapshot(gameId, state, hostedAt, launchedAt, GameSnapshot.Details.of(details), players,
+                                 launchedArmies(), gameSettings.snapshot(), gameResults.snapshot()));
+    }
+
+    private List<GameSnapshot.LaunchedArmy> launchedArmies() {
+        return gamePlayerStatsArmyNameMap.entrySet()
+                                         .stream()
+                                         .map(entry -> GameSnapshot.LaunchedArmy.of(entry.getKey(), entry.getValue()))
+                                         .sorted(Comparator.comparingInt(GameSnapshot.LaunchedArmy::army))
+                                         .toList();
     }
 
     private void withLock(Runnable action) {
@@ -645,9 +703,7 @@ class GameHandler {
     }
 
     enum StartResult {
-        STARTED,
-        ALREADY_IN_GAME,
-        REJECTED
+        STARTED, ALREADY_IN_GAME, REJECTED
     }
 
     enum State {
@@ -655,9 +711,7 @@ class GameHandler {
     }
 
     enum Stage {
-        LAUNCHING,
-        IN_LOBBY,
-        JOINED
+        LAUNCHING, IN_LOBBY, JOINED
     }
 
     /// Only read and changed with the game lock held.

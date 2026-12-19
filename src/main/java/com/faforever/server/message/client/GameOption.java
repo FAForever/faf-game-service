@@ -30,6 +30,10 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
             case "aireplacement" -> AIReplacement.of(value.strValue());
             case "scenariofile" -> new ScenarioFile(Path.of(value.strValue()));
             case "slots" -> new Slots(value.intValue());
+            case "revealcivilians" -> RevealCivilians.of(value.strValue());
+            case "teamspawn" -> TeamSpawn.of(value.strValue());
+            case "difficulty" -> Difficulty.of(value.strValue());
+            case "expansion" -> Expansion.of(value.strValue());
             default -> new Other(keyValue.key(), value);
         };
     }
@@ -120,7 +124,7 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
 
         public sealed interface Value {}
 
-        public enum Known implements GameSpeed.Value {
+        public enum Known implements Value {
             NORMAL, FAST, ADJUSTABLE
         }
 
@@ -136,6 +140,45 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         static PrebuiltUnits of(String value) {
             Boolean enabled = parseToggle(value);
             return new PrebuiltUnits(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        }
+    }
+
+    record RevealCivilians(Value value) implements GameOption {
+
+        public sealed interface Value {}
+
+        static RevealCivilians of(String value) {
+            Boolean enabled = parseToggle(value);
+            return new RevealCivilians(
+                    enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        }
+    }
+
+    record Expansion(Value value) implements GameOption {
+
+        public sealed interface Value {}
+
+        static Expansion of(String value) {
+            Boolean enabled = parseToggle(value);
+            return new Expansion(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        }
+    }
+
+    record Difficulty(Value value) implements GameOption {
+
+        public sealed interface Value {}
+
+        public enum Known implements Value {
+            EASY, NORMAL, HARD
+        }
+
+        static Difficulty of(String value) {
+            return new Difficulty(switch (value.toLowerCase(Locale.ROOT)) {
+                case "1", "easy" -> Known.EASY;
+                case "2", "normal" -> Known.NORMAL;
+                case "3", "hard" -> Known.HARD;
+                default -> new Unknown(value);
+            });
         }
     }
 
@@ -195,14 +238,29 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
+    record TeamSpawn(Value value) implements GameOption {
+
+        public sealed interface Value {}
+
+        public enum Known implements Value {
+            FIXED, RANDOM, BALANCED, BALANCED_FLEX, RANDOM_REVEAL, BALANCED_REVEAL, BALANCED_REVEAL_MIRRORED,
+            BALANCED_FLEX_REVEAL
+        }
+
+        static TeamSpawn of(String value) {
+            return new TeamSpawn(findValueOrUnknown(value, Known.class));
+        }
+    }
+
     enum TrueFalse implements CheatsEnabled.Value, AIReplacement.Value, PrebuiltUnits.Value, RestrictedCategories.Value,
-            Unranked.Value {
+            Unranked.Value, RevealCivilians.Value, Expansion.Value {
         TRUE, FALSE
     }
 
     record Unknown(String value)
             implements PrebuiltUnits.Value, GameSpeed.Value, TeamLock.Value, Victory.Value, Unranked.Value, Share.Value,
-            FogOfWar.Value, CheatsEnabled.Value, RestrictedCategories.Value, AIReplacement.Value, NoRushOption.Value {}
+            FogOfWar.Value, CheatsEnabled.Value, RestrictedCategories.Value, AIReplacement.Value, NoRushOption.Value,
+            TeamSpawn.Value, RevealCivilians.Value, Difficulty.Value, Expansion.Value {}
 
     record Other(
             String key,

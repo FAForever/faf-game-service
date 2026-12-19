@@ -1,28 +1,41 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
-import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.GameSnapshot;
+import com.faforever.server.game.dto.stat.GameOperationResult;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.message.client.GPGMessage;
+import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.ResultDetails;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Gatherer;
+import java.util.stream.Stream;
 
 @Slf4j
 @RequiredArgsConstructor
 class GameResults {
 
+    private static final Comparator<JsonStatsPayload.ArmyStats> STATS_COMPARATOR = Comparator.comparing(
+            JsonStatsPayload.ArmyStats::general, Comparator.comparing(JsonStatsPayload.General::lastUpdateTick,
+                                                                      Comparator.nullsFirst(
+                                                                              Comparator.naturalOrder())));
     static final int MAX_DESYNCS = 20;
 
     private static final TeamResult.ArmyResult UNKNOWN_OUTCOME = new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN,
@@ -39,6 +52,8 @@ class GameResults {
             }), (teams, downstream) -> teams.values().forEach(downstream::push));
 
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
+    private final Map<String, Map<Integer, JsonStatsPayload.ArmyStats>> reportedArmyStats = new ConcurrentHashMap<>();
+    private final Map<Integer, GameOperationResult> reportedOperationResults = new ConcurrentHashMap<>();
     private long desyncs;
 
     void recordDesync() {
@@ -55,25 +70,89 @@ class GameResults {
         }
     }
 
+    void handleJsonStats(int playerId, List<JsonStatsPayload.@Nullable ArmyStats> allArmyStats) {
+        Map<String, JsonStatsPayload.ArmyStats> armyStatsByName = allArmyStats.stream()
+                                                                              .filter(Objects::nonNull)
+                                                                              .collect(Collectors.toMap(
+                                                                                      JsonStatsPayload.ArmyStats::name,
+                                                                                      Function.identity(),
+                                                                                      (armyStats1, armyStats2) -> Collections.max(
+                                                                                              List.of(armyStats1,
+                                                                                                      armyStats2),
+                                                                                              STATS_COMPARATOR)));
+        LOG.info("Player {} reported json stats for armies {}", playerId, reportedArmyStats.keySet());
+
+        armyStatsByName.forEach((armyName, armyStats) -> {
+            JsonStatsPayload.ArmyStats previousArmyStats = reportedArmyStats.computeIfAbsent(armyName,
+                                                                                             _ -> new ConcurrentHashMap<>())
+                                                                            .put(playerId, armyStats);
+            if (previousArmyStats != null) {
+                LOG.warn("Player {} reported duplicate stats given for army {}", playerId, armyName);
+            }
+        });
+    }
+
+    void handleOperationComplete(int playerId, GPGMessage.OperationComplete operationComplete) {
+        GameOperationResult operationResult = new GameOperationResult(operationComplete.primary(),
+                                                                      operationComplete.secondary(),
+                                                                      operationComplete.time());
+        if (reportedOperationResults.put(playerId, operationResult) != null) {
+            LOG.warn("Player {} reported duplicate operation complete", playerId);
+        }
+    }
+
     GameSnapshot.Results snapshot() {
-        List<GameSnapshot.ReportedResult> reported = reportedArmyResults.entrySet().stream().flatMap(
-                army -> army.getValue().entrySet().stream().map(report -> {
-                    ResultDetails result = report.getValue();
-                    return new GameSnapshot.ReportedResult(army.getKey(), report.getKey(),
-                                                           outcomeName(result.outcome()), result.score(),
-                                                           result.metadata());
-                })).toList();
-        return new GameSnapshot.Results(desyncs, reported);
+        List<GameSnapshot.ReportedResult> reportedResults = reportedArmyResults.entrySet()
+                                                                               .stream()
+                                                                               .flatMap(army -> army.getValue()
+                                                                                                    .entrySet()
+                                                                                                    .stream()
+                                                                                                    .map(report -> {
+                                                                                                        ResultDetails result = report.getValue();
+                                                                                                        return new GameSnapshot.ReportedResult(
+                                                                                                                army.getKey(),
+                                                                                                                report.getKey(),
+                                                                                                                outcomeName(
+                                                                                                                        result.outcome()),
+                                                                                                                result.score(),
+                                                                                                                result.metadata());
+                                                                                                    }))
+                                                                               .toList();
+        List<GameSnapshot.ReportedStats> reportedStats = reportedArmyStats.entrySet()
+                                                                          .stream()
+                                                                          .flatMap(army -> army.getValue()
+                                                                                               .entrySet()
+                                                                                               .stream()
+                                                                                               .map(report -> new GameSnapshot.ReportedStats(
+                                                                                                       army.getKey(),
+                                                                                                       report.getKey(),
+                                                                                                       report.getValue())))
+                                                                          .toList();
+        List<GameSnapshot.ReportedOperation> reportedOperations = reportedOperationResults.entrySet()
+                                                                                          .stream()
+                                                                                          .map(entry -> new GameSnapshot.ReportedOperation(
+                                                                                                  entry.getKey(),
+                                                                                                  entry.getValue()))
+                                                                                          .toList();
+        return new GameSnapshot.Results(desyncs, reportedOperations, reportedResults, reportedStats);
     }
 
     void restore(GameSnapshot.Results results) {
         desyncs = results.desyncs();
+        reportedOperationResults.clear();
+        results.reportedOperations()
+               .forEach(report -> reportedOperationResults.put(report.playerId(), report.operationResult()));
+
         reportedArmyResults.clear();
-        results.reported()
+        results.reportedResults()
                .forEach(report -> reportedArmyResults.computeIfAbsent(report.army(), _ -> new ConcurrentHashMap<>())
-                                                     .put(report.playerId(), new ResultDetails(
-                                                             ResultDetails.Outcome.of(report.outcome()),
-                                                             report.score(), report.metadata())));
+                                                     .put(report.playerId(),
+                                                          new ResultDetails(ResultDetails.Outcome.of(report.outcome()),
+                                                                            report.score(), report.metadata())));
+        reportedArmyStats.clear();
+        results.reportedStats()
+               .forEach(report -> reportedArmyStats.computeIfAbsent(report.armyName(), _ -> new ConcurrentHashMap<>())
+                                                   .put(report.playerId(), report.armyStats()));
     }
 
     private static String outcomeName(ResultDetails.Outcome outcome) {
@@ -83,17 +162,42 @@ class GameResults {
         };
     }
 
-    GameFinishStats computeFinishStats(Collection<GamePlayerStats> gamePlayerStats) {
-        Set<TeamResult> teamResults = gamePlayerStats
-                .stream()
-                .gather(BY_TEAM)
-                .map(this::computeTeamResult)
-                .collect(Collectors.toSet());
-        return new GameFinishStats(computeValidity(desyncs, teamResults), teamResults);
+    GameOutcomeStats.NonCoop computeOutcomeStatsNonCoop(GameValidity launchValidity,
+                                                        Collection<GamePlayerStats> gamePlayerStats) {
+        Set<TeamResult> teamResults = gamePlayerStats.stream()
+                                                     .gather(BY_TEAM)
+                                                     .map(this::computeTeamResult)
+                                                     .collect(Collectors.toSet());
+        return new GameOutcomeStats.NonCoop(computeOutcomeValidity(launchValidity, teamResults), teamResults);
     }
 
-    private static GameValidity computeValidity(long desyncs,
-                                                Set<TeamResult> teamResults) {
+    GameOutcomeStats.Coop computeOutcomeStatsCoop(GameValidity launchValidity, String mapName, int numPlayers) {
+        GameOperationResult operationResult = reportedOperationResults.values().stream().findFirst().orElse(null);
+        return new GameOutcomeStats.Coop(computeOperationValidity(launchValidity), mapName, numPlayers,
+                                         operationResult);
+    }
+
+    Map<GamePlayerStats, JsonStatsPayload.ArmyStats> computeArmyStats(
+            Map<GamePlayerStats, String> gamePlayerStatsNameMap) {
+        return gamePlayerStatsNameMap.entrySet().stream().flatMap(entry -> {
+            Map<Integer, JsonStatsPayload.ArmyStats> armyStatsMap = reportedArmyStats.get(entry.getValue());
+            if (armyStatsMap == null) {
+                return Stream.of();
+            }
+
+            return armyStatsMap.values()
+                               .stream()
+                               .max(STATS_COMPARATOR)
+                               .map(armyStats -> Map.entry(entry.getKey(), armyStats))
+                               .stream();
+        }).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    private GameValidity computeOutcomeValidity(GameValidity launchValidity, Set<TeamResult> teamResults) {
+        if (launchValidity != GameValidity.VALID) {
+            return launchValidity;
+        }
+
         Map<TeamResult.Outcome, Set<TeamResult>> teamsByOutcome = teamResults.stream()
                                                                              .collect(Collectors.groupingBy(
                                                                                      TeamResult::outcome,
@@ -113,6 +217,22 @@ class GameResults {
             return GameValidity.UNKNOWN_RESULT;
         }
         return GameValidity.VALID;
+    }
+
+    private GameValidity computeOperationValidity(GameValidity launchValidity) {
+        if (launchValidity != GameValidity.COOP_NOT_RANKED) {
+            return launchValidity;
+        }
+
+        if (desyncs > MAX_DESYNCS) {
+            return GameValidity.TOO_MANY_DESYNCS;
+        }
+
+        if (reportedOperationResults.isEmpty()) {
+            return GameValidity.UNKNOWN_RESULT;
+        }
+
+        return GameValidity.COOP_NOT_RANKED;
     }
 
     private TeamResult computeTeamResult(Collection<GamePlayerStats> members) {

@@ -1,7 +1,9 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameSnapshotEntity;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.game.event.GameSnapshotEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.runtime.ShutdownEvent;
@@ -63,8 +65,8 @@ class GameSnapshotRecorder {
         this.retryBackoff = retryBackoff;
     }
 
-    void onGameSnapshot(@Observes GameSnapshot snapshot) {
-        schedule(snapshot.gameId(), new PendingWrite.Save(snapshot, instantSource.instant()));
+    void onGameSnapshot(@Observes GameSnapshotEvent snapshotEvent) {
+        schedule(snapshotEvent.gameId(), new PendingWrite.Save(snapshotEvent.snapshot(), instantSource.instant()));
     }
 
     void onGameClosed(@Observes GameLifecycleEvent.Closed event) {

@@ -1,16 +1,23 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.setting.SlotHolder;
-import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.stat.GameOperationResult;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.message.client.GPGMessage;
+import com.faforever.server.message.client.dto.Faction;
+import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.ResultDetails;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 
+import java.time.LocalTime;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -65,9 +72,11 @@ class GameResultsTest {
         GameResults restored = new GameResults();
         restored.restore(gameResults.snapshot());
 
-        assertThat(Set.copyOf(restored.snapshot().reported()), is(Set.copyOf(gameResults.snapshot().reported())));
+        assertThat(Set.copyOf(restored.snapshot().reportedResults()),
+                   is(Set.copyOf(gameResults.snapshot().reportedResults())));
         assertThat(restored.snapshot().desyncs(), is(1L));
-        assertThat(restored.computeFinishStats(ONE_VS_ONE), is(gameResults.computeFinishStats(ONE_VS_ONE)));
+        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE),
+                   is(gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE)));
     }
 
     @Test
@@ -79,18 +88,19 @@ class GameResultsTest {
         GameResults restored = new GameResults();
         restored.restore(gameResults.snapshot());
 
-        assertThat(restored.computeFinishStats(ONE_VS_ONE).validity(), is(GameValidity.TOO_MANY_DESYNCS));
+        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE).validity(),
+                   is(GameValidity.TOO_MANY_DESYNCS));
     }
 
-    private GameFinishStats computeFinishStats(long desyncs) {
+    private GameOutcomeStats.NonCoop computeOutcomeStats(long desyncs) {
         for (long i = 0; i < desyncs; i++) {
             gameResults.recordDesync();
         }
-        return gameResults.computeFinishStats(ONE_VS_ONE);
+        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE);
     }
 
     private Set<TeamResult> computeTeamResults(Collection<GamePlayerStats> playerStats) {
-        return gameResults.computeFinishStats(playerStats).teamResults();
+        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, playerStats).teamResults();
     }
 
     /// Reports a decisive [#ONE_VS_ONE] where both players agree that [#PLAYER_1] won.
@@ -379,14 +389,14 @@ class GameResultsTest {
     void finishedGameValidityFromResults(FinishCase finishCase) {
         finishCase.reports().forEach(report -> report(report.reporter(), report.army(), report.outcome(), 0));
 
-        assertThat(computeFinishStats(0).validity(), is(finishCase.expected()));
+        assertThat(computeOutcomeStats(0).validity(), is(finishCase.expected()));
     }
 
     @Test
     void finishStatsIncludeTeamResults() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(0), is(new GameFinishStats(GameValidity.VALID, Set.of(
+        assertThat(computeOutcomeStats(0), is(new GameOutcomeStats.NonCoop(GameValidity.VALID, Set.of(
                 new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.VICTORY, 10))),
                 new TeamResult(Map.of(HOLDER_2, armyResult(TeamResult.Outcome.DEFEAT, -10)))))));
     }
@@ -395,7 +405,7 @@ class GameResultsTest {
     void desyncsAtLimitAreValid() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameResults.MAX_DESYNCS).validity(),
+        assertThat(computeOutcomeStats(GameResults.MAX_DESYNCS).validity(),
                    is(GameValidity.VALID));
     }
 
@@ -403,13 +413,13 @@ class GameResultsTest {
     void tooManyDesyncsOverridesResults() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameResults.MAX_DESYNCS + 1).validity(),
+        assertThat(computeOutcomeStats(GameResults.MAX_DESYNCS + 1).validity(),
                    is(GameValidity.TOO_MANY_DESYNCS));
     }
 
     @Test
     void tooManyDesyncsTakesPrecedenceOverUnknownResult() {
-        assertThat(computeFinishStats(GameResults.MAX_DESYNCS + 1).validity(),
+        assertThat(computeOutcomeStats(GameResults.MAX_DESYNCS + 1).validity(),
                    is(GameValidity.TOO_MANY_DESYNCS));
     }
 
@@ -417,7 +427,7 @@ class GameResultsTest {
     void tooManyDesyncsStillComputesTeamResults() {
         reportAgreedVictory();
 
-        assertThat(computeFinishStats(GameResults.MAX_DESYNCS + 1).teamResults(),
+        assertThat(computeOutcomeStats(GameResults.MAX_DESYNCS + 1).teamResults(),
                    is(computeTeamResults(ONE_VS_ONE)));
     }
 
@@ -428,5 +438,297 @@ class GameResultsTest {
         assertThat(computeTeamResults(ONE_VS_ONE),
                    is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_RESULT)),
                              new TeamResult(Map.of(HOLDER_2, UNKNOWN_RESULT)))));
+    }
+
+    static final List<GameValidity> INVALID_LAUNCH_VALIDITIES = List.of(GameValidity.UNEVEN_TEAMS_NOT_RANKED,
+                                                                        GameValidity.BAD_MAP,
+                                                                        GameValidity.HAS_AI_PLAYERS,
+                                                                        GameValidity.HOST_SET_UNRANKED);
+
+    @ParameterizedTest
+    @FieldSource("INVALID_LAUNCH_VALIDITIES")
+    void invalidLaunchValidityIsKept(GameValidity launchValidity) {
+        reportAgreedVictory();
+
+        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE).validity(), is(launchValidity));
+    }
+
+    @ParameterizedTest
+    @FieldSource("INVALID_LAUNCH_VALIDITIES")
+    void invalidLaunchValidityTakesPrecedenceOverTooManyDesyncsAndUnknownResult(GameValidity launchValidity) {
+        for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE).validity(), is(launchValidity));
+    }
+
+    @Test
+    void invalidLaunchValidityStillComputesTeamResults() {
+        reportAgreedVictory();
+
+        assertThat(gameResults.computeOutcomeStatsNonCoop(GameValidity.BAD_MAP, ONE_VS_ONE).teamResults(),
+                   is(computeTeamResults(ONE_VS_ONE)));
+    }
+
+    // Coop outcomes
+
+    static final String COOP_MAP = "scca_coop_e01.v0001";
+    static final LocalTime COMPLETION_TIME = LocalTime.of(0, 42, 17);
+
+    private void reportOperation(int playerId, boolean primary, boolean secondary, LocalTime time) {
+        gameResults.handleOperationComplete(playerId, new GPGMessage.OperationComplete(primary, secondary, time));
+    }
+
+    private GameOutcomeStats.Coop computeCoopOutcome(GameValidity launchValidity) {
+        return gameResults.computeOutcomeStatsCoop(launchValidity, COOP_MAP, 2);
+    }
+
+    @Test
+    void completedOperationIsCoopNotRankedWithResult() {
+        reportOperation(PLAYER_1, true, false, COMPLETION_TIME);
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED),
+                   is(new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2,
+                                                new GameOperationResult(true, false, COMPLETION_TIME))));
+    }
+
+    @Test
+    void failedPrimaryObjectiveIsStillCoopNotRanked() {
+        reportOperation(PLAYER_1, false, false, COMPLETION_TIME);
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED),
+                   is(new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2,
+                                                new GameOperationResult(false, false, COMPLETION_TIME))));
+    }
+
+    @Test
+    void operationWithoutReportIsUnknownResult() {
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED),
+                   is(new GameOutcomeStats.Coop(GameValidity.UNKNOWN_RESULT, COOP_MAP, 2, null)));
+    }
+
+    @Test
+    void repeatedOperationReportFromSamePlayerReplacesPrevious() {
+        reportOperation(PLAYER_1, false, false, COMPLETION_TIME);
+        reportOperation(PLAYER_1, true, true, COMPLETION_TIME.plusMinutes(1));
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED).operationResult(),
+                   is(new GameOperationResult(true, true, COMPLETION_TIME.plusMinutes(1))));
+    }
+
+    @Test
+    void operationDesyncsAtLimitAreCoopNotRanked() {
+        reportOperation(PLAYER_1, true, false, COMPLETION_TIME);
+        for (int i = 0; i < GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED).validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void operationWithTooManyDesyncsIsTooManyDesyncs() {
+        reportOperation(PLAYER_1, true, false, COMPLETION_TIME);
+        for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED),
+                   is(new GameOutcomeStats.Coop(GameValidity.TOO_MANY_DESYNCS, COOP_MAP, 2,
+                                                new GameOperationResult(true, false, COMPLETION_TIME))));
+    }
+
+    @Test
+    void tooManyDesyncsTakesPrecedenceOverMissingOperationReport() {
+        for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED).validity(), is(GameValidity.TOO_MANY_DESYNCS));
+    }
+
+    static final List<GameValidity> INVALID_COOP_LAUNCH_VALIDITIES = List.of(GameValidity.WRONG_VICTORY_CONDITION,
+                                                                             GameValidity.SPAWN_NOT_FIXED,
+                                                                             GameValidity.CIVILIANS_REVEALED,
+                                                                             GameValidity.WRONG_DIFFICULTY,
+                                                                             GameValidity.EXPANSION_DISABLED,
+                                                                             GameValidity.CHEATS_ENABLED,
+                                                                             GameValidity.HAS_AI_PLAYERS);
+
+    @ParameterizedTest
+    @FieldSource("INVALID_COOP_LAUNCH_VALIDITIES")
+    void invalidCoopLaunchValidityIsKept(GameValidity launchValidity) {
+        reportOperation(PLAYER_1, true, false, COMPLETION_TIME);
+
+        assertThat(computeCoopOutcome(launchValidity),
+                   is(new GameOutcomeStats.Coop(launchValidity, COOP_MAP, 2,
+                                                new GameOperationResult(true, false, COMPLETION_TIME))));
+    }
+
+    @ParameterizedTest
+    @FieldSource("INVALID_COOP_LAUNCH_VALIDITIES")
+    void invalidCoopLaunchValidityTakesPrecedenceOverTooManyDesyncsAndMissingReport(GameValidity launchValidity) {
+        for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        assertThat(computeCoopOutcome(launchValidity).validity(), is(launchValidity));
+    }
+
+    @Test
+    void gameResultsDoNotAffectCoopOutcome() {
+        reportOperation(PLAYER_1, true, false, COMPLETION_TIME);
+        report(PLAYER_1, 1, DEFEAT, 0);
+        report(PLAYER_2, 1, VICTORY, 0);
+
+        assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED).validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    // JsonStats
+
+    static final GamePlayerStats PLAYER_1_STATS = ONE_VS_ONE.getFirst();
+    static final GamePlayerStats PLAYER_2_STATS = ONE_VS_ONE.getLast();
+    static final Map<GamePlayerStats, String> ARMY_NAMES = Map.of(PLAYER_1_STATS, "host", PLAYER_2_STATS, "joiner");
+
+    private static JsonStatsPayload.ArmyStats armyStats(String name, @Nullable Integer lastUpdateTick, int score) {
+        return new JsonStatsPayload.ArmyStats(name, JsonStatsPayload.BrainType.Known.HUMAN, Faction.UEF, null,
+                                              new JsonStatsPayload.General(score, lastUpdateTick, null, null, null,
+                                                                           null, null),
+                                              Map.of(), null,
+                                              new JsonStatsPayload.Resources(null, null, null, null, null));
+    }
+
+    @Test
+    void noJsonStatsHaveNoArmyStats() {
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES), is(Map.of()));
+    }
+
+    @Test
+    void jsonStatsAreMatchedToArmiesByName() {
+        JsonStatsPayload.ArmyStats hostStats = armyStats("host", 100, 10);
+        JsonStatsPayload.ArmyStats joinerStats = armyStats("joiner", 100, 5);
+
+        gameResults.handleJsonStats(PLAYER_1, List.of(hostStats, joinerStats));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES),
+                   is(Map.of(PLAYER_1_STATS, hostStats, PLAYER_2_STATS, joinerStats)));
+    }
+
+    @Test
+    void armyWithoutJsonStatsIsLeftOut() {
+        JsonStatsPayload.ArmyStats hostStats = armyStats("host", 100, 10);
+
+        gameResults.handleJsonStats(PLAYER_1, List.of(hostStats));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES), is(Map.of(PLAYER_1_STATS, hostStats)));
+    }
+
+    @Test
+    void jsonStatsForArmyNotInGameAreIgnored() {
+        gameResults.handleJsonStats(PLAYER_1, List.of(armyStats("someone else", 100, 10)));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES), is(Map.of()));
+    }
+
+    /// The game leaves a null where a civilian army sits between two players.
+    @Test
+    void nullArmiesInJsonStatsAreIgnored() {
+        JsonStatsPayload.ArmyStats hostStats = armyStats("host", 100, 10);
+        JsonStatsPayload.ArmyStats joinerStats = armyStats("joiner", 100, 5);
+
+        gameResults.handleJsonStats(PLAYER_1, Arrays.asList(hostStats, null, joinerStats));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES),
+                   is(Map.of(PLAYER_1_STATS, hostStats, PLAYER_2_STATS, joinerStats)));
+    }
+
+    @Test
+    void latestReportedJsonStatsAreUsed() {
+        JsonStatsPayload.ArmyStats earlier = armyStats("host", 100, 10);
+        JsonStatsPayload.ArmyStats later = armyStats("host", 200, 20);
+
+        gameResults.handleJsonStats(PLAYER_1, List.of(later));
+        gameResults.handleJsonStats(PLAYER_2, List.of(earlier));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES), is(Map.of(PLAYER_1_STATS, later)));
+    }
+
+    @Test
+    void jsonStatsWithoutUpdateTickLoseToStatsWithOne() {
+        JsonStatsPayload.ArmyStats withoutTick = armyStats("host", null, 10);
+        JsonStatsPayload.ArmyStats withTick = armyStats("host", 1, 20);
+
+        gameResults.handleJsonStats(PLAYER_1, List.of(withoutTick));
+        gameResults.handleJsonStats(PLAYER_2, List.of(withTick));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES), is(Map.of(PLAYER_1_STATS, withTick)));
+    }
+
+    @Test
+    void repeatedJsonStatsFromSamePlayerReplacePrevious() {
+        JsonStatsPayload.ArmyStats first = armyStats("host", 200, 10);
+        JsonStatsPayload.ArmyStats second = armyStats("host", 100, 20);
+
+        gameResults.handleJsonStats(PLAYER_1, List.of(first));
+        gameResults.handleJsonStats(PLAYER_1, List.of(second));
+
+        assertThat(gameResults.computeArmyStats(ARMY_NAMES), is(Map.of(PLAYER_1_STATS, second)));
+    }
+
+    @Test
+    void aiArmyStatsAreMatchedByAiName() {
+        GamePlayerStats aiStats = stats(new SlotHolder.AI("AI: Rufus"), TEAM_2, 2);
+        JsonStatsPayload.ArmyStats rufusStats = armyStats("AI: Rufus", 100, 7);
+
+        gameResults.handleJsonStats(PLAYER_1, List.of(rufusStats));
+
+        assertThat(gameResults.computeArmyStats(Map.of(aiStats, "AI: Rufus")), is(Map.of(aiStats, rufusStats)));
+    }
+
+    @Test
+    void testRestoreKeepsJsonStatsAndOperations() {
+        gameResults.handleJsonStats(PLAYER_1, List.of(armyStats("host", 100, 10), armyStats("joiner", 100, 5)));
+        gameResults.handleJsonStats(PLAYER_2, List.of(armyStats("host", 200, 11)));
+        reportOperation(PLAYER_1, true, true, COMPLETION_TIME);
+        reportOperation(PLAYER_2, true, true, COMPLETION_TIME);
+
+        GameResults restored = new GameResults();
+        restored.restore(gameResults.snapshot());
+
+        GameSnapshot.Results restoredSnapshot = restored.snapshot();
+        GameSnapshot.Results originalSnapshot = gameResults.snapshot();
+        assertThat(Set.copyOf(restoredSnapshot.reportedStats()), is(Set.copyOf(originalSnapshot.reportedStats())));
+        assertThat(Set.copyOf(restoredSnapshot.reportedOperations()),
+                   is(Set.copyOf(originalSnapshot.reportedOperations())));
+        assertThat(restored.computeArmyStats(ARMY_NAMES), is(gameResults.computeArmyStats(ARMY_NAMES)));
+        assertThat(restored.computeOutcomeStatsCoop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2),
+                   is(gameResults.computeOutcomeStatsCoop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2)));
+    }
+
+    @Test
+    void testRestoreReplacesJsonStatsAndOperations() {
+        GameResults restored = new GameResults();
+        restored.handleJsonStats(PLAYER_1, List.of(armyStats("host", 100, 10)));
+        restored.handleOperationComplete(PLAYER_1, new GPGMessage.OperationComplete(true, true, COMPLETION_TIME));
+
+        restored.restore(gameResults.snapshot());
+
+        assertThat(restored.computeArmyStats(ARMY_NAMES), is(Map.of()));
+        assertThat(restored.computeOutcomeStatsCoop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2).validity(),
+                   is(GameValidity.UNKNOWN_RESULT));
+    }
+
+    @Test
+    void snapshotRecordsJsonStatsAndOperationsPerReporter() {
+        JsonStatsPayload.ArmyStats hostStats = armyStats("host", 100, 10);
+        gameResults.handleJsonStats(PLAYER_2, List.of(hostStats));
+        reportOperation(PLAYER_1, true, false, COMPLETION_TIME);
+
+        GameSnapshot.Results snapshot = gameResults.snapshot();
+
+        assertThat(snapshot.reportedStats(), is(List.of(new GameSnapshot.ReportedStats("host", PLAYER_2, hostStats))));
+        assertThat(snapshot.reportedOperations(), is(List.of(new GameSnapshot.ReportedOperation(
+                PLAYER_1, new GameOperationResult(true, false, COMPLETION_TIME)))));
     }
 }

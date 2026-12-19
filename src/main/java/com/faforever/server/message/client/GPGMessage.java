@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -61,7 +62,11 @@ public sealed interface GPGMessage {
     sealed interface Client extends GPGMessage {
 
         sealed interface GameSetting extends GPGMessage.Client
-                permits AIOption, ClearSlot, GameMods, PlayerOption, GameOption {}
+                permits SlotSetting, ClearSlot, GameMods, GameOption {}
+
+        sealed interface SlotSetting extends GameSetting permits AIOption, PlayerOption {
+            SlotOption option();
+        }
 
     }
 
@@ -69,7 +74,7 @@ public sealed interface GPGMessage {
     record AIOption(
             String aiName,
             SlotOption option
-    ) implements Client.GameSetting {
+    ) implements Client.SlotSetting {
 
         @JsonCreator
         public static AIOption of(Args args) {
@@ -83,7 +88,7 @@ public sealed interface GPGMessage {
     record PlayerOption(
             int playerId,
             SlotOption option
-    ) implements Client.GameSetting {
+    ) implements Client.SlotSetting {
 
         @JsonCreator
         public static PlayerOption of(Args args) {
@@ -273,7 +278,7 @@ public sealed interface GPGMessage {
     record OperationComplete(
             boolean primary,
             boolean secondary,
-            String time
+            LocalTime time
     ) implements Client {}
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)

@@ -4,6 +4,10 @@ SET
 FOREIGN_KEY_CHECKS = 0;
 
 DELETE
+FROM coop_leaderboard;
+DELETE
+FROM coop_map;
+DELETE
 FROM game_player_stats;
 DELETE
 FROM game_stats;

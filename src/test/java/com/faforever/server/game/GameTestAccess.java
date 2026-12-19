@@ -16,6 +16,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @ApplicationScoped
 public class GameTestAccess {
 
+    public static final int SNAPSHOT_FORMAT_VERSION = GameSnapshotRecorder.FORMAT_VERSION;
+
     private final GameRegistry gameRegistry;
     private final PlayerGameStateRegistry playerGameStates;
 

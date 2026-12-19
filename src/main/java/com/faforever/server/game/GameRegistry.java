@@ -1,6 +1,8 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
@@ -139,7 +141,7 @@ class GameRegistry {
     }
 
     private record GameGaugeTags(
-            GameHandler.State state,
+            GameHandlerState state,
             String featuredMod,
             String leaderboard
     ) {

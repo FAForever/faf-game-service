@@ -20,6 +20,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
@@ -27,6 +28,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -57,6 +60,7 @@ class GameMessageHandlerTest {
     private static final String MAP_NAME = "scmp_009";
     private static final Leaderboard GLOBAL = new Leaderboard(1, "global");
     private static final FeaturedMod FAF_MOD = new FeaturedMod(1, "faf");
+    private static final FeaturedMod COOP_MOD = new FeaturedMod(2, "coop");
     private static final String PASSWORD = "password";
     private static final String REQUEST_ID = "request";
     private static final StartId HOST_LAUNCH_ID = new StartId.Host(REQUEST_ID);
@@ -190,6 +194,48 @@ class GameMessageHandlerTest {
             assertTrue(host(hostRequest(TITLE, null, null, GameVisibility.PUBLIC)));
 
             verify(gameRegistry).create(TITLE, "scmp_007", gameDetails(new Visibility.Public(Set.of())));
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"coop", "Coop", "COOP"})
+        void testCoopFeaturedModHostsCoopGame(@SkipInject String technicalName) {
+            when(gameMessageHandlerRepository.loadFeaturedMod(technicalName)).thenReturn(COOP_MOD);
+            when(playerGameStates.tryPrepareStart(HOST.id(), GameType.PlayerControlled.COOP, HOST_LAUNCH_ID))
+                    .thenReturn(true);
+
+            assertTrue(host(hostRequest(TITLE, MAP_NAME, technicalName, GameVisibility.PUBLIC)));
+
+            verify(gameRegistry).create(TITLE, MAP_NAME,
+                                        new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL,
+                                                        GameType.PlayerControlled.COOP, COOP_MOD, HOST,
+                                                        new RatingRange(false, null, null)));
+            verify(playerGameStates).start(gameHandler, HOST_LAUNCH_DETAILS, HOST_LAUNCH_ID);
+            verifyNoInteractions(outboundEmitter);
+        }
+
+        @Test
+        void testOtherFeaturedModHostsCustomGame() {
+            FeaturedMod nomads = new FeaturedMod(3, "nomads");
+            when(gameMessageHandlerRepository.loadFeaturedMod(nomads.technicalName())).thenReturn(nomads);
+
+            assertTrue(host(hostRequest(TITLE, MAP_NAME, nomads.technicalName(), GameVisibility.PUBLIC)));
+
+            verify(gameRegistry).create(TITLE, MAP_NAME,
+                                        new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL,
+                                                        GameType.PlayerControlled.CUSTOM, nomads, HOST,
+                                                        new RatingRange(false, null, null)));
+        }
+
+        @Test
+        void testCoopHostNotReadyRejected() {
+            when(gameMessageHandlerRepository.loadFeaturedMod(COOP_MOD.technicalName())).thenReturn(COOP_MOD);
+            when(playerGameStates.tryPrepareStart(HOST.id(), GameType.PlayerControlled.COOP, HOST_LAUNCH_ID))
+                    .thenReturn(false);
+
+            assertFalse(host(hostRequest(TITLE, MAP_NAME, COOP_MOD.technicalName(), GameVisibility.PUBLIC)));
+
+            verifyHostFailed("player_not_ready");
+            verify(gameRegistry, never()).create(any(), any(), any());
         }
 
         @Test

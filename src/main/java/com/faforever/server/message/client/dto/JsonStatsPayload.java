@@ -2,6 +2,7 @@ package com.faforever.server.message.client.dto;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonValue;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -12,7 +13,6 @@ import java.util.Map;
 ///
 /// @param stats one entry per non-civilian army in army index order; a civilian army between two players leaves a
 ///              null
-/// @see [faf-re GPGNET_MESSAGES.md, JsonStats payload](https://github.com/Draiget/faf-re/blob/master/docs/GPGNET_MESSAGES.md#4-jsonstats-payload)
 public record JsonStatsPayload(
         List<@Nullable ArmyStats> stats
 ) {
@@ -37,7 +37,10 @@ public record JsonStatsPayload(
             HUMAN, AI
         }
 
-        record Unknown(String value) implements BrainType {}
+        record Unknown(
+                @JsonValue
+                String value
+        ) implements BrainType {}
 
         @JsonCreator
         static BrainType fromValue(String value) {

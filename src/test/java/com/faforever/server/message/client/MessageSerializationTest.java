@@ -30,6 +30,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Path;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -414,6 +415,7 @@ class MessageSerializationTest {
         // ClearSlot, GameMods
         cases.add(new GPGClientCase("ClearSlot", List.of(3), new GPGMessage.ClearSlot(3)));
         cases.add(new GPGClientCase("GameMods", List.of("activated", 1), new GPGMessage.GameMods.Activated(1)));
+        cases.add(new GPGClientCase("GameMods", List.of("activated", 0), new GPGMessage.GameMods.Activated(0)));
         // peers
         cases.add(new GPGClientCase("Disconnected", List.of("123456"), new GPGMessage.Disconnected("123456")));
         cases.add(new GPGClientCase("EstablishedPeer", List.of("123456"), new GPGMessage.EstablishedPeer("123456")));
@@ -421,7 +423,9 @@ class MessageSerializationTest {
                                     new GPGMessage.DisconnectedPeer("123456")));
         // OperationComplete, BEAT
         cases.add(new GPGClientCase("OperationComplete", List.of(1, 0, "00:42:17"),
-                                    new GPGMessage.OperationComplete(true, false, "00:42:17")));
+                                    new GPGMessage.OperationComplete(true, false, LocalTime.of(0, 42, 17))));
+        cases.add(new GPGClientCase("OperationComplete", List.of(0, 1, "01:05:00"),
+                                    new GPGMessage.OperationComplete(false, true, LocalTime.of(1, 5))));
         cases.add(new GPGClientCase("BEAT", List.of(6000, 0), new GPGMessage.Beat(6000, 0)));
         // commands without args
         cases.add(new GPGClientCase("GameFull", List.of(), new GPGMessage.GameFull()));
@@ -481,6 +485,10 @@ class MessageSerializationTest {
                               List.of(1234, 1, "9e107d9d372bb6826bd81d3542a419d6", "e4d909c290d0fb1ca068ffaddf22cbd0"),
                               new GPGMessage.Desync(1234, 1, "9e107d9d372bb6826bd81d3542a419d6",
                                                     "e4d909c290d0fb1ca068ffaddf22cbd0")),
+            // GameResult: words before the outcome are metadata, kept verbatim
+            new GPGClientCase("GameResult", List.of(2, "Recall defeat -5"),
+                              new GPGMessage.GameResult(2, new ResultDetails(ResultDetails.Outcome.Known.DEFEAT, -5,
+                                                                             List.of("Recall")))),
             // Stats XML
             new GPGClientCase("Stats", List.of("<?xml version=\"1.0\"?><GameStats></GameStats>"),
                               new GPGMessage.XMLStats("<?xml version=\"1.0\"?><GameStats></GameStats>")),
@@ -505,7 +513,12 @@ class MessageSerializationTest {
             // "unknown" is a documented kind with no Known constant; the id list may be empty
             new GPGClientCase("Bottleneck", List.of("unknown", "19508", "", "0.0"),
                               new GPGMessage.Bottleneck(new GPGMessage.Bottleneck.Kind.Unknown("unknown"), 19508,
-                                                        List.of(), 0.0)));
+                                                        List.of(), 0.0)),
+            new GPGClientCase("LaunchStatus", List.of("Hung"),
+                              new GPGMessage.LaunchStatus(new GPGMessage.LaunchStatus.Status.Unknown("Hung"))),
+            new GPGClientCase("GameResult", List.of(1, "surrender 0"),
+                              new GPGMessage.GameResult(1, new ResultDetails(
+                                      new ResultDetails.Outcome.Unknown("surrender"), 0, List.of()))));
 
     @ParameterizedTest
     @FieldSource("GPG_UNKNOWN_VALUES")
@@ -593,6 +606,35 @@ class MessageSerializationTest {
             };
             cases.add(new GameOptionCase("Share", value, new GameOption.Share(known)));
         }
+        for (GameOption.TeamSpawn.Known known : GameOption.TeamSpawn.Known.values()) {
+            String value = switch (known) {
+                case FIXED -> "fixed";
+                case RANDOM -> "random";
+                case BALANCED -> "balanced";
+                case BALANCED_FLEX -> "balanced_flex";
+                case RANDOM_REVEAL -> "random_reveal";
+                case BALANCED_REVEAL -> "balanced_reveal";
+                case BALANCED_REVEAL_MIRRORED -> "balanced_reveal_mirrored";
+                case BALANCED_FLEX_REVEAL -> "balanced_flex_reveal";
+            };
+            cases.add(new GameOptionCase("TeamSpawn", value, new GameOption.TeamSpawn(known)));
+        }
+        for (GameOption.Difficulty.Known known : GameOption.Difficulty.Known.values()) {
+            int intValue = switch (known) {
+                case EASY -> 1;
+                case NORMAL -> 2;
+                case HARD -> 3;
+            };
+            String strValueInt = String.valueOf(intValue);
+            String strValueWord = switch (known) {
+                case EASY -> "easy";
+                case NORMAL -> "normal";
+                case HARD -> "hard";
+            };
+            cases.add(new GameOptionCase("Difficulty", intValue, new GameOption.Difficulty(known)));
+            cases.add(new GameOptionCase("Difficulty", strValueInt, new GameOption.Difficulty(known)));
+            cases.add(new GameOptionCase("Difficulty", strValueWord, new GameOption.Difficulty(known)));
+        }
         // on/off options accept every toggle value
         for (ToggleCase toggle : TOGGLE_VALUES) {
             cases.add(new GameOptionCase("Unranked", toggle.value(), new GameOption.Unranked(toggle.expected())));
@@ -604,6 +646,9 @@ class MessageSerializationTest {
                                          new GameOption.AIReplacement(toggle.expected())));
             cases.add(new GameOptionCase("RestrictedCategories", toggle.value(),
                                          new GameOption.RestrictedCategories(toggle.expected())));
+            cases.add(new GameOptionCase("RevealCivilians", toggle.value(),
+                                         new GameOption.RevealCivilians(toggle.expected())));
+            cases.add(new GameOptionCase("Expansion", toggle.value(), new GameOption.Expansion(toggle.expected())));
         }
         // NoRushOption; "Off" means disabled, which the server treats the same as 0
         cases.add(new GameOptionCase("NoRushOption", 0,
@@ -645,6 +690,15 @@ class MessageSerializationTest {
             new GameOptionCase("NoRushOption", "soon",
                                new GameOption.NoRushOption(new GameOption.Unknown("soon"))),
             new GameOptionCase("Share", "NoShare", new GameOption.Share(new GameOption.Unknown("NoShare"))),
+            new GameOptionCase("TeamSpawn", "Equal", new GameOption.TeamSpawn(new GameOption.Unknown("Equal"))),
+            new GameOptionCase("Difficulty", "Medium", new GameOption.Difficulty(new GameOption.Unknown("Medium"))),
+            new GameOptionCase("Difficulty", 4, new GameOption.Difficulty(new GameOption.Unknown("4"))),
+            new GameOptionCase("Difficulty", 0, new GameOption.Difficulty(new GameOption.Unknown("0"))),
+            new GameOptionCase("Expansion", "Late", new GameOption.Expansion(new GameOption.Unknown("Late"))),
+            new GameOptionCase("Expansion", 2, new GameOption.Expansion(new GameOption.Unknown("2"))),
+            new GameOptionCase("RevealCivilians", "Late",
+                               new GameOption.RevealCivilians(new GameOption.Unknown("Late"))),
+            new GameOptionCase("RevealCivilians", 2, new GameOption.RevealCivilians(new GameOption.Unknown("2"))),
             // documented keys the service has no dedicated type for keep their raw key and value
             new GameOptionCase("UnitCap", "1000", new GameOption.Other("UnitCap", new OptionValue.Str("1000"))),
             new GameOptionCase("Score", "no", new GameOption.Other("Score", new OptionValue.Str("no"))),
@@ -708,9 +762,9 @@ class MessageSerializationTest {
             new SlotOptionCase("Team", 2, new SlotOption.Team(2)),
             // observers
             new SlotOptionCase("Team", -1, new SlotOption.Team(-1)),
-            new SlotOptionCase("StartSpot", 4, new SlotOption.Slot(4)),
+            new SlotOptionCase("StartSpot", 4, new SlotOption.StartSpot(4)),
             // observers: -(observer index)
-            new SlotOptionCase("StartSpot", -2, new SlotOption.Slot(-2)),
+            new SlotOptionCase("StartSpot", -2, new SlotOption.StartSpot(-2)),
             new SlotOptionCase("Army", 1, new SlotOption.Army(1)),
             // slot fields are numbers or strings; numeric ones may arrive as text
             new SlotOptionCase("Team", "2", new SlotOption.Team(2)),
@@ -1091,6 +1145,14 @@ class MessageSerializationTest {
             new GPGInvalidCase("JsonStats", List.of("{\"stats\":[")),
             new GPGInvalidCase("JsonStats", List.of("{\"stats\":\"none\"}")),
             new GPGInvalidCase("JsonStats", List.of(5)),
+            // OperationComplete: a time that is not HH:MM:SS
+            new GPGInvalidCase("OperationComplete", List.of(1, 0, "soon")),
+            new GPGInvalidCase("OperationComplete", List.of(1, 0, "25:00:00")),
+            new GPGInvalidCase("OperationComplete", List.of(1, 0, 2537)),
+            // GameResult text without a score, with a score that is not an int, or not text
+            new GPGInvalidCase("GameResult", List.of(1, "victory")),
+            new GPGInvalidCase("GameResult", List.of(1, "victory ten")),
+            new GPGInvalidCase("GameResult", List.of(1, 10)),
             // too few args
             new GPGInvalidCase("GameResult", List.of(1)),
             new GPGInvalidCase("GameMods", List.of("activated")),
@@ -1141,7 +1203,123 @@ class MessageSerializationTest {
         JSONAssert.assertEquals(expected, serializeGPGServer(serverMessage.message()), JSONCompareMode.STRICT);
     }
 
+    @Test
+    void serializeGameInfoListWithNulls() throws JSONException {
+        GameInfo gameInfo = new GameInfo(6, "Coop Game", "host", GameType.PlayerControlled.COOP, 4, 0,
+                                         GameVisibility.PUBLIC, false, GameStatus.PLAYING, "coop", "global",
+                                         Map.of(), "scca_coop_e01.v0001", null, null, null, null, false, Map.of(),
+                                         Set.of());
+
+        String json = serializeGameServer(new GameMessage.GameInfoList(List.of(gameInfo)));
+
+        JSONAssert.assertEquals("""
+                                {
+                                  "command": "game_info",
+                                  "games": [
+                                    {
+                                      "command": "game_info",
+                                      "uid": 6,
+                                      "title": "Coop Game",
+                                      "host": "host",
+                                      "game_type": "coop",
+                                      "max_players": 4,
+                                      "num_players": 0,
+                                      "visibility": "public",
+                                      "password_protected": false,
+                                      "state": "playing",
+                                      "featured_mod": "coop",
+                                      "rating_type": "global",
+                                      "sim_mods": {},
+                                      "mapname": "scca_coop_e01.v0001",
+                                      "map_file_path": "maps/scca_coop_e01.v0001.zip",
+                                      "hosted_at": null,
+                                      "launched_at": null,
+                                      "rating_min": null,
+                                      "rating_max": null,
+                                      "teams_ids": [],
+                                      "teams": {},
+                                      "enforce_rating_range": false
+                                    }
+                                  ]
+                                }
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    // ---- Enum wire formats; the switches have no default, so a new constant needs its wire value here ----
+
+    @ParameterizedTest
+    @EnumSource(GameStatus.class)
+    void gameStatusSerializesToWireValue(@SkipInject GameStatus status) {
+        String expected = switch (status) {
+            case UNKNOWN -> "unknown";
+            case PLAYING -> "playing";
+            case OPEN -> "open";
+            case CLOSED -> "closed";
+        };
+        assertThat(jsonMapper.writeValueAsString(status), is("\"" + expected + "\""));
+    }
+
+    @ParameterizedTest
+    @EnumSource(GameVisibility.class)
+    void gameVisibilityRoundTripsWireValue(@SkipInject GameVisibility visibility) {
+        String expected = switch (visibility) {
+            case PUBLIC -> "public";
+            case PRIVATE -> "friends";
+        };
+        assertThat(jsonMapper.writeValueAsString(visibility), is("\"" + expected + "\""));
+        assertThat(jsonMapper.readValue("\"" + expected + "\"", GameVisibility.class), is(visibility));
+    }
+
+    @ParameterizedTest
+    @EnumSource(GameAccess.class)
+    void gameAccessDeserializesFromWireValue(@SkipInject GameAccess access) {
+        String value = switch (access) {
+            case PUBLIC -> "public";
+            case PASSWORD -> "password";
+        };
+        assertThat(jsonMapper.readValue("\"" + value + "\"", GameAccess.class), is(access));
+    }
+
+    /// The client reads init_mode as a number.
+    @ParameterizedTest
+    @EnumSource(LobbyMode.class)
+    void lobbyModeSerializesToIndex(@SkipInject LobbyMode lobbyMode) {
+        String expected = switch (lobbyMode) {
+            case DEFAULT_LOBBY -> "0";
+            case AUTO_LOBBY -> "1";
+        };
+        assertThat(jsonMapper.writeValueAsString(lobbyMode), is(expected));
+    }
+
+    @ParameterizedTest
+    @EnumSource(GameType.PlayerControlled.class)
+    void playerControlledGameTypeRoundTripsWireValue(@SkipInject GameType.PlayerControlled gameType) {
+        String expected = switch (gameType) {
+            case CUSTOM -> "custom";
+            case COOP -> "coop";
+        };
+        assertThat(jsonMapper.writeValueAsString(gameType), is("\"" + expected + "\""));
+        assertThat(jsonMapper.readValue("\"" + expected + "\"", GameType.class), is(gameType));
+        assertThat(jsonMapper.readValue("\"" + expected.toUpperCase(Locale.ROOT) + "\"", GameType.class),
+                   is(gameType));
+    }
+
+    /// Any other game type is one a service controls, such as the matchmaker queues, and keeps its name verbatim.
+    @Test
+    void serviceControlledGameTypeRoundTripsItsName() {
+        GameType.ServiceControlled gameType = new GameType.ServiceControlled("tmm2v2");
+
+        assertThat(jsonMapper.writeValueAsString(gameType), is("\"tmm2v2\""));
+        assertThat(jsonMapper.readValue("\"tmm2v2\"", GameType.class), is(gameType));
+    }
+
     // ---- Faction wire formats ----
+
+    @ParameterizedTest
+    @EnumSource(Faction.class)
+    void factionSerializesToName(@SkipInject Faction faction) {
+        assertThat(jsonMapper.writeValueAsString(faction), is("\"" + faction.faString() + "\""));
+    }
 
     @ParameterizedTest
     @EnumSource(Faction.class)

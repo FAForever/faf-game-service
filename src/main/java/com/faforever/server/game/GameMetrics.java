@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.LongTaskTimer;
 import io.micrometer.core.instrument.Meter;
@@ -45,7 +46,7 @@ class GameMetrics {
         return gameTimerProvider.withTags(gameTags(details)).start();
     }
 
-    void recordGameEnd(GameDetails details, GameHandler.State endState) {
+    void recordGameEnd(GameDetails details, GameHandlerState endState) {
         gameEndStateCounterProvider.withTags(gameTags(details).and("state", endState.name())).increment();
     }
 

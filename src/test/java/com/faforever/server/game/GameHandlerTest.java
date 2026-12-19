@@ -4,8 +4,11 @@ import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.game.dto.PlayerConnectionStage;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.FAFMap;
 import com.faforever.server.game.dto.setting.RatingRange;
@@ -13,11 +16,14 @@ import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GameOperationResult;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.game.event.GameEvent;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GamePlayerEvent;
+import com.faforever.server.game.event.GameSnapshotEvent;
 import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
@@ -27,6 +33,7 @@ import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameStatus;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
+import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.LobbyMode;
 import com.faforever.server.message.client.dto.ResultDetails;
 import com.faforever.server.message.service.InboundGPGMessage;
@@ -38,6 +45,7 @@ import com.faforever.server.testutil.ManualScheduledExecutorService;
 import io.micrometer.core.instrument.LongTaskTimer;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.SkipInject;
 import io.quarkus.test.component.TestConfigProperty;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Observes;
@@ -51,21 +59,26 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 
+import static com.faforever.server.testutil.DtoCreator.option;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -76,7 +89,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @NullMarked
@@ -103,6 +116,7 @@ class GameHandlerTest {
     private static final int PLAYER_ARMY = 2;
     private static final Leaderboard GLOBAL = new Leaderboard(1, "global");
     private static final FeaturedMod FAF_MOD = new FeaturedMod(1, "faf");
+    private static final FeaturedMod COOP_MOD = new FeaturedMod(2, "coop");
     private static final GameType.ServiceControlled MATCHMAKER = new GameType.ServiceControlled("matchmaker");
     private static final RatingRange NO_RATING_RANGE = new RatingRange(false, null, null);
     private static final Duration PLAYER_TIMEOUT = Duration.ofMinutes(2);
@@ -118,9 +132,9 @@ class GameHandlerTest {
                                                                             GameVictory.DEMORALIZATION, PLAYER_STATS);
 
     private static final GameSnapshot.Settings SETTINGS_SNAPSHOT = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
-                                                                                             Map.of(), List.of(),
+                                                                                             List.of(), List.of(),
                                                                                              List.of(), List.of());
-    private static final GameSnapshot.Results NO_RESULTS = new GameSnapshot.Results(0, List.of());
+    private static final GameSnapshot.Results NO_RESULTS = new GameSnapshot.Results(0, List.of(), List.of(), List.of());
     private static final Instant HOSTED_AT = Instant.parse("2026-12-16T10:00:00Z");
     private static final Instant LAUNCHED_AT = Instant.parse("2026-12-16T10:05:00Z");
 
@@ -157,7 +171,9 @@ class GameHandlerTest {
         when(gameSettings.getNumSlots()).thenReturn(NUM_SLOTS);
         when(gameSettings.getSimMods()).thenReturn(Map.of());
         when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of());
-        when(gameSettings.createGameStats()).thenReturn(LAUNCH_STATS);
+        // The players registered with the settings name the armies in the JsonStats
+        when(gameSettings.getRegisteredPlayerMap()).thenReturn(Map.of(HOST.id(), HOST, PLAYER.id(), PLAYER));
+        when(gameSettings.computeLaunchStats()).thenReturn(LAUNCH_STATS);
         when(gameSettings.getGamePlayerStats()).thenReturn(PLAYER_STATS);
         when(gameSettings.snapshot()).thenReturn(SETTINGS_SNAPSHOT);
         doAnswer(invocation -> {
@@ -174,6 +190,40 @@ class GameHandlerTest {
         return new GameDetails(visibility, password, GLOBAL, GameType.PlayerControlled.CUSTOM, FAF_MOD, HOST,
                                NO_RATING_RANGE);
     }
+
+    private static GameDetails coopGameDetails() {
+        return new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, GameType.PlayerControlled.COOP, COOP_MOD,
+                               HOST, NO_RATING_RANGE);
+    }
+
+    private static final GamePlayerStats HOST_PLAYER_STATS = new GamePlayerStats(HOST_HOLDER, 1, HOST_ARMY, TEAM_1,
+                                                                                 HOST_ARMY, 1);
+    private static final GamePlayerStats PLAYER_PLAYER_STATS = new GamePlayerStats(PLAYER_HOLDER, 1, PLAYER_ARMY,
+                                                                                   TEAM_2, PLAYER_ARMY, 2);
+    private static final LocalTime COMPLETION_TIME = LocalTime.of(0, 42, 17);
+
+    private static GameLaunchStats launchStats(GameValidity validity, Set<GamePlayerStats> playerStats) {
+        return new GameLaunchStats(TITLE, new FAFMap.Vault(1, true), validity, GameVictory.SANDBOX, playerStats);
+    }
+
+    /// Army stats as the game reports them; armies are named after the player or AI.
+    private static JsonStatsPayload.ArmyStats armyStats(String name, int lastUpdateTick) {
+        return new JsonStatsPayload.ArmyStats(name, JsonStatsPayload.BrainType.Known.HUMAN, Faction.UEF, null,
+                                              new JsonStatsPayload.General(10, lastUpdateTick, null, null, null, null,
+                                                                           null), Map.of(), null,
+                                              new JsonStatsPayload.Resources(null, null, null, null, null));
+    }
+
+    private static GPGMessage.JsonStats jsonStats(JsonStatsPayload.ArmyStats... armyStats) {
+        return new GPGMessage.JsonStats(new JsonStatsPayload(List.of(armyStats)));
+    }
+
+    /// The options of a ranked coop game.
+    static final List<GameOption> COOP_OPTIONS = List.of(new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
+                                                         new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.FIXED),
+                                                         new GameOption.RevealCivilians(GameOption.TrueFalse.FALSE),
+                                                         new GameOption.Difficulty(GameOption.Difficulty.Known.HARD),
+                                                         new GameOption.Expansion(GameOption.TrueFalse.TRUE));
 
     private static long sessionId(GamePlayer player) {
         if (player.equals(HOST)) {
@@ -311,7 +361,7 @@ class GameHandlerTest {
 
             assertEquals(GAME_ID, gameHandler.getGameId());
             assertEquals(gameDetails(), gameHandler.getDetails());
-            assertEquals(GameHandler.State.INITIALIZING, gameHandler.getState());
+            assertEquals(GameHandlerState.INITIALIZING, gameHandler.getState());
             verify(gameMetrics).startGameTimer(gameDetails());
         }
 
@@ -338,7 +388,7 @@ class GameHandlerTest {
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
             assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
                          recordedEvents.ofType(GameLifecycleEvent.class));
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
         }
 
         @Test
@@ -350,8 +400,8 @@ class GameHandlerTest {
             assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
-            verify(gameMetrics).recordGameEnd(gameDetails(), GameHandler.State.INITIALIZING);
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            verify(gameMetrics).recordGameEnd(gameDetails(), GameHandlerState.INITIALIZING);
         }
 
         @Test
@@ -409,6 +459,34 @@ class GameHandlerTest {
         }
 
         @Test
+        void testStartedPlayerIsRegisteredWithSettings() {
+            hostLobby();
+
+            launch(PLAYER);
+
+            verify(gameSettings).registerPlayer(HOST);
+            verify(gameSettings).registerPlayer(PLAYER);
+        }
+
+        @Test
+        void testLaunchCoopGame() {
+            initialize(coopGameDetails());
+
+            assertEquals(GameHandler.StartResult.STARTED, launch(HOST));
+
+            verify(lobbyEmitter).send(OutboundGameMessage.forSession(HOST_SESSION_ID,
+                                                                     new GameMessage.GameLaunchResponse(GAME_ID, TITLE,
+                                                                                                        COOP_MOD.technicalName(),
+                                                                                                        LobbyMode.DEFAULT_LOBBY,
+                                                                                                        GameType.PlayerControlled.COOP,
+                                                                                                        GLOBAL.technicalName(),
+                                                                                                        MAP_FOLDER_NAME,
+                                                                                                        null, null,
+                                                                                                        Map.of(), null,
+                                                                                                        null)));
+        }
+
+        @Test
         void testLaunchServiceControlledGame() {
             initialize(new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, MATCHMAKER, FAF_MOD, HOST,
                                        NO_RATING_RANGE));
@@ -434,13 +512,14 @@ class GameHandlerTest {
         void testLaunchPlayerAlreadyInGameLeavesConnectionUnchanged() {
             hostLobby();
             joinLobby(PLAYER);
-            clearInvocations(lobbyEmitter);
+            clearInvocations(lobbyEmitter, gameSettings);
 
             assertEquals(GameHandler.StartResult.ALREADY_IN_GAME,
                          gameHandler.startPlayer(new PlayerLaunchDetails.Manual(NEW_SESSION_ID, PLAYER)));
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
-            verifyNoInteractions(lobbyEmitter);
+            verifyNoMoreInteractions(lobbyEmitter);
+            verify(gameSettings, never()).registerPlayer(any());
             verify(gpgEmitter).send(gpgTo(PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate")));
             assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
@@ -454,15 +533,14 @@ class GameHandlerTest {
             assertEquals(GameHandler.StartResult.REJECTED, launch(PLAYER));
 
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
         }
 
         @Test
         void testPlayerCanLaunchAgainAfterSendFailure() {
             hostLobby();
-            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any()))
-                    .thenThrow(new RuntimeException("not delivered"))
-                    .thenReturn(null);
+            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenThrow(
+                    new RuntimeException("not delivered")).thenReturn(null);
             launch(PLAYER);
 
             assertEquals(GameHandler.StartResult.STARTED, launch(PLAYER));
@@ -478,7 +556,7 @@ class GameHandlerTest {
 
             assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
                          recordedEvents.ofType(GameLifecycleEvent.class));
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
         }
 
         @Test
@@ -487,10 +565,8 @@ class GameHandlerTest {
 
             assertEquals(GameHandler.StartResult.REJECTED, launch(OTHER));
 
-            verify(lobbyEmitter, never()).send(
-                    ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>argThat(
-                            message -> message.equals(OutboundGameMessage.forSession(OTHER_SESSION_ID,
-                                                                                     message.message()))));
+            verify(lobbyEmitter, never()).send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>argThat(
+                    message -> message.equals(OutboundGameMessage.forSession(OTHER_SESSION_ID, message.message()))));
         }
 
         @Test
@@ -515,7 +591,7 @@ class GameHandlerTest {
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
             verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.HostGame(MAP_FOLDER_NAME)));
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(gameHandler.isJoinable());
             GameInfo gameInfo = lastUpdate().gameInfo();
             assertEquals(GameStatus.OPEN, gameInfo.state());
@@ -524,11 +600,43 @@ class GameHandlerTest {
         }
 
         @Test
+        void testCoopLobbyIsJoinableAndListedAsCoop() {
+            hostLobby(coopGameDetails());
+
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+            assertTrue(gameHandler.isJoinable());
+            GameInfo gameInfo = lastUpdate().gameInfo();
+            assertEquals(GameType.PlayerControlled.COOP, gameInfo.gameType());
+            assertEquals(COOP_MOD.technicalName(), gameInfo.featuredMod());
+        }
+
+        @ParameterizedTest
+        @FieldSource("com.faforever.server.game.GameHandlerTest#COOP_OPTIONS")
+        void testCoopGameOptionPassedToSettings(@SkipInject GameOption option) {
+            hostLobby(coopGameDetails());
+
+            send(HOST, option);
+
+            verify(gameSettings).processGameSetting(option);
+        }
+
+        @ParameterizedTest
+        @FieldSource("com.faforever.server.game.GameHandlerTest#COOP_OPTIONS")
+        void testCoopGameOptionFromPlayerIgnored(@SkipInject GameOption option) {
+            hostLobby(coopGameDetails());
+            joinLobby(PLAYER);
+
+            send(PLAYER, option);
+
+            verify(gameSettings, never()).processGameSetting(option);
+        }
+
+        @Test
         void testServiceControlledGameNotJoinable() {
             hostLobby(new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, MATCHMAKER, FAF_MOD, HOST,
                                       NO_RATING_RANGE));
 
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertFalse(gameHandler.isJoinable());
         }
 
@@ -541,10 +649,9 @@ class GameHandlerTest {
 
             assertEquals(new GameInfo(GAME_ID, TITLE, HOST.name(), GameType.PlayerControlled.CUSTOM, NUM_SLOTS, 1,
                                       GameVisibility.PUBLIC, false, GameStatus.OPEN, FAF_MOD.technicalName(),
-                                      GLOBAL.technicalName(), Map.of(), MAP_FOLDER_NAME, hostedAt, null, null,
-                                      null, false, Map.of(TEAM_1, Set.of(HOST.name())),
-                                      Set.of(new GameInfo.Team(TEAM_1, Set.of(HOST.id())))),
-                         gameHandler.getGameInfo());
+                                      GLOBAL.technicalName(), Map.of(), MAP_FOLDER_NAME, hostedAt, null, null, null,
+                                      false, Map.of(TEAM_1, Set.of(HOST.name())),
+                                      Set.of(new GameInfo.Team(TEAM_1, Set.of(HOST.id())))), gameHandler.getGameInfo());
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
@@ -860,7 +967,7 @@ class GameHandlerTest {
 
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
             verify(gameSettings).removePlayer(PLAYER.id());
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
         }
 
         @Test
@@ -885,7 +992,7 @@ class GameHandlerTest {
             verify(gameSettings).removePlayer(PLAYER.id());
             verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
             verify(gpgEmitter).send(gpgTo(OTHER, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
         }
 
         @Test
@@ -938,7 +1045,7 @@ class GameHandlerTest {
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
             assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
         }
 
@@ -963,9 +1070,8 @@ class GameHandlerTest {
 
             gameHandler.closeGame();
 
-            verify(gpgEmitter, never()).send(
-                    ArgumentMatchers.<OutboundGPGMessage<GPGMessage.Server>>argThat(
-                            message -> message.message().content() instanceof GPGMessage.DisconnectFromPeer));
+            verify(gpgEmitter, never()).send(ArgumentMatchers.<OutboundGPGMessage<GPGMessage.Server>>argThat(
+                    message -> message.message().content() instanceof GPGMessage.DisconnectFromPeer));
             assertEquals(updatesBefore + 1, recordedEvents.ofType(GameUpdateEvent.class).size());
             assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
             assertEquals(3, recordedEvents.ofType(GamePlayerEvent.Left.class).size());
@@ -1041,7 +1147,7 @@ class GameHandlerTest {
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Launched.class).isEmpty());
         }
 
@@ -1052,7 +1158,7 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            assertEquals(GameHandler.State.INITIALIZING, gameHandler.getState());
+            assertEquals(GameHandlerState.INITIALIZING, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Launched.class).isEmpty());
         }
     }
@@ -1068,11 +1174,11 @@ class GameHandlerTest {
             disconnect(HOST);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.minusSeconds(1));
 
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
 
             scheduledExecutorService.advance(Duration.ofSeconds(1));
 
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
             assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
                          recordedEvents.ofType(GameLifecycleEvent.class));
         }
@@ -1086,7 +1192,7 @@ class GameHandlerTest {
             assertTrue(gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.class).isEmpty());
         }
 
@@ -1098,7 +1204,7 @@ class GameHandlerTest {
             disconnect(PLAYER);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.class).isEmpty());
             assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
@@ -1123,7 +1229,7 @@ class GameHandlerTest {
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Closed.class).isEmpty());
         }
 
@@ -1138,11 +1244,11 @@ class GameHandlerTest {
             disconnect(PLAYER);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.minusSeconds(1));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
 
             scheduledExecutorService.advance(Duration.ofSeconds(1));
 
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
         }
 
         @Test
@@ -1153,11 +1259,11 @@ class GameHandlerTest {
             disconnect(PLAYER);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.minusSeconds(1));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
 
             scheduledExecutorService.advance(Duration.ofSeconds(1));
 
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
             assertEquals(1, recordedEvents.ofType(GameLifecycleEvent.Finished.class).size());
         }
 
@@ -1170,7 +1276,7 @@ class GameHandlerTest {
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
         }
 
         @Test
@@ -1180,7 +1286,7 @@ class GameHandlerTest {
             disconnect(HOST);
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
         }
 
         @Test
@@ -1190,11 +1296,11 @@ class GameHandlerTest {
 
             send(HOST, new GPGMessage.GameEnded());
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
 
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
 
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
         }
     }
 
@@ -1350,13 +1456,30 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
             assertFalse(gameHandler.isJoinable());
             assertEquals(List.of(new GameLifecycleEvent.Launched(GAME_ID, gameDetails(), launchedAt, LAUNCH_STATS)),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             GameInfo gameInfo = lastUpdate().gameInfo();
             assertEquals(GameStatus.PLAYING, gameInfo.state());
             assertEquals(launchedAt.getEpochSecond(), gameInfo.launchedAt());
+        }
+
+        @Test
+        void testCoopLaunchUsesCoopDetailsAndSettingsValidity() {
+            GameLaunchStats coopLaunchStats = new GameLaunchStats(TITLE, new FAFMap.Vault(1, true),
+                                                                  GameValidity.COOP_NOT_RANKED, GameVictory.SANDBOX,
+                                                                  PLAYER_STATS);
+            when(gameSettings.computeLaunchStats()).thenReturn(coopLaunchStats);
+            hostLobby(coopGameDetails());
+            joinLobby(PLAYER);
+            Instant launchedAt = scheduledExecutorService.instant();
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+
+            assertEquals(
+                    List.of(new GameLifecycleEvent.Launched(GAME_ID, coopGameDetails(), launchedAt, coopLaunchStats)),
+                    recordedEvents.ofType(GameLifecycleEvent.class));
         }
 
         @Test
@@ -1375,7 +1498,7 @@ class GameHandlerTest {
                                                                                                     GAME_ID)));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
             verify(gameSettings, never()).removePlayer(PLAYER.id());
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
         }
 
         @Test
@@ -1415,7 +1538,7 @@ class GameHandlerTest {
 
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
             verify(gameSettings, never()).removePlayer(PLAYER.id());
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
         }
 
         @Test
@@ -1425,7 +1548,7 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
-            assertEquals(GameHandler.State.LIVE, gameHandler.getState());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Closed.class).isEmpty());
         }
 
@@ -1445,13 +1568,143 @@ class GameHandlerTest {
             Set<TeamResult> teamResults = Set.of(
                     new TeamResult(Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))),
                     new TeamResult(Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.DEFEAT, -10))));
-            assertTrue(recordedEvents.contains(
-                    new GameLifecycleEvent.Finished(GAME_ID, gameDetails(), endedAt,
-                                                    new GameFinishStats(GameValidity.VALID, teamResults))));
+            assertTrue(recordedEvents.contains(new GameLifecycleEvent.Finished(GAME_ID, gameDetails(), endedAt,
+                                                                               new GameFinishStats(
+                                                                                       new GameOutcomeStats.NonCoop(
+                                                                                               GameValidity.VALID,
+                                                                                               teamResults),
+                                                                                       Map.of()))));
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
-            verify(gameMetrics).recordGameEnd(gameDetails(), GameHandler.State.LIVE);
-            assertEquals(GameHandler.State.ENDED, gameHandler.getState());
+            verify(gameMetrics).recordGameEnd(gameDetails(), GameHandlerState.LIVE);
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
             assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
+        }
+
+        @Test
+        void testJsonStatsAreInFinishStats() {
+            JsonStatsPayload.ArmyStats hostStats = armyStats(HOST.name(), 100);
+            JsonStatsPayload.ArmyStats playerStats = armyStats(PLAYER.name(), 100);
+            startLiveGame();
+
+            send(HOST, jsonStats(hostStats, playerStats));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(HOST_PLAYER_STATS, hostStats, PLAYER_PLAYER_STATS, playerStats),
+                         finishStats().armyStats());
+        }
+
+        @Test
+        void testLatestJsonStatsAreInFinishStats() {
+            JsonStatsPayload.ArmyStats earlier = armyStats(HOST.name(), 100);
+            JsonStatsPayload.ArmyStats later = armyStats(HOST.name(), 200);
+            startLiveGame();
+
+            send(PLAYER, jsonStats(later));
+            send(HOST, jsonStats(earlier));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(HOST_PLAYER_STATS, later), finishStats().armyStats());
+        }
+
+        @Test
+        void testAiJsonStatsAreInFinishStats() {
+            GamePlayerStats aiStats = new GamePlayerStats(new SlotHolder.AI("AI: Rufus"), 1, 3, TEAM_2, 3, 3);
+            when(gameSettings.computeLaunchStats()).thenReturn(
+                    launchStats(GameValidity.HAS_AI_PLAYERS, Set.of(HOST_PLAYER_STATS, aiStats)));
+            JsonStatsPayload.ArmyStats rufusStats = armyStats("AI: Rufus", 100);
+            startLiveGame();
+
+            send(HOST, jsonStats(rufusStats));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(aiStats, rufusStats), finishStats().armyStats());
+        }
+
+        @Test
+        void testJsonStatsOfArmyNotInGameAreIgnored() {
+            startLiveGame();
+
+            send(HOST, jsonStats(armyStats(OTHER.name(), 100)));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(), finishStats().armyStats());
+        }
+
+        @Test
+        void testJsonStatsOfPlayerNotRegisteredAreIgnored() {
+            when(gameSettings.computeLaunchStats()).thenReturn(
+                    launchStats(GameValidity.VALID, Set.of(HOST_PLAYER_STATS, PLAYER_PLAYER_STATS)));
+            when(gameSettings.getRegisteredPlayerMap()).thenReturn(Map.of(HOST.id(), HOST));
+            hostLobby();
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+
+            send(HOST, jsonStats(armyStats(HOST.name(), 100), armyStats(PLAYER.name(), 100)));
+            send(HOST, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(HOST_PLAYER_STATS, armyStats(HOST.name(), 100)), finishStats().armyStats());
+        }
+
+        /// The registered players outlive their connection once the game is live, so a player who left keeps their
+        /// army name.
+        @Test
+        void testJsonStatsOfPlayerWhoLeftAfterLaunchAreInFinishStats() {
+            JsonStatsPayload.ArmyStats playerStats = armyStats(PLAYER.name(), 100);
+            startLiveGame();
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            send(HOST, jsonStats(playerStats));
+            send(HOST, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(PLAYER_PLAYER_STATS, playerStats), finishStats().armyStats());
+            verify(gameSettings, never()).removePlayer(PLAYER.id());
+        }
+
+        /// The army name is the name the player was registered with, not a name reported for another army.
+        @Test
+        void testArmyNamesComeFromRegisteredPlayers() {
+            GamePlayer renamed = new GamePlayer(PLAYER.id(), "renamed");
+            when(gameSettings.getRegisteredPlayerMap()).thenReturn(Map.of(HOST.id(), HOST, PLAYER.id(), renamed));
+            JsonStatsPayload.ArmyStats renamedStats = armyStats("renamed", 100);
+            startLiveGame();
+
+            send(HOST, jsonStats(armyStats(PLAYER.name(), 100), renamedStats));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(PLAYER_PLAYER_STATS, renamedStats), finishStats().armyStats());
+        }
+
+        @Test
+        void testInvalidLaunchValidityIsKeptWhenFinished() {
+            when(gameSettings.computeLaunchStats()).thenReturn(launchStats(GameValidity.BAD_MAP, PLAYER_STATS));
+            startLiveGame();
+            send(HOST, result(HOST_ARMY, VICTORY, 10));
+            send(HOST, result(PLAYER_ARMY, DEFEAT, -10));
+            send(PLAYER, result(HOST_ARMY, VICTORY, 10));
+            send(PLAYER, result(PLAYER_ARMY, DEFEAT, -10));
+
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(GameValidity.BAD_MAP, finishStats().outcomeStats().validity());
+        }
+
+        @Test
+        void testOperationCompleteDoesNotAffectNonCoopGame() {
+            startLiveGame();
+
+            send(HOST, new GPGMessage.OperationComplete(true, true, COMPLETION_TIME));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(new GameOutcomeStats.NonCoop(GameValidity.UNKNOWN_RESULT, Set.of(new TeamResult(
+                                 Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN, 0))), new TeamResult(
+                                 Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN, 0))))),
+                         finishStats().outcomeStats());
         }
 
         @Test
@@ -1460,7 +1713,7 @@ class GameHandlerTest {
 
             gameHandler.closeGame();
 
-            assertEquals(GameValidity.UNKNOWN_RESULT, finishStats().validity());
+            assertEquals(GameValidity.UNKNOWN_RESULT, finishStats().outcomeStats().validity());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
         }
 
@@ -1476,7 +1729,7 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            assertEquals(GameValidity.TOO_MANY_DESYNCS, finishStats().validity());
+            assertEquals(GameValidity.TOO_MANY_DESYNCS, finishStats().outcomeStats().validity());
         }
 
         @Test
@@ -1491,7 +1744,122 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            assertEquals(GameValidity.VALID, finishStats().validity());
+            assertEquals(GameValidity.VALID, finishStats().outcomeStats().validity());
+        }
+    }
+
+    @Nested
+    class CoopGame {
+
+        private void startLiveCoopGame(GameValidity launchValidity) {
+            when(gameSettings.computeLaunchStats()).thenReturn(launchStats(launchValidity, PLAYER_STATS));
+            hostLobby(coopGameDetails());
+            joinLobby(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+        }
+
+        private void endGame() {
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+        }
+
+        @Test
+        void testCompletedOperationFinishesWithOperationResult() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            scheduledExecutorService.advance(Duration.ofMinutes(43));
+            Instant endedAt = scheduledExecutorService.instant();
+
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+            endGame();
+
+            assertTrue(recordedEvents.contains(new GameLifecycleEvent.Finished(GAME_ID, coopGameDetails(), endedAt,
+                                                                               new GameFinishStats(
+                                                                                       new GameOutcomeStats.Coop(
+                                                                                               GameValidity.COOP_NOT_RANKED,
+                                                                                               MAP_FOLDER_NAME,
+                                                                                               PLAYER_STATS.size(),
+                                                                                               new GameOperationResult(
+                                                                                                       true, false,
+                                                                                                       COMPLETION_TIME)),
+                                                                                       Map.of()))));
+            verify(gameMetrics).recordGameEnd(coopGameDetails(), GameHandlerState.LIVE);
+        }
+
+        @Test
+        void testOperationReportedByAnyPlayerIsUsed() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+
+            send(PLAYER, new GPGMessage.OperationComplete(true, true, COMPLETION_TIME));
+            endGame();
+
+            assertEquals(new GameOperationResult(true, true, COMPLETION_TIME),
+                         ((GameOutcomeStats.Coop) finishStats().outcomeStats()).operationResult());
+        }
+
+        @Test
+        void testWithoutOperationCompleteFinishesWithUnknownResult() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+
+            endGame();
+
+            assertEquals(
+                    new GameOutcomeStats.Coop(GameValidity.UNKNOWN_RESULT, MAP_FOLDER_NAME, PLAYER_STATS.size(), null),
+                    finishStats().outcomeStats());
+        }
+
+        @Test
+        void testClosedLiveGameFinishesWithUnknownResult() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+
+            gameHandler.closeGame();
+
+            assertEquals(GameValidity.UNKNOWN_RESULT, finishStats().outcomeStats().validity());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
+        }
+
+        @Test
+        void testInvalidLaunchValidityIsKept() {
+            startLiveCoopGame(GameValidity.WRONG_DIFFICULTY);
+
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+            endGame();
+
+            assertEquals(GameValidity.WRONG_DIFFICULTY, finishStats().outcomeStats().validity());
+        }
+
+        @Test
+        void testTooManyDesyncs() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+            for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+                send(HOST, new GPGMessage.Desync(i, HOST_ARMY, "a", "b"));
+            }
+
+            endGame();
+
+            assertEquals(GameValidity.TOO_MANY_DESYNCS, finishStats().outcomeStats().validity());
+        }
+
+        @Test
+        void testGameResultsDoNotMakeCoopGameNonCoop() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+            send(HOST, result(HOST_ARMY, VICTORY, 10));
+
+            endGame();
+
+            assertInstanceOf(GameOutcomeStats.Coop.class, finishStats().outcomeStats());
+        }
+
+        @Test
+        void testJsonStatsAreInFinishStats() {
+            JsonStatsPayload.ArmyStats hostStats = armyStats(HOST.name(), 100);
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+
+            send(HOST, jsonStats(hostStats));
+            endGame();
+
+            assertEquals(Map.of(HOST_PLAYER_STATS, hostStats), finishStats().armyStats());
         }
     }
 
@@ -1499,9 +1867,9 @@ class GameHandlerTest {
     class Snapshots {
 
         private GameSnapshot lastSaved() {
-            List<GameSnapshot> snapshots = recordedEvents.snapshots();
+            List<GameSnapshotEvent> snapshots = recordedEvents.ofType(GameSnapshotEvent.class);
             assertFalse(snapshots.isEmpty(), "No snapshot fired");
-            return snapshots.getLast();
+            return snapshots.getLast().snapshot();
         }
 
         private GameSnapshot.Player recorded(GamePlayer player) {
@@ -1512,19 +1880,19 @@ class GameHandlerTest {
                               .orElseThrow(() -> new AssertionError(player + " not recorded"));
         }
 
-        private static GameSnapshot snapshot(GameHandler.State state, List<GameSnapshot.Player> players,
+        private static GameSnapshot snapshot(GameHandlerState state, List<GameSnapshot.Player> players,
                                              GameSnapshot.Results results) {
-            return new GameSnapshot(GAME_ID, state, HOSTED_AT, state == GameHandler.State.LIVE ? LAUNCHED_AT : null,
+            return new GameSnapshot(GAME_ID, state, HOSTED_AT, state == GameHandlerState.LIVE ? LAUNCHED_AT : null,
                                     GameSnapshot.Details.of(gameDetails()), players, SETTINGS_SNAPSHOT, results);
         }
 
         private static GameSnapshot.Player joined(GamePlayer player) {
-            return new GameSnapshot.Player(player, sessionId(player), GameHandler.Stage.JOINED);
+            return new GameSnapshot.Player(player, sessionId(player), PlayerConnectionStage.JOINED);
         }
 
         /// A lobby the host and the player have joined.
         private static GameSnapshot lobbySnapshot() {
-            return snapshot(GameHandler.State.LOBBY, List.of(joined(HOST), joined(PLAYER)), NO_RESULTS);
+            return snapshot(GameHandlerState.LOBBY, List.of(joined(HOST), joined(PLAYER)), NO_RESULTS);
         }
 
         private void restore(GameSnapshot snapshot) {
@@ -1533,7 +1901,7 @@ class GameHandlerTest {
         }
 
         private boolean closed() {
-            return gameHandler.getState() == GameHandler.State.ENDED;
+            return gameHandler.getState() == GameHandlerState.ENDED;
         }
 
         @Test
@@ -1543,9 +1911,9 @@ class GameHandlerTest {
 
             GameSnapshot snapshot = lastSaved();
             assertEquals(GAME_ID, snapshot.gameId());
-            assertEquals(GameHandler.State.INITIALIZING, snapshot.state());
+            assertEquals(GameHandlerState.INITIALIZING, snapshot.state());
             assertEquals(GameSnapshot.Details.of(gameDetails()), snapshot.details());
-            assertEquals(List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID, GameHandler.Stage.LAUNCHING)),
+            assertEquals(List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID, PlayerConnectionStage.LAUNCHING)),
                          snapshot.players());
             assertEquals(SETTINGS_SNAPSHOT, snapshot.settings());
         }
@@ -1555,7 +1923,7 @@ class GameHandlerTest {
             hostLobby();
 
             GameSnapshot snapshot = lastSaved();
-            assertEquals(GameHandler.State.LOBBY, snapshot.state());
+            assertEquals(GameHandlerState.LOBBY, snapshot.state());
             assertEquals(joined(HOST), recorded(HOST));
         }
 
@@ -1570,12 +1938,33 @@ class GameHandlerTest {
         @Test
         void testGameSettingIsRecorded() {
             hostLobby();
-            int snapshotsBefore = recordedEvents.snapshots().size();
+            int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
 
             send(HOST, new GameOption.Title("new title"));
 
             verify(gameSettings).processGameSetting(new GameOption.Title("new title"));
-            assertTrue(recordedEvents.snapshots().size() > snapshotsBefore);
+            assertTrue(recordedEvents.ofType(GameSnapshotEvent.class).size() > snapshotsBefore);
+        }
+
+        @ParameterizedTest
+        @FieldSource("com.faforever.server.game.GameHandlerTest#COOP_OPTIONS")
+        void testCoopGameOptionIsRecorded(@SkipInject GameOption option) {
+            hostLobby(coopGameDetails());
+            int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
+
+            send(HOST, option);
+
+            verify(gameSettings).processGameSetting(option);
+            assertTrue(recordedEvents.ofType(GameSnapshotEvent.class).size() > snapshotsBefore);
+        }
+
+        @Test
+        void testCoopGameIsRecordedAsCoop() {
+            hostLobby(coopGameDetails());
+
+            GameSnapshot.Details details = lastSaved().details();
+            assertEquals(GameSnapshot.Details.of(coopGameDetails()), details);
+            assertEquals(coopGameDetails(), details.toGameDetails());
         }
 
         @Test
@@ -1583,7 +1972,7 @@ class GameHandlerTest {
             startLiveGame();
 
             GameSnapshot snapshot = lastSaved();
-            assertEquals(GameHandler.State.LIVE, snapshot.state());
+            assertEquals(GameHandlerState.LIVE, snapshot.state());
             assertNotNull(snapshot.launchedAt());
         }
 
@@ -1597,7 +1986,32 @@ class GameHandlerTest {
             GameSnapshot.Results results = lastSaved().results();
             assertEquals(1, results.desyncs());
             assertEquals(List.of(new GameSnapshot.ReportedResult(HOST_ARMY, HOST.id(), "VICTORY", 10, List.of())),
-                         results.reported());
+                         results.reportedResults());
+        }
+
+        @Test
+        void testJsonStatsAreRecorded() {
+            JsonStatsPayload.ArmyStats hostStats = armyStats(HOST.name(), 100);
+            startLiveGame();
+
+            send(PLAYER, jsonStats(hostStats));
+
+            assertEquals(List.of(new GameSnapshot.ReportedStats(HOST.name(), PLAYER.id(), hostStats)),
+                         lastSaved().results().reportedStats());
+        }
+
+        @Test
+        void testOperationCompleteIsRecorded() {
+            when(gameSettings.computeLaunchStats()).thenReturn(launchStats(GameValidity.COOP_NOT_RANKED, PLAYER_STATS));
+            hostLobby(coopGameDetails());
+            joinLobby(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+
+            assertEquals(List.of(new GameSnapshot.ReportedOperation(HOST.id(), new GameOperationResult(true, false,
+                                                                                                       COMPLETION_TIME))),
+                         lastSaved().results().reportedOperations());
         }
 
         @Test
@@ -1614,11 +2028,11 @@ class GameHandlerTest {
         @Test
         void testClosedGameFiresNoSnapshot() {
             hostLobby();
-            int snapshotsBefore = recordedEvents.snapshots().size();
+            int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
 
             gameHandler.closeGame();
 
-            assertEquals(snapshotsBefore, recordedEvents.snapshots().size());
+            assertEquals(snapshotsBefore, recordedEvents.ofType(GameSnapshotEvent.class).size());
             assertTrue(recordedEvents.contains(new GameLifecycleEvent.Cancelled(GAME_ID)));
         }
 
@@ -1628,11 +2042,35 @@ class GameHandlerTest {
 
             restore(snapshot);
 
-            assertEquals(GameHandler.State.LOBBY, gameHandler.getState());
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(gameHandler.isJoinable());
             assertTrue(isVisibleWithoutRating(OTHER));
             assertEquals(GameStatus.OPEN, lastUpdate().gameInfo().state());
             verify(gameSettings).restore(SETTINGS_SNAPSHOT);
+            assertEquals(snapshot, lastSaved());
+        }
+
+        @Test
+        void testRestoreCoopLobby() {
+            GameSnapshot.Settings coopSettings = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
+                                                                           List.of(option("Victory", "SANDBOX"),
+                                                                                   option("TeamSpawn", "FIXED"),
+                                                                                   option("RevealCivilians", "FALSE"),
+                                                                                   option("Difficulty", "HARD"),
+                                                                                   option("Expansion", "TRUE")),
+                                                                           List.of(), List.of(), List.of());
+            when(gameSettings.snapshot()).thenReturn(coopSettings);
+            GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LOBBY, HOSTED_AT, null,
+                                                     GameSnapshot.Details.of(coopGameDetails()),
+                                                     List.of(joined(HOST), joined(PLAYER)), coopSettings, NO_RESULTS);
+            initialize(coopGameDetails());
+
+            gameHandler.restore(snapshot);
+
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+            assertTrue(gameHandler.isJoinable());
+            assertEquals(GameType.PlayerControlled.COOP, lastUpdate().gameInfo().gameType());
+            verify(gameSettings).restore(coopSettings);
             assertEquals(snapshot, lastSaved());
         }
 
@@ -1691,23 +2129,78 @@ class GameHandlerTest {
 
         @Test
         void testRestoredLiveGameFinishesWithRestoredResults() {
-            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(
+            List<GameSnapshot.ReportedResult> reportedResults = List.of(
                     new GameSnapshot.ReportedResult(HOST_ARMY, HOST.id(), "VICTORY", 10, List.of()),
-                    new GameSnapshot.ReportedResult(PLAYER_ARMY, HOST.id(), "DEFEAT", -10, List.of())));
-            restore(snapshot(GameHandler.State.LIVE, List.of(joined(HOST), joined(PLAYER)), results));
+                    new GameSnapshot.ReportedResult(PLAYER_ARMY, HOST.id(), "DEFEAT", -10, List.of()));
+            List<GameSnapshot.ReportedStats> reportedStats = List.of();
+            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(), reportedResults, reportedStats);
+            restore(snapshot(GameHandlerState.LIVE, List.of(joined(HOST), joined(PLAYER)), results));
             assertTrue(isVisibleWithoutLookingUpRating(OTHER));
 
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            assertEquals(GameValidity.VALID, finishStats().validity());
+            assertEquals(GameValidity.VALID, finishStats().outcomeStats().validity());
             assertEquals(HOSTED_AT, lastUpdate().gameInfo().hostedAt());
         }
 
         @Test
+        void testRestoredLiveGameFinishesWithRestoredJsonStats() {
+            JsonStatsPayload.ArmyStats hostStats = armyStats(HOST.name(), 100);
+            JsonStatsPayload.ArmyStats playerStats = armyStats(PLAYER.name(), 100);
+            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(), List.of(),
+                                                                    List.of(new GameSnapshot.ReportedStats(HOST.name(),
+                                                                                                           HOST.id(),
+                                                                                                           hostStats),
+                                                                            new GameSnapshot.ReportedStats(
+                                                                                    PLAYER.name(), HOST.id(),
+                                                                                    playerStats)));
+            restore(snapshot(GameHandlerState.LIVE, List.of(joined(HOST), joined(PLAYER)), results));
+
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(HOST_PLAYER_STATS, hostStats, PLAYER_PLAYER_STATS, playerStats),
+                         finishStats().armyStats());
+        }
+
+        @Test
+        void testRestoredLiveGameMatchesJsonStatsReportedAfterRestore() {
+            JsonStatsPayload.ArmyStats hostStats = armyStats(HOST.name(), 100);
+            restore(snapshot(GameHandlerState.LIVE, List.of(joined(HOST), joined(PLAYER)), NO_RESULTS));
+            gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
+            gameHandler.refreshPlayerSession(PLAYER.id(), PLAYER_SESSION_ID);
+
+            send(HOST, jsonStats(hostStats));
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(Map.of(HOST_PLAYER_STATS, hostStats), finishStats().armyStats());
+        }
+
+        @Test
+        void testRestoredCoopGameFinishesWithRestoredOperation() {
+            when(gameSettings.computeLaunchStats()).thenReturn(launchStats(GameValidity.COOP_NOT_RANKED, PLAYER_STATS));
+            GameOperationResult operationResult = new GameOperationResult(true, true, COMPLETION_TIME);
+            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(new GameSnapshot.ReportedOperation(
+                    HOST.id(), operationResult)), List.of(), List.of());
+            GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LIVE, HOSTED_AT, LAUNCHED_AT,
+                                                     GameSnapshot.Details.of(coopGameDetails()),
+                                                     List.of(joined(HOST), joined(PLAYER)), SETTINGS_SNAPSHOT, results);
+            initialize(coopGameDetails());
+            gameHandler.restore(snapshot);
+
+            send(HOST, new GPGMessage.GameEnded());
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, MAP_FOLDER_NAME, PLAYER_STATS.size(),
+                                                   operationResult), finishStats().outcomeStats());
+        }
+
+        @Test
         void testRestoredLaunchingPlayerTimesOut() {
-            restore(snapshot(GameHandler.State.INITIALIZING,
-                             List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID, GameHandler.Stage.LAUNCHING)),
+            restore(snapshot(GameHandlerState.INITIALIZING,
+                             List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID, PlayerConnectionStage.LAUNCHING)),
                              NO_RESULTS));
             gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
 
@@ -1721,19 +2214,10 @@ class GameHandlerTest {
     @Singleton
     static class RecordedEvents {
 
-        private final List<GameEvent> events = new CopyOnWriteArrayList<>();
-        private final List<GameSnapshot> snapshots = new CopyOnWriteArrayList<>();
+        private final List<GameEvent> events = new ArrayList<>();
 
         void onGameEvent(@Observes GameEvent event) {
             events.add(event);
-        }
-
-        void onGameSnapshot(@Observes GameSnapshot snapshot) {
-            snapshots.add(snapshot);
-        }
-
-        List<GameSnapshot> snapshots() {
-            return List.copyOf(snapshots);
         }
 
         List<GameEvent> all() {

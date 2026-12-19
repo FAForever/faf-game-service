@@ -1,6 +1,7 @@
 package com.faforever.server.integration;
 
 import com.faforever.server.domain.DataStores;
+import com.faforever.server.game.GameTestAccess;
 import io.quarkus.test.common.DevServicesContext;
 import io.quarkus.test.common.QuarkusTestResourceLifecycleManager;
 import org.flywaydb.core.Flyway;
@@ -51,7 +52,8 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
                                                "occupants": [],
                                                "sim_mods": []
                                              },
-                                             "results": {"desyncs": 0, "reported": []}
+                                             "launched_armies": [],
+                                             "results": {"desyncs": 0, "reported_operations": [], "reported_results": [], "reported_stats": []}
                                            }
                                            """.formatted(GAME_ID, TITLE);
 
@@ -77,7 +79,7 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
         try (Connection connection = DriverManager.getConnection(url, username, password);
              PreparedStatement statement = connection.prepareStatement(
                      "INSERT INTO game_snapshot (game_id, format_version, snapshot, recorded_at) " +
-                     "VALUES (?, 1, CAST(? AS jsonb), now())")) {
+                     "VALUES (?, " + GameTestAccess.SNAPSHOT_FORMAT_VERSION + ", CAST(? AS jsonb), now())")) {
             statement.setInt(1, GAME_ID);
             statement.setString(2, SNAPSHOT);
             statement.executeUpdate();

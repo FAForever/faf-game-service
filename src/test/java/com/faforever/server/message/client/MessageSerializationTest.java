@@ -30,6 +30,7 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.file.Path;
+import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -421,7 +422,9 @@ class MessageSerializationTest {
                                     new GPGMessage.DisconnectedPeer("123456")));
         // OperationComplete, BEAT
         cases.add(new GPGClientCase("OperationComplete", List.of(1, 0, "00:42:17"),
-                                    new GPGMessage.OperationComplete(true, false, "00:42:17")));
+                                    new GPGMessage.OperationComplete(true, false, LocalTime.of(0, 42, 17))));
+        cases.add(new GPGClientCase("OperationComplete", List.of(0, 1, "01:05:00"),
+                                    new GPGMessage.OperationComplete(false, true, LocalTime.of(1, 5))));
         cases.add(new GPGClientCase("BEAT", List.of(6000, 0), new GPGMessage.Beat(6000, 0)));
         // commands without args
         cases.add(new GPGClientCase("GameFull", List.of(), new GPGMessage.GameFull()));
@@ -593,6 +596,35 @@ class MessageSerializationTest {
             };
             cases.add(new GameOptionCase("Share", value, new GameOption.Share(known)));
         }
+        for (GameOption.TeamSpawn.Known known : GameOption.TeamSpawn.Known.values()) {
+            String value = switch (known) {
+                case FIXED -> "fixed";
+                case RANDOM -> "random";
+                case BALANCED -> "balanced";
+                case BALANCED_FLEX -> "balanced_flex";
+                case RANDOM_REVEAL -> "random_reveal";
+                case BALANCED_REVEAL -> "balanced_reveal";
+                case BALANCED_REVEAL_MIRRORED -> "balanced_reveal_mirrored";
+                case BALANCED_FLEX_REVEAL -> "balanced_flex_reveal";
+            };
+            cases.add(new GameOptionCase("TeamSpawn", value, new GameOption.TeamSpawn(known)));
+        }
+        for (GameOption.Difficulty.Known known : GameOption.Difficulty.Known.values()) {
+            int intValue = switch (known) {
+                case EASY -> 1;
+                case NORMAL -> 2;
+                case HARD -> 3;
+            };
+            String strValueInt = String.valueOf(intValue);
+            String strValueWord = switch (known) {
+                case EASY -> "easy";
+                case NORMAL -> "normal";
+                case HARD -> "hard";
+            };
+            cases.add(new GameOptionCase("Difficulty", intValue, new GameOption.Difficulty(known)));
+            cases.add(new GameOptionCase("Difficulty", strValueInt, new GameOption.Difficulty(known)));
+            cases.add(new GameOptionCase("Difficulty", strValueWord, new GameOption.Difficulty(known)));
+        }
         // on/off options accept every toggle value
         for (ToggleCase toggle : TOGGLE_VALUES) {
             cases.add(new GameOptionCase("Unranked", toggle.value(), new GameOption.Unranked(toggle.expected())));
@@ -604,6 +636,9 @@ class MessageSerializationTest {
                                          new GameOption.AIReplacement(toggle.expected())));
             cases.add(new GameOptionCase("RestrictedCategories", toggle.value(),
                                          new GameOption.RestrictedCategories(toggle.expected())));
+            cases.add(new GameOptionCase("RevealCivilians", toggle.value(),
+                                         new GameOption.RevealCivilians(toggle.expected())));
+            cases.add(new GameOptionCase("Expansion", toggle.value(), new GameOption.Expansion(toggle.expected())));
         }
         // NoRushOption; "Off" means disabled, which the server treats the same as 0
         cases.add(new GameOptionCase("NoRushOption", 0,
@@ -645,6 +680,15 @@ class MessageSerializationTest {
             new GameOptionCase("NoRushOption", "soon",
                                new GameOption.NoRushOption(new GameOption.Unknown("soon"))),
             new GameOptionCase("Share", "NoShare", new GameOption.Share(new GameOption.Unknown("NoShare"))),
+            new GameOptionCase("TeamSpawn", "Equal", new GameOption.TeamSpawn(new GameOption.Unknown("Equal"))),
+            new GameOptionCase("Difficulty", "Medium", new GameOption.Difficulty(new GameOption.Unknown("Medium"))),
+            new GameOptionCase("Difficulty", 4, new GameOption.Difficulty(new GameOption.Unknown("4"))),
+            new GameOptionCase("Difficulty", 0, new GameOption.Difficulty(new GameOption.Unknown("0"))),
+            new GameOptionCase("Expansion", "Late", new GameOption.Expansion(new GameOption.Unknown("Late"))),
+            new GameOptionCase("Expansion", 2, new GameOption.Expansion(new GameOption.Unknown("2"))),
+            new GameOptionCase("RevealCivilians", "Late",
+                               new GameOption.RevealCivilians(new GameOption.Unknown("Late"))),
+            new GameOptionCase("RevealCivilians", 2, new GameOption.RevealCivilians(new GameOption.Unknown("2"))),
             // documented keys the service has no dedicated type for keep their raw key and value
             new GameOptionCase("UnitCap", "1000", new GameOption.Other("UnitCap", new OptionValue.Str("1000"))),
             new GameOptionCase("Score", "no", new GameOption.Other("Score", new OptionValue.Str("no"))),
@@ -1091,6 +1135,10 @@ class MessageSerializationTest {
             new GPGInvalidCase("JsonStats", List.of("{\"stats\":[")),
             new GPGInvalidCase("JsonStats", List.of("{\"stats\":\"none\"}")),
             new GPGInvalidCase("JsonStats", List.of(5)),
+            // OperationComplete: a time that is not HH:MM:SS
+            new GPGInvalidCase("OperationComplete", List.of(1, 0, "soon")),
+            new GPGInvalidCase("OperationComplete", List.of(1, 0, "25:00:00")),
+            new GPGInvalidCase("OperationComplete", List.of(1, 0, 2537)),
             // too few args
             new GPGInvalidCase("GameResult", List.of(1)),
             new GPGInvalidCase("GameMods", List.of("activated")),

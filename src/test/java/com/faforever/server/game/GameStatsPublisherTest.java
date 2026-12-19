@@ -12,6 +12,7 @@ import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.game.event.GameLifecycleEvent;
@@ -47,10 +48,12 @@ class GameStatsPublisherTest {
     private static final SlotHolder.Player HOST_HOLDER = new SlotHolder.Player(HOST.id());
     private static final GameLaunchStats LAUNCH_STATS = new GameLaunchStats("title", new FAFMap.Vault(1, true),
                                                                             GameValidity.VALID,
-                                                                            GameVictory.DEMORALIZATION, Set.of(
-            new GamePlayerStats(HOST_HOLDER, 1, 1, 2, 1, 1)));
-    private static final GameFinishStats FINISH_STATS = new GameFinishStats(GameValidity.VALID, Set.of(
-            new TeamResult(Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10)))));
+                                                                            GameVictory.DEMORALIZATION,
+                                                                            Set.of(new GamePlayerStats(HOST_HOLDER, 1,
+                                                                                                       1, 2, 1, 1)));
+    private static final GameFinishStats FINISH_STATS = new GameFinishStats(
+            new GameOutcomeStats.NonCoop(GameValidity.VALID, Set.of(new TeamResult(
+                    Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.VICTORY, 10))))), Map.of());
 
     @Inject
     GameStatsPublisher gameStatsPublisher;
@@ -87,8 +90,7 @@ class GameStatsPublisherTest {
         gameStatsPublisher.gameLifecycleEvent(new GameLifecycleEvent.Finished(GAME_ID, DETAILS, INSTANT, FINISH_STATS));
 
         InOrder inOrder = inOrder(gameStatsPublisherRepository, gameResultsCreateEmitter);
-        inOrder.verify(gameStatsPublisherRepository)
-               .saveFinishStats(GAME_ID, INSTANT, FINISH_STATS);
+        inOrder.verify(gameStatsPublisherRepository).saveFinishStats(GAME_ID, INSTANT, FINISH_STATS);
         inOrder.verify(gameResultsCreateEmitter).send(new GameResultsCreate(GAME_ID, GLOBAL.technicalName()));
         verifyNoInteractions(gameLaunchCreateEmitter, gameLaunchFailEmitter);
     }

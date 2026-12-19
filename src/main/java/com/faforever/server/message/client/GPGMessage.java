@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
+import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -273,7 +274,7 @@ public sealed interface GPGMessage {
     record OperationComplete(
             boolean primary,
             boolean secondary,
-            String time
+            LocalTime time
     ) implements Client {}
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)

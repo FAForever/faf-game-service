@@ -43,11 +43,13 @@ abstract class IntegrationTestBase {
     static final int FOE_ID = 102;
     static final String MAP = "test_map.v0001";
     static final int MAP_VERSION_ID = 100;
-    static final int GLOBAL_LEADERBOARD_ID = 1;
     static final int FAF_FEATURED_MOD_ID = 0;
     // Inserted by the faf-db migrations
     static final int LADDER_1V1_LEADERBOARD_ID = 2;
     static final int LADDER_1V1_FEATURED_MOD_ID = 6;
+    static final int COOP_FEATURED_MOD_ID = 25;
+    /// The coop mission of db/integration-test-data.sql, played on [#MAP].
+    static final int COOP_MISSION_ID = 100;
 
     private static final AtomicLong SESSION_IDS = new AtomicLong(System.currentTimeMillis());
 
@@ -222,7 +224,11 @@ abstract class IntegrationTestBase {
     ///
     /// @return the game id
     int host(long sessionId, int playerId) throws InterruptedException {
-        send(hostGame(newRequestId(), "Integration Game"), sessionId, playerId);
+        return host(sessionId, playerId, "faf");
+    }
+
+    int host(long sessionId, int playerId, String featuredMod) throws InterruptedException {
+        send(hostGame(newRequestId(), "Integration Game", MAP, null, featuredMod), sessionId, playerId);
         return nextOutbound(forSession(sessionId), "game_launch").path("uid").asInt();
     }
 
@@ -230,7 +236,11 @@ abstract class IntegrationTestBase {
     ///
     /// @return the game id
     int hostLobby(long sessionId, int playerId) throws InterruptedException {
-        int gameId = host(sessionId, playerId);
+        return hostLobby(sessionId, playerId, "faf");
+    }
+
+    int hostLobby(long sessionId, int playerId, String featuredMod) throws InterruptedException {
+        int gameId = host(sessionId, playerId, featuredMod);
         send(gpg("GameState", "Idle"), sessionId, playerId);
         send(gpg("GameState", "Lobby"), sessionId, playerId);
         nextOutbound(forSession(sessionId), "HostGame");
@@ -288,6 +298,17 @@ abstract class IntegrationTestBase {
         send(gpg("GameOption", "Victory", "demoralization"), hostSessionId, HOST_ID);
         assignSlot(hostSessionId, HOST_ID, 1, 2);
         assignSlot(hostSessionId, JOINER_ID, 2, 3);
+    }
+
+    /// Sets up [#setUpTwoPlayerGame(long)] with the options a coop game needs to be recorded on the coop leaderboard.
+    void setUpCoopGame(long hostSessionId) {
+        setUpTwoPlayerGame(hostSessionId);
+        Map.of("Victory", "sandbox", "TeamSpawn", "fixed", "RevealCivilians", "No", "Difficulty", 3,
+               "Expansion", "true", "AIReplacement", "Off", "FogOfWar", "explored", "CheatsEnabled", "false",
+               "GameSpeed", "normal", "PrebuiltUnits", "Off")
+           .forEach((key, value) -> send(gpg("GameOption", key, value), hostSessionId, HOST_ID));
+        Map.of("NoRushOption", "Off", "RestrictedCategories", 0, "TeamLock", "locked", "Unranked", "No")
+           .forEach((key, value) -> send(gpg("GameOption", key, value), hostSessionId, HOST_ID));
     }
 
     private void assignSlot(long hostSessionId, int playerId, int slot, int team) {

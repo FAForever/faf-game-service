@@ -8,7 +8,10 @@ import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.SimMod;
 import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.dto.stat.GameOperationResult;
+import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.dto.GameType;
+import com.faforever.server.message.client.dto.JsonStatsPayload;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
@@ -31,12 +34,14 @@ record GameSnapshot(
         Instant launchedAt,
         Details details,
         List<Player> players,
+        List<LaunchedArmy> launchedArmies,
         Settings settings,
         Results results
 ) {
 
     GameSnapshot {
         players = List.copyOf(players);
+        launchedArmies = List.copyOf(launchedArmies);
     }
 
     record Details(
@@ -80,6 +85,32 @@ record GameSnapshot(
             long sessionId,
             GameHandler.Stage stage
     ) {}
+
+    /// An army as it was at launch, with the name its JsonStats are reported under. Taken once at launch and never
+    /// recomputed, so it keeps the players who have since left the game.
+    record LaunchedArmy(
+            Holder holder,
+            int faction,
+            int color,
+            int team,
+            int army,
+            int slot,
+            String name
+    ) {
+
+        static LaunchedArmy of(GamePlayerStats stats, String name) {
+            return new LaunchedArmy(Holder.of(stats.slotHolder()), stats.factionIndex(), stats.colorIndex(),
+                                    stats.teamIndex(), stats.armyIndex(), stats.slot(), name);
+        }
+
+        /// @return the army's stats, or null if the holder is neither a player nor an AI
+        @Nullable GamePlayerStats toGamePlayerStats() {
+            if (!(holder.toSlotHolder() instanceof SlotHolder.Occupied slotHolder)) {
+                return null;
+            }
+            return new GamePlayerStats(slotHolder, faction, color, team, army, slot);
+        }
+    }
 
     record Settings(
             String title,
@@ -165,11 +196,15 @@ record GameSnapshot(
 
     record Results(
             long desyncs,
-            List<ReportedResult> reported
+            List<ReportedOperation> reportedOperations,
+            List<ReportedResult> reportedResults,
+            List<ReportedStats> reportedStats
     ) {
 
         Results {
-            reported = List.copyOf(reported);
+            reportedOperations = List.copyOf(reportedOperations);
+            reportedResults = List.copyOf(reportedResults);
+            reportedStats = List.copyOf(reportedStats);
         }
     }
 
@@ -185,4 +220,15 @@ record GameSnapshot(
             metadata = List.copyOf(metadata);
         }
     }
+
+    record ReportedStats(
+            String armyName,
+            int playerId,
+            JsonStatsPayload.ArmyStats armyStats
+    ) {}
+
+    record ReportedOperation(
+            int playerId,
+            GameOperationResult operationResult
+    ) {}
 }

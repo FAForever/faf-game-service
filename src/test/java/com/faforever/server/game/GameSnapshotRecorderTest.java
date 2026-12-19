@@ -6,6 +6,7 @@ import com.faforever.server.domain.GameVictory;
 import com.faforever.server.game.dto.setting.FAFMap;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.jackson.JacksonCustomizer;
 import com.faforever.server.testutil.ManualInstantSource;
@@ -30,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ExecutorService;
@@ -77,7 +79,8 @@ class GameSnapshotRecorderTest {
 
     private static GameSnapshot snapshotIn(GameHandler.State state) {
         return new GameSnapshot(GAME_ID, state, SNAPSHOT.hostedAt(), SNAPSHOT.launchedAt(), SNAPSHOT.details(),
-                                SNAPSHOT.players(), SNAPSHOT.settings(), SNAPSHOT.results());
+                                SNAPSHOT.players(), SNAPSHOT.launchedArmies(), SNAPSHOT.settings(),
+                                SNAPSHOT.results());
     }
 
     private void closed(int gameId) {
@@ -133,7 +136,10 @@ class GameSnapshotRecorderTest {
         snapshotEvent.fire(SNAPSHOT);
         lifecycleEvent.fire(new GameLifecycleEvent.Finished(GAME_ID, SNAPSHOT.details().toGameDetails(),
                                                             Instant.EPOCH,
-                                                            new GameFinishStats(GameValidity.VALID, Set.of())));
+                                                            new GameFinishStats(
+                                                                    new GameOutcomeStats.NonCoop(GameValidity.VALID,
+                                                                                                 Set.of()),
+                                                                    Map.of())));
 
         writer.runAll();
 

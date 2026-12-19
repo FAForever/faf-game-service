@@ -1,6 +1,7 @@
 -- Fixed ids, also used by IntegrationTestBase
 -- Players: 100 host, 101 joiner, 102 foe of the host
 -- Map version: 100, folder test_map.v0001 (ranked)
+-- Coop mission: 100, played on test_map.v0001
 -- Featured mods, leaderboards and licenses are inserted by the faf-db migrations
 
 INSERT INTO login (id, login, password, email)
@@ -20,3 +21,6 @@ VALUES (100, 'Test Map', 'skirmish', 'FFA', 1);
 
 INSERT INTO map_version (id, description, max_players, width, height, version, folder_name, ranked, map_id)
 VALUES (100, 'Test map', 8, 512, 512, 1, 'test_map.v0001', 1, 100);
+
+INSERT INTO coop_map (id, type, name, filename)
+VALUES (100, 0, 'Test Mission', 'maps/test_map.v0001.zip');

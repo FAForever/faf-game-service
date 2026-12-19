@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.stat.GameOperationResult;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;

@@ -1,5 +1,6 @@
 package com.faforever.server.game;
 
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.testutil.ManualInstantSource;
 import io.quarkus.runtime.StartupEvent;
 import io.quarkus.test.InjectMock;
@@ -66,7 +67,7 @@ class GameSnapshotRestorerTest {
 
     private static GameSnapshot snapshot(int gameId) {
         return new GameSnapshot(gameId, SNAPSHOT.state(), SNAPSHOT.hostedAt(), SNAPSHOT.launchedAt(),
-                                SNAPSHOT.details(), List.of(), List.of(), SNAPSHOT.settings(),
+                                SNAPSHOT.details(), List.of(), SNAPSHOT.settings(),
                                 SNAPSHOT.results());
     }
 

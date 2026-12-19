@@ -6,5 +6,4 @@ public record GameOperationResult(
         boolean primary,
         boolean secondary,
         LocalTime time
-) {
-}
+) {}

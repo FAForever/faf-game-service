@@ -3,11 +3,14 @@ package com.faforever.server.game;
 import com.faforever.server.domain.GameSnapshotEntity;
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
+import com.faforever.server.game.dto.GameHandlerState;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.setting.FAFMap;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.game.event.GameSnapshotEvent;
 import com.faforever.server.jackson.JacksonCustomizer;
 import com.faforever.server.testutil.ManualInstantSource;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -59,12 +62,13 @@ import static org.mockito.Mockito.when;
 class GameSnapshotRecorderTest {
 
     private static final GameSnapshot SNAPSHOT = GameSnapshotSerializationTest.SNAPSHOT;
+    private static final GameSnapshotEvent SNAPSHOT_EVENT = new GameSnapshotEvent(SNAPSHOT);
     private static final int GAME_ID = SNAPSHOT.gameId();
 
     @Inject
     GameSnapshotRecorder recorder;
     @Inject
-    Event<GameSnapshot> snapshotEvent;
+    Event<GameSnapshotEvent> snapshotEvent;
     @Inject
     Event<GameLifecycleEvent> lifecycleEvent;
     @Inject
@@ -77,10 +81,10 @@ class GameSnapshotRecorderTest {
     @InjectMock
     GameSnapshotRepository repository;
 
-    private static GameSnapshot snapshotIn(GameHandler.State state) {
-        return new GameSnapshot(GAME_ID, state, SNAPSHOT.hostedAt(), SNAPSHOT.launchedAt(), SNAPSHOT.details(),
-                                SNAPSHOT.players(), SNAPSHOT.launchedArmies(), SNAPSHOT.settings(),
-                                SNAPSHOT.results());
+    private static GameSnapshotEvent snapshotIn(GameHandlerState state) {
+        return new GameSnapshotEvent(
+                new GameSnapshot(GAME_ID, state, SNAPSHOT.hostedAt(), SNAPSHOT.launchedAt(), SNAPSHOT.details(),
+                                 SNAPSHOT.players(), SNAPSHOT.settings(), SNAPSHOT.results()));
     }
 
     private void closed(int gameId) {
@@ -95,7 +99,7 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testSaveWritesSnapshotAsJson() throws JSONException {
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         verify(repository, never()).save(any());
 
         writer.runAll();
@@ -109,9 +113,9 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testLaterSaveReplacesWaitingSave() {
-        snapshotEvent.fire(snapshotIn(GameHandler.State.LOBBY));
+        snapshotEvent.fire(snapshotIn(GameHandlerState.LOBBY));
         instantSource.advance(Duration.ofSeconds(1));
-        snapshotEvent.fire(snapshotIn(GameHandler.State.LIVE));
+        snapshotEvent.fire(snapshotIn(GameHandlerState.LIVE));
 
         writer.runAll();
 
@@ -122,7 +126,7 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testDeleteReplacesWaitingSave() {
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         closed(GAME_ID);
 
         writer.runAll();
@@ -133,13 +137,11 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testFinishedGameIsDeleted() {
-        snapshotEvent.fire(SNAPSHOT);
-        lifecycleEvent.fire(new GameLifecycleEvent.Finished(GAME_ID, SNAPSHOT.details().toGameDetails(),
-                                                            Instant.EPOCH,
+        snapshotEvent.fire(SNAPSHOT_EVENT);
+        lifecycleEvent.fire(new GameLifecycleEvent.Finished(GAME_ID, SNAPSHOT.details().toGameDetails(), Instant.EPOCH,
                                                             new GameFinishStats(
                                                                     new GameOutcomeStats.NonCoop(GameValidity.VALID,
-                                                                                                 Set.of()),
-                                                                    Map.of())));
+                                                                                                 Set.of()), Map.of())));
 
         writer.runAll();
 
@@ -149,12 +151,10 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testLaunchedGameIsNotDeleted() {
-        lifecycleEvent.fire(new GameLifecycleEvent.Launched(GAME_ID, SNAPSHOT.details().toGameDetails(),
-                                                            Instant.EPOCH,
+        lifecycleEvent.fire(new GameLifecycleEvent.Launched(GAME_ID, SNAPSHOT.details().toGameDetails(), Instant.EPOCH,
                                                             new GameLaunchStats("title", new FAFMap.Vault(1, true),
                                                                                 GameValidity.VALID,
-                                                                                GameVictory.DEMORALIZATION,
-                                                                                Set.of())));
+                                                                                GameVictory.DEMORALIZATION, Set.of())));
 
         writer.runAll();
 
@@ -163,9 +163,9 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testSaveAfterWriteWritesAgain() {
-        snapshotEvent.fire(snapshotIn(GameHandler.State.LOBBY));
+        snapshotEvent.fire(snapshotIn(GameHandlerState.LOBBY));
         writer.runAll();
-        snapshotEvent.fire(snapshotIn(GameHandler.State.LIVE));
+        snapshotEvent.fire(snapshotIn(GameHandlerState.LIVE));
         writer.runAll();
 
         savedEntities(2);
@@ -173,7 +173,7 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testGamesAreWrittenSeparately() {
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         closed(GAME_ID + 1);
 
         writer.runAll();
@@ -186,7 +186,7 @@ class GameSnapshotRecorderTest {
     void testFailedWriteIsRetried() {
         doThrow(new IllegalStateException("database down")).doNothing().when(repository).save(any());
 
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         writer.runAll();
 
         savedEntities(2);
@@ -207,13 +207,13 @@ class GameSnapshotRecorderTest {
         AtomicBoolean failed = new AtomicBoolean();
         doAnswer(_ -> {
             if (failed.compareAndSet(false, true)) {
-                snapshotEvent.fire(snapshotIn(GameHandler.State.LIVE));
+                snapshotEvent.fire(snapshotIn(GameHandlerState.LIVE));
                 throw new IllegalStateException("database down");
             }
             return null;
         }).when(repository).save(any());
 
-        snapshotEvent.fire(snapshotIn(GameHandler.State.LOBBY));
+        snapshotEvent.fire(snapshotIn(GameHandlerState.LOBBY));
         writer.runAll();
 
         assertThat(savedEntities(2).getLast().getSnapshot().contains("\"LIVE\""), is(true));
@@ -223,12 +223,12 @@ class GameSnapshotRecorderTest {
     void testWriteIsGivenUpAfterTheLastAttempt() {
         doThrow(new IllegalStateException("database down")).when(repository).save(any());
 
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         writer.runAll();
         savedEntities(3);
 
         // The given up game's next change starts a new task
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         writer.runAll();
         savedEntities(6);
     }
@@ -236,7 +236,7 @@ class GameSnapshotRecorderTest {
     @Test
     void testFailedWriteIsNotRetriedOnceShuttingDown() {
         doThrow(new IllegalStateException("database down")).when(repository).save(any());
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
 
         recorder.flushOnShutdown(new ShutdownEvent());
 
@@ -246,7 +246,7 @@ class GameSnapshotRecorderTest {
     @Test
     void testShutdownWritesWaitingSnapshots() {
         doNothing().when(repository).save(any());
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
 
         recorder.flushOnShutdown(new ShutdownEvent());
 
@@ -259,12 +259,12 @@ class GameSnapshotRecorderTest {
         AtomicBoolean changed = new AtomicBoolean();
         doAnswer(_ -> {
             if (changed.compareAndSet(false, true)) {
-                snapshotEvent.fire(snapshotIn(GameHandler.State.LIVE));
+                snapshotEvent.fire(snapshotIn(GameHandlerState.LIVE));
             }
             return null;
         }).when(repository).save(any());
 
-        snapshotEvent.fire(snapshotIn(GameHandler.State.LOBBY));
+        snapshotEvent.fire(snapshotIn(GameHandlerState.LOBBY));
         writer.runAll();
 
         List<GameSnapshotEntity> saved = savedEntities(2);
@@ -279,7 +279,7 @@ class GameSnapshotRecorderTest {
             closed(GAME_ID);
             return null;
         }).when(repository).save(any());
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
 
         recorder.flushOnShutdown(new ShutdownEvent());
 
@@ -292,7 +292,7 @@ class GameSnapshotRecorderTest {
     void testChangesAfterShutdownAreNotRecorded() {
         recorder.flushOnShutdown(new ShutdownEvent());
 
-        snapshotEvent.fire(SNAPSHOT);
+        snapshotEvent.fire(SNAPSHOT_EVENT);
         closed(GAME_ID);
 
         verify(repository, never()).save(any());
@@ -302,9 +302,9 @@ class GameSnapshotRecorderTest {
     @Test
     void testLoadAll() {
         Instant recordedAt = Instant.parse("2026-12-16T11:00:00Z");
-        when(repository.findAll()).thenReturn(List.of(
-                new GameSnapshotEntity(GAME_ID, GameSnapshotRecorder.FORMAT_VERSION,
-                                       GameSnapshotSerializationTest.JSON, recordedAt)));
+        when(repository.findAll()).thenReturn(
+                List.of(new GameSnapshotEntity(GAME_ID, GameSnapshotRecorder.FORMAT_VERSION,
+                                               GameSnapshotSerializationTest.JSON, recordedAt)));
 
         assertThat(recorder.loadAll(), equalTo(List.of(new GameSnapshotRecorder.Recorded(SNAPSHOT, recordedAt))));
         verify(repository, never()).deleteByGameId(GAME_ID);
@@ -312,9 +312,9 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testLoadAllDiscardsSnapshotInOtherFormat() {
-        when(repository.findAll()).thenReturn(List.of(
-                new GameSnapshotEntity(GAME_ID, GameSnapshotRecorder.FORMAT_VERSION + 1,
-                                       GameSnapshotSerializationTest.JSON, Instant.EPOCH)));
+        when(repository.findAll()).thenReturn(
+                List.of(new GameSnapshotEntity(GAME_ID, GameSnapshotRecorder.FORMAT_VERSION + 1,
+                                               GameSnapshotSerializationTest.JSON, Instant.EPOCH)));
 
         assertThat(recorder.loadAll(), is(empty()));
         verify(repository).deleteByGameId(GAME_ID);
@@ -322,9 +322,9 @@ class GameSnapshotRecorderTest {
 
     @Test
     void testLoadAllDiscardsUnreadableSnapshot() {
-        when(repository.findAll()).thenReturn(List.of(
-                new GameSnapshotEntity(GAME_ID, GameSnapshotRecorder.FORMAT_VERSION, "{\"game_id\": \"x\"}",
-                                       Instant.EPOCH)));
+        when(repository.findAll()).thenReturn(
+                List.of(new GameSnapshotEntity(GAME_ID, GameSnapshotRecorder.FORMAT_VERSION, "{\"game_id\": \"x\"}",
+                                               Instant.EPOCH)));
 
         assertThat(recorder.loadAll(), is(empty()));
         verify(repository).deleteByGameId(GAME_ID);

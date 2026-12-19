@@ -47,12 +47,11 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
                                              "settings": {
                                                "title": "%s",
                                                "map_folder_name": "test_map.v0001",
-                                               "options": {},
-                                               "slots": [],
-                                               "occupants": [],
+                                               "options": [],
+                                               "slot_options": [],
+                                               "registered_players": [{"id": 100, "name": "host"}],
                                                "sim_mods": []
                                              },
-                                             "launched_armies": [],
                                              "results": {"desyncs": 0, "reported_operations": [], "reported_results": [], "reported_stats": []}
                                            }
                                            """.formatted(GAME_ID, TITLE);

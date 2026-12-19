@@ -2,6 +2,7 @@ package com.faforever.server.game;
 
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.RatingRange;
@@ -89,22 +90,22 @@ class GameListingsTest {
                                   .orElse(null);
         }
 
-        private GameInfo createGameInfo(GameDetails details, GameHandler.State state,
+        private GameInfo createGameInfo(GameDetails details, GameHandlerState state,
                                         IntFunction<@Nullable GamePlayer> connectedPlayer) {
             return GameListings.createGameInfo(GAME_ID, details, state, gameSettings, connectedPlayer, HOSTED_AT,
                                                null);
         }
 
         record StatusCase(
-                GameHandler.State state,
+                GameHandlerState state,
                 GameStatus expected
         ) {}
 
-        static final List<StatusCase> STATUSES = List.of(new StatusCase(GameHandler.State.INITIALIZING,
+        static final List<StatusCase> STATUSES = List.of(new StatusCase(GameHandlerState.INITIALIZING,
                                                                         GameStatus.CLOSED),
-                                                         new StatusCase(GameHandler.State.LOBBY, GameStatus.OPEN),
-                                                         new StatusCase(GameHandler.State.LIVE, GameStatus.PLAYING),
-                                                         new StatusCase(GameHandler.State.ENDED, GameStatus.CLOSED));
+                                                         new StatusCase(GameHandlerState.LOBBY, GameStatus.OPEN),
+                                                         new StatusCase(GameHandlerState.LIVE, GameStatus.PLAYING),
+                                                         new StatusCase(GameHandlerState.ENDED, GameStatus.CLOSED));
 
         @ParameterizedTest
         @FieldSource("STATUSES")
@@ -120,7 +121,7 @@ class GameListingsTest {
             when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of(TEAM_1, Set.of(HOST.id())));
 
             GameInfo gameInfo = createGameInfo(gameDetails(new Visibility.Public(Set.of()), null, ENFORCED_RANGE),
-                                               GameHandler.State.LOBBY, connected(HOST));
+                                               GameHandlerState.LOBBY, connected(HOST));
 
             assertEquals(new GameInfo(GAME_ID, TITLE, HOST.name(), GameType.PlayerControlled.CUSTOM, NUM_SLOTS, 1,
                                       GameVisibility.PUBLIC, false, GameStatus.OPEN, FAF_MOD.technicalName(),
@@ -132,7 +133,7 @@ class GameListingsTest {
         @Test
         void testPrivatePasswordedGame() {
             GameInfo gameInfo = createGameInfo(gameDetails(new Visibility.Private(Set.of()), "password",
-                                                           NO_RATING_RANGE), GameHandler.State.LOBBY, connected());
+                                                           NO_RATING_RANGE), GameHandlerState.LOBBY, connected());
 
             assertEquals(GameVisibility.PRIVATE, gameInfo.visibility());
             assertTrue(gameInfo.passwordProtected());
@@ -140,7 +141,7 @@ class GameListingsTest {
 
         @Test
         void testLaunchedAtInEpochSeconds() {
-            GameInfo gameInfo = GameListings.createGameInfo(GAME_ID, publicGame(), GameHandler.State.LIVE,
+            GameInfo gameInfo = GameListings.createGameInfo(GAME_ID, publicGame(), GameHandlerState.LIVE,
                                                             gameSettings, connected(), HOSTED_AT, LAUNCHED_AT);
 
             assertEquals(LAUNCHED_AT.getEpochSecond(), gameInfo.launchedAt());
@@ -148,7 +149,7 @@ class GameListingsTest {
 
         @Test
         void testNotLaunchedHasNoLaunchTime() {
-            GameInfo gameInfo = GameListings.createGameInfo(GAME_ID, publicGame(), GameHandler.State.INITIALIZING,
+            GameInfo gameInfo = GameListings.createGameInfo(GAME_ID, publicGame(), GameHandlerState.INITIALIZING,
                                                             gameSettings, connected(), null, null);
 
             assertNull(gameInfo.hostedAt());
@@ -160,7 +161,7 @@ class GameListingsTest {
             when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of(TEAM_1, Set.of(HOST.id(), PLAYER.id()),
                                                                     TEAM_2, Set.of(OTHER.id())));
 
-            GameInfo gameInfo = createGameInfo(publicGame(), GameHandler.State.LOBBY, connected(HOST, OTHER));
+            GameInfo gameInfo = createGameInfo(publicGame(), GameHandlerState.LOBBY, connected(HOST, OTHER));
 
             assertEquals(Map.of(TEAM_1, Set.of(HOST.name()), TEAM_2, Set.of(OTHER.name())), gameInfo.teamPlayers());
             assertEquals(Set.of(new GameInfo.Team(TEAM_1, Set.of(HOST.id())),
@@ -172,7 +173,7 @@ class GameListingsTest {
         void testTeamWithoutConnectedPlayersIsListedEmpty() {
             when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of(TEAM_1, Set.of(PLAYER.id())));
 
-            GameInfo gameInfo = createGameInfo(publicGame(), GameHandler.State.LOBBY, connected());
+            GameInfo gameInfo = createGameInfo(publicGame(), GameHandlerState.LOBBY, connected());
 
             assertEquals(Map.of(TEAM_1, Set.of()), gameInfo.teamPlayers());
             assertEquals(Set.of(new GameInfo.Team(TEAM_1, Set.of())), gameInfo.teams());
@@ -184,7 +185,7 @@ class GameListingsTest {
             when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of(TEAM_1, Set.of(HOST.id()),
                                                                     OBSERVERS, Set.of(PLAYER.id())));
 
-            GameInfo gameInfo = createGameInfo(publicGame(), GameHandler.State.LOBBY, connected(HOST, PLAYER));
+            GameInfo gameInfo = createGameInfo(publicGame(), GameHandlerState.LOBBY, connected(HOST, PLAYER));
 
             assertTrue(gameInfo.teams().contains(new GameInfo.Team(OBSERVERS, Set.of(PLAYER.id()))));
             assertEquals(1, gameInfo.numPlayers());

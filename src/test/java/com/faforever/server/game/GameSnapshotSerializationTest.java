@@ -1,8 +1,11 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.FeaturedMod;
+import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.game.dto.PlayerConnectionStage;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.stat.GameOperationResult;
 import com.faforever.server.jackson.JacksonCustomizer;
@@ -22,6 +25,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.faforever.server.testutil.DtoCreator.option;
+import static com.faforever.server.testutil.DtoCreator.slotOption;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
 
@@ -30,7 +35,7 @@ import static org.hamcrest.Matchers.equalTo;
 @QuarkusComponentTest({JsonMapperProducer.class, JacksonCustomizer.class})
 class GameSnapshotSerializationTest {
 
-    static final GameSnapshot SNAPSHOT = new GameSnapshot(101, GameHandler.State.LIVE,
+    static final GameSnapshot SNAPSHOT = new GameSnapshot(101, GameHandlerState.LIVE,
                                                           Instant.parse("2026-12-16T10:00:00Z"),
                                                           Instant.parse("2026-12-16T10:05:00Z"),
                                                           new GameSnapshot.Details(true, Set.of(5), "secret",
@@ -39,55 +44,45 @@ class GameSnapshotSerializationTest {
                                                                                    new GamePlayer(1, "host"),
                                                                                    new RatingRange(true, 500, null)),
                                                           List.of(new GameSnapshot.Player(new GamePlayer(1, "host"), 10,
-                                                                                          GameHandler.Stage.JOINED)),
-                                                          List.of(new GameSnapshot.LaunchedArmy(
-                                                                          new GameSnapshot.Holder(1, null), 2, 1, 2,
-                                                                          1, 1, "host"),
-                                                                  new GameSnapshot.LaunchedArmy(
-                                                                          new GameSnapshot.Holder(null, "AI: Rufus"),
-                                                                          3, 2, 3, 2, 2, "AI: Rufus")),
+                                                                                          PlayerConnectionStage.JOINED)),
                                                           new GameSnapshot.Settings("Title", "scmp_007.v0001",
-                                                                                    Map.of("Victory", "DEMORALIZATION",
-                                                                                           "Timeouts", "3"),
-                                                                                    List.of(new GameSnapshot.Slot(1,
-                                                                                                                  new GameSnapshot.Holder(
-                                                                                                                          1,
-                                                                                                                          null)),
-                                                                                            new GameSnapshot.Slot(2,
-                                                                                                                  new GameSnapshot.Holder(
-                                                                                                                          null,
-                                                                                                                          "AI: Rufus")),
-                                                                                            new GameSnapshot.Slot(3,
-                                                                                                                  new GameSnapshot.Holder(
-                                                                                                                          null,
-                                                                                                                          null))),
-                                                                                    List.of(new GameSnapshot.Occupant(
-                                                                                            new GameSnapshot.Holder(1,
-                                                                                                                    null),
-                                                                                            1, 2, 1, 1, 2)),
+                                                                                    List.of(option("Victory",
+                                                                                                   "DEMORALIZATION"),
+                                                                                            option("Timeouts", "3")),
+                                                                                    List.of(slotOption(1, "StartSpot",
+                                                                                                       "1"),
+                                                                                            slotOption("AL",
+                                                                                                       "StartSpot",
+                                                                                                       "2")),
+                                                                                    List.of(new GamePlayer(1, "test")),
                                                                                     List.of(new GameSnapshot.Mod(
                                                                                                     "uid-1", "Mod", true),
                                                                                             new GameSnapshot.Mod(
                                                                                                     "uid-2", null,
                                                                                                     false))),
-                                                          new GameSnapshot.Results(3, List.of(
-                                                                  new GameSnapshot.ReportedOperation(
-                                                                          1, new GameOperationResult(
-                                                                          true, false, LocalTime.of(0, 42, 17)))),
+                                                          new GameSnapshot.Results(3,
+                                                                                   List.of(new GameSnapshot.ReportedOperation(
+                                                                                           1,
+                                                                                           new GameOperationResult(true,
+                                                                                                                   false,
+                                                                                                                   LocalTime.of(
+                                                                                                                           0,
+                                                                                                                           42,
+                                                                                                                           17)))),
                                                                                    List.of(new GameSnapshot.ReportedResult(
                                                                                            1, 1, "VICTORY", 10,
                                                                                            List.of("recall"))),
                                                                                    List.of(new GameSnapshot.ReportedStats(
-                                                                                           "host", 1,
-                                                                                           armyStats("host",
-                                                                                                     JsonStatsPayload.BrainType.Known.HUMAN)))));
+                                                                                           "host", 1, armyStats("host",
+                                                                                                                JsonStatsPayload.BrainType.Known.HUMAN)))));
 
     static JsonStatsPayload.ArmyStats armyStats(String name, JsonStatsPayload.BrainType type) {
         return new JsonStatsPayload.ArmyStats(name, type, Faction.AEON, 915.0,
-                                              new JsonStatsPayload.General(
-                                                      5370, 900, 12, 1000,
-                                                      new JsonStatsPayload.CountMassEnergy(3, 120.5, null), null,
-                                                      null),
+                                              new JsonStatsPayload.General(5370, 900, 12, 1000,
+                                                                           new JsonStatsPayload.CountMassEnergy(3,
+                                                                                                                120.5,
+                                                                                                                null),
+                                                                           null, null),
                                               Map.of("land", new JsonStatsPayload.KillsBuiltLost(3, 4, 5)),
                                               Map.of("uel0001", new JsonStatsPayload.BlueprintStats(1, 1, 0, 0.25)),
                                               new JsonStatsPayload.Resources(
@@ -115,30 +110,25 @@ class GameSnapshotSerializationTest {
                                  "players": [
                                    {"player": {"id": 1, "name": "host"}, "session_id": 10, "stage": "JOINED"}
                                  ],
-                                 "launched_armies": [
-                                   {
-                                     "holder": {"player_id": 1, "ai": null},
-                                     "faction": 2, "color": 1, "team": 2, "army": 1, "slot": 1, "name": "host"
-                                   },
-                                   {
-                                     "holder": {"player_id": null, "ai": "AI: Rufus"},
-                                     "faction": 3, "color": 2, "team": 3, "army": 2, "slot": 2, "name": "AI: Rufus"
-                                   }
-                                 ],
                                  "settings": {
                                    "title": "Title",
                                    "map_folder_name": "scmp_007.v0001",
-                                   "options": {"Victory": "DEMORALIZATION", "Timeouts": "3"},
-                                   "slots": [
-                                     {"slot": 1, "holder": {"player_id": 1, "ai": null}},
-                                     {"slot": 2, "holder": {"player_id": null, "ai": "AI: Rufus"}},
-                                     {"slot": 3, "holder": {"player_id": null, "ai": null}}
-                                   ],
-                                   "occupants": [
+                                   "options": [
+                                     {"key": "Victory", "value": "DEMORALIZATION"},
+                                     {"key": "Timeouts", "value": "3"}
+                                    ],
+                                   "slot_options": [
                                      {
-                                       "holder": {"player_id": 1, "ai": null},
-                                       "slot": 1, "team": 2, "color": 1, "army": 1, "faction": 2
+                                       "slot_holder": {"@type": "Player", "player_id": 1},
+                                       "option": {"key": "StartSpot", "value": "1"}
+                                     },
+                                     {
+                                       "slot_holder": {"@type": "AI", "name": "AL"},
+                                       "option": {"key": "StartSpot", "value": "2"}
                                      }
+                                   ],
+                                   "registered_players":  [
+                                     {"id": 1, "name": "test"}
                                    ],
                                    "sim_mods": [
                                      {"uid": "uid-1", "name": "Mod", "ranked": true},
@@ -206,8 +196,9 @@ class GameSnapshotSerializationTest {
     /// Stats with a brain type the server doesn't know must still restore, or the whole game is lost.
     @Test
     void testUnknownBrainTypeRoundTrips() {
-        GameSnapshot.ReportedStats reportedStats = new GameSnapshot.ReportedStats(
-                "spectator", 1, armyStats("spectator", new JsonStatsPayload.BrainType.Unknown("Spectator")));
+        GameSnapshot.ReportedStats reportedStats = new GameSnapshot.ReportedStats("spectator", 1, armyStats("spectator",
+                                                                                                            new JsonStatsPayload.BrainType.Unknown(
+                                                                                                                    "Spectator")));
 
         String json = jsonMapper.writeValueAsString(reportedStats);
 
@@ -216,8 +207,11 @@ class GameSnapshotSerializationTest {
 
     @Test
     void testOperationTimeRoundTrips() {
-        GameSnapshot.ReportedOperation reportedOperation = new GameSnapshot.ReportedOperation(
-                1, new GameOperationResult(true, true, LocalTime.of(1, 2, 3)));
+        GameSnapshot.ReportedOperation reportedOperation = new GameSnapshot.ReportedOperation(1,
+                                                                                              new GameOperationResult(
+                                                                                                      true, true,
+                                                                                                      LocalTime.of(1, 2,
+                                                                                                                   3)));
 
         String json = jsonMapper.writeValueAsString(reportedOperation);
 

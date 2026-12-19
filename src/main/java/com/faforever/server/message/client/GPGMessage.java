@@ -62,7 +62,11 @@ public sealed interface GPGMessage {
     sealed interface Client extends GPGMessage {
 
         sealed interface GameSetting extends GPGMessage.Client
-                permits AIOption, ClearSlot, GameMods, PlayerOption, GameOption {}
+                permits SlotSetting, ClearSlot, GameMods, GameOption {}
+
+        sealed interface SlotSetting extends GameSetting permits AIOption, PlayerOption {
+            SlotOption option();
+        }
 
     }
 
@@ -70,7 +74,7 @@ public sealed interface GPGMessage {
     record AIOption(
             String aiName,
             SlotOption option
-    ) implements Client.GameSetting {
+    ) implements Client.SlotSetting {
 
         @JsonCreator
         public static AIOption of(Args args) {
@@ -84,7 +88,7 @@ public sealed interface GPGMessage {
     record PlayerOption(
             int playerId,
             SlotOption option
-    ) implements Client.GameSetting {
+    ) implements Client.SlotSetting {
 
         @JsonCreator
         public static PlayerOption of(Args args) {

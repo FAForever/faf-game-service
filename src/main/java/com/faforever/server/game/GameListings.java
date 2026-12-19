@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.RatingRange;
@@ -27,7 +28,7 @@ final class GameListings {
 
     private GameListings() {}
 
-    static GameInfo createGameInfo(int gameId, GameDetails details, GameHandler.State state, GameSettings settings,
+    static GameInfo createGameInfo(int gameId, GameDetails details, GameHandlerState state, GameSettings settings,
                                    IntFunction<@Nullable GamePlayer> connectedPlayer, @Nullable Instant hostedAt,
                                    @Nullable Instant launchedAt) {
         GameStatus gameStatus = switch (state) {

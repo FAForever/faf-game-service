@@ -24,9 +24,19 @@ class GameSnapshotIntegrationTest extends IntegrationTestBase {
     private int hostRecordedLobby(long hostSessionId) throws InterruptedException {
         int gameId = hostLobby(hostSessionId, HOST_ID);
         send(gpg("GameOption", "Slots", SLOTS), hostSessionId, HOST_ID);
-        eventually().until(() -> snapshot(gameId).map(snapshot -> snapshot.path("settings").path("slots").size())
-                                                 .orElse(0), is(SLOTS));
+        eventually().until(() -> snapshot(gameId).map(snapshot -> option(snapshot, "Slots")).orElse(""),
+                           is(Integer.toString(SLOTS)));
         return gameId;
+    }
+
+    /// @return the value of the game option recorded in the snapshot, or an empty string if it isn't recorded
+    private static String option(JsonNode snapshot, String key) {
+        for (JsonNode option : snapshot.path("settings").path("options")) {
+            if (option.path("key").asString("").equals(key)) {
+                return option.path("value").asString("");
+            }
+        }
+        return "";
     }
 
     private Optional<JsonNode> snapshot(int gameId) {
@@ -47,6 +57,10 @@ class GameSnapshotIntegrationTest extends IntegrationTestBase {
         assertThat(host.path("player").path("id").asInt(), is(HOST_ID));
         assertThat(host.path("session_id").asLong(), is(hostSessionId));
         assertThat(host.path("stage").asString(), is("JOINED"));
+        JsonNode registeredPlayers = snapshot.path("settings").path("registered_players");
+        assertThat(registeredPlayers.size(), is(1));
+        assertThat(registeredPlayers.get(0).path("id").asInt(), is(HOST_ID));
+        assertThat(registeredPlayers.get(0).path("name").asString(), is(HOST_NAME));
     }
 
     @Test
@@ -56,10 +70,8 @@ class GameSnapshotIntegrationTest extends IntegrationTestBase {
 
         send(gpg("GameOption", "Timeouts", 3), hostSessionId, HOST_ID);
 
-        eventually().until(() -> snapshot(gameId).map(snapshot -> snapshot.path("settings")
-                                                                          .path("options")
-                                                                          .path("Timeouts")
-                                                                          .asString("")).orElse(""), is("3"));
+        eventually().until(() -> snapshot(gameId).map(snapshot -> option(snapshot, "Timeouts")).orElse(""),
+                           is("3"));
     }
 
     @Test

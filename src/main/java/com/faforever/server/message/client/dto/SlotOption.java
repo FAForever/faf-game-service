@@ -4,7 +4,7 @@ import java.util.Locale;
 
 public sealed interface SlotOption {
 
-    record Slot(int value) implements SlotOption {}
+    record StartSpot(int value) implements SlotOption {}
 
     record Team(int value) implements SlotOption {}
 
@@ -21,7 +21,7 @@ public sealed interface SlotOption {
     static SlotOption of(String key, OptionValue value) {
         return switch (key.toLowerCase(Locale.ROOT)) {
             case "team" -> new Team(value.intValue());
-            case "startspot" -> new Slot(value.intValue());
+            case "startspot" -> new StartSpot(value.intValue());
             case "color", "playercolor" -> new Color(value.intValue());
             case "faction" -> new Faction(value.intValue());
             case "army" -> new Army(value.intValue());

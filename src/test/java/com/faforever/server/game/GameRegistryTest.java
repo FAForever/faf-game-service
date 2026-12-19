@@ -3,7 +3,9 @@ package com.faforever.server.game;
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
+import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
@@ -119,13 +121,13 @@ class GameRegistryTest {
     }
 
     /// Creates a game whose handler reports `state` and `leaderboard` to the gauge.
-    private void createForGauge(GameHandler.State state, Leaderboard leaderboard) {
+    private void createForGauge(GameHandlerState state, Leaderboard leaderboard) {
         GameHandler gameHandler = create();
         when(gameHandler.getState()).thenReturn(state);
         when(gameHandler.getDetails()).thenReturn(gameDetails(leaderboard));
     }
 
-    private double activeGames(GameHandler.State state, Leaderboard leaderboard) {
+    private double activeGames(GameHandlerState state, Leaderboard leaderboard) {
         return meterRegistry.get("faf.games.active")
                             .tags("featuredMod", FAF_MOD.technicalName(), "state", state.name(), "leaderboard",
                                   leaderboard.technicalName())
@@ -158,7 +160,7 @@ class GameRegistryTest {
     private static GameSnapshot snapshot(int gameId) {
         GameSnapshot snapshot = GameSnapshotSerializationTest.SNAPSHOT;
         return new GameSnapshot(gameId, snapshot.state(), snapshot.hostedAt(), snapshot.launchedAt(),
-                                snapshot.details(), snapshot.players(), snapshot.launchedArmies(),
+                                snapshot.details(), snapshot.players(),
                                 snapshot.settings(), snapshot.results());
     }
 
@@ -307,21 +309,21 @@ class GameRegistryTest {
 
     @Test
     void testUpdateGameMultiGaugeGroupsGames() {
-        createForGauge(GameHandler.State.LOBBY, GLOBAL);
-        createForGauge(GameHandler.State.LOBBY, GLOBAL);
-        createForGauge(GameHandler.State.LIVE, GLOBAL);
-        createForGauge(GameHandler.State.LIVE, LADDER);
+        createForGauge(GameHandlerState.LOBBY, GLOBAL);
+        createForGauge(GameHandlerState.LOBBY, GLOBAL);
+        createForGauge(GameHandlerState.LIVE, GLOBAL);
+        createForGauge(GameHandlerState.LIVE, LADDER);
 
         gameRegistry.updateGameMultiGauge();
 
-        assertEquals(2, activeGames(GameHandler.State.LOBBY, GLOBAL));
-        assertEquals(1, activeGames(GameHandler.State.LIVE, GLOBAL));
-        assertEquals(1, activeGames(GameHandler.State.LIVE, LADDER));
+        assertEquals(2, activeGames(GameHandlerState.LOBBY, GLOBAL));
+        assertEquals(1, activeGames(GameHandlerState.LIVE, GLOBAL));
+        assertEquals(1, activeGames(GameHandlerState.LIVE, LADDER));
     }
 
     @Test
     void testUpdateGameMultiGaugeDropsRowsWithoutGames() {
-        createForGauge(GameHandler.State.LOBBY, GLOBAL);
+        createForGauge(GameHandlerState.LOBBY, GLOBAL);
         gameRegistry.updateGameMultiGauge();
 
         close(MAX_GAME_ID + 1);

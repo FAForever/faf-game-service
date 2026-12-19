@@ -752,9 +752,9 @@ class MessageSerializationTest {
             new SlotOptionCase("Team", 2, new SlotOption.Team(2)),
             // observers
             new SlotOptionCase("Team", -1, new SlotOption.Team(-1)),
-            new SlotOptionCase("StartSpot", 4, new SlotOption.Slot(4)),
+            new SlotOptionCase("StartSpot", 4, new SlotOption.StartSpot(4)),
             // observers: -(observer index)
-            new SlotOptionCase("StartSpot", -2, new SlotOption.Slot(-2)),
+            new SlotOptionCase("StartSpot", -2, new SlotOption.StartSpot(-2)),
             new SlotOptionCase("Army", 1, new SlotOption.Army(1)),
             // slot fields are numbers or strings; numeric ones may arrive as text
             new SlotOptionCase("Team", "2", new SlotOption.Team(2)),

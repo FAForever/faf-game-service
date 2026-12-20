@@ -1,8 +1,6 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
-import com.faforever.server.game.dto.Achievement;
-import com.faforever.server.game.dto.PlayerAchievementEvent;
 import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
@@ -10,8 +8,10 @@ import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
+import com.faforever.server.message.service.Achievement;
 import com.faforever.server.message.service.AchievementUpdate;
 import com.faforever.server.message.service.EventUpdate;
+import com.faforever.server.message.service.PlayerAchievementEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import lombok.extern.slf4j.Slf4j;
@@ -333,18 +333,18 @@ class GameAchievementPublisher {
         }
 
         void unlock(Achievement achievement) {
-            achievements.add(new AchievementUpdate.Unlock(playerId, achievement.getId()));
+            achievements.add(new AchievementUpdate.Unlock(playerId, achievement));
         }
 
         void increment(Achievement achievement, int steps) {
             if (steps > 0) {
-                achievements.add(new AchievementUpdate.Increment(playerId, achievement.getId(), steps));
+                achievements.add(new AchievementUpdate.Increment(playerId, achievement, steps));
             }
         }
 
         void setStepsAtLeast(Achievement achievement, int steps) {
             if (steps > 0) {
-                achievements.add(new AchievementUpdate.SetStepsAtLeast(playerId, achievement.getId(), steps));
+                achievements.add(new AchievementUpdate.SetStepsAtLeast(playerId, achievement, steps));
             }
         }
 

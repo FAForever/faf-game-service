@@ -1,5 +1,6 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.message.service;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -33,5 +34,6 @@ public enum PlayerAchievementEvent {
     SERAPHIM_PLAYS("fefcb392-848f-4836-9683-300b283bc308"),
     SERAPHIM_WINS("15b6c19a-6084-4e82-ada9-6c30e282191f");
 
+    @JsonValue
     private final String id;
 }

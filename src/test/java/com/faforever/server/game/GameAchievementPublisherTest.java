@@ -1,12 +1,10 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
-import com.faforever.server.game.dto.Achievement;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.Leaderboard;
-import com.faforever.server.game.dto.PlayerAchievementEvent;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.setting.Visibility;
@@ -18,8 +16,10 @@ import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.message.client.dto.Faction;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
+import com.faforever.server.message.service.Achievement;
 import com.faforever.server.message.service.AchievementUpdate;
 import com.faforever.server.message.service.EventUpdate;
+import com.faforever.server.message.service.PlayerAchievementEvent;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.inject.Inject;
@@ -134,11 +134,11 @@ class GameAchievementPublisherTest {
     }
 
     private static AchievementUpdate increment(int playerId, Achievement achievement, int steps) {
-        return new AchievementUpdate.Increment(playerId, achievement.getId(), steps);
+        return new AchievementUpdate.Increment(playerId, achievement, steps);
     }
 
     private static AchievementUpdate unlock(int playerId, Achievement achievement) {
-        return new AchievementUpdate.Unlock(playerId, achievement.getId());
+        return new AchievementUpdate.Unlock(playerId, achievement);
     }
 
     @Test
@@ -210,15 +210,15 @@ class GameAchievementPublisherTest {
         assertThat(achievements(HOST.id()), hasItems(
                 unlock(HOST.id(), Achievement.RAINMAKER),
                 increment(HOST.id(), Achievement.FATTER_IS_BETTER, 2),
-                new AchievementUpdate.SetStepsAtLeast(HOST.id(), Achievement.WHAT_A_SWARM.getId(), 10),
+                new AchievementUpdate.SetStepsAtLeast(HOST.id(), Achievement.WHAT_A_SWARM, 10),
                 increment(HOST.id(), Achievement.THE_TRANSPORTER, 2),
-                new AchievementUpdate.SetStepsAtLeast(HOST.id(), Achievement.WHO_NEEDS_SUPPORT.getId(), 3),
+                new AchievementUpdate.SetStepsAtLeast(HOST.id(), Achievement.WHO_NEEDS_SUPPORT, 3),
                 unlock(HOST.id(), Achievement.THAT_WAS_CLOSE)));
         // The loser builds the same, but only survivors unlock these
         List<AchievementUpdate> loserAchievements = achievements(PLAYER.id());
         assertThat(loserAchievements, hasItems(increment(PLAYER.id(), Achievement.FATTER_IS_BETTER, 2),
                                                new AchievementUpdate.SetStepsAtLeast(PLAYER.id(),
-                                                                                     Achievement.WHAT_A_SWARM.getId(),
+                                                                                     Achievement.WHAT_A_SWARM,
                                                                                      10)));
         assertThat(loserAchievements, not(hasItem(unlock(PLAYER.id(), Achievement.RAINMAKER))));
         assertThat(loserAchievements, not(hasItem(unlock(PLAYER.id(), Achievement.THAT_WAS_CLOSE))));

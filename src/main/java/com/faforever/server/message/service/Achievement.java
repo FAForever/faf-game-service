@@ -1,5 +1,6 @@
-package com.faforever.server.game.dto;
+package com.faforever.server.message.service;
 
+import com.fasterxml.jackson.annotation.JsonValue;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -64,5 +65,6 @@ public enum Achievement {
     DR_EVIL("a6b7dfa1-1ebc-4c6d-9305-4a9d623e1b4f"),
     DONT_MESS_WITH_ME("2103e0de-1c87-4fba-bc1b-0bba66669607");
 
+    @JsonValue
     private final String id;
 }

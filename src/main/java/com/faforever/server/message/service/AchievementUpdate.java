@@ -19,27 +19,27 @@ public sealed interface AchievementUpdate {
 
     int playerId();
 
-    String achievementId();
+    Achievement achievementId();
 
     record Reveal(
             int playerId,
-            String achievementId
+            Achievement achievementId
     ) implements AchievementUpdate {}
 
     record Unlock(
             int playerId,
-            String achievementId
+            Achievement achievementId
     ) implements AchievementUpdate {}
 
     record Increment(
             int playerId,
-            String achievementId,
+            Achievement achievementId,
             int steps
     ) implements AchievementUpdate {}
 
     record SetStepsAtLeast(
             int playerId,
-            String achievementId,
+            Achievement achievementId,
             int steps
     ) implements AchievementUpdate {}
 }

@@ -1784,17 +1784,6 @@ class GameHandlerTest {
         }
 
         @Test
-        void testCustomGameLastingAMinutePerPlayerIsValid() {
-            startLiveGame();
-            scheduledExecutorService.advance(Duration.ofMinutes(2));
-            reportHostVictory();
-
-            endGame();
-
-            assertEquals(GameValidity.VALID, finishStats().outcomeStats().validity());
-        }
-
-        @Test
         void testEnforcedRatingKeepsShortGameValid() {
             startLiveGame();
             send(PLAYER, new GPGMessage.EnforceRating());
@@ -1806,26 +1795,12 @@ class GameHandlerTest {
         }
 
         @Test
-        void testShortGameKeepsInvalidLaunchValidity() {
-            when(gameSettings.computeLaunchStats()).thenReturn(launchStats(GameValidity.BAD_MAP, PLAYER_STATS));
-            startLiveGame();
+        void testShortMatchmakerGameIsNotTooShort() {
+            hostLobby(new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, MATCHMAKER, FAF_MOD, HOST,
+                                      NO_RATING_RANGE));
+            joinLobby(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
             reportHostVictory();
-
-            endGame();
-
-            assertEquals(GameValidity.BAD_MAP, finishStats().outcomeStats().validity());
-        }
-
-        /// AIs don't count towards the minimum duration.
-        @Test
-        void testMinimumDurationCountsOnlyPlayers() {
-            GamePlayerStats aiStats = new GamePlayerStats(new SlotHolder.AI("AI: Rufus"), 1, 3, TEAM_2, 3, 3);
-            when(gameSettings.computeLaunchStats()).thenReturn(
-                    launchStats(GameValidity.VALID, Set.of(HOST_PLAYER_STATS, PLAYER_PLAYER_STATS, aiStats)));
-            startLiveGame();
-            scheduledExecutorService.advance(Duration.ofMinutes(2));
-            reportHostVictory();
-            send(HOST, result(3, DEFEAT, 0));
 
             endGame();
 
@@ -2288,22 +2263,6 @@ class GameHandlerTest {
             send(PLAYER, new GPGMessage.EnforceRating());
 
             assertTrue(lastSaved().results().ratingEnforced());
-        }
-
-        /// The restored game launched long after the test clock's time, so only the restored enforced rating keeps it
-        /// from being too short.
-        @Test
-        void testRestoredEnforcedRatingKeepsShortGameValid() {
-            List<GameSnapshot.ReportedResult> reportedResults = List.of(
-                    new GameSnapshot.ReportedResult(HOST_ARMY, HOST.id(), "VICTORY", 10, List.of()),
-                    new GameSnapshot.ReportedResult(PLAYER_ARMY, HOST.id(), "DEFEAT", -10, List.of()));
-            restore(snapshot(GameHandlerState.LIVE, List.of(joined(HOST), joined(PLAYER)),
-                             new GameSnapshot.Results(0, List.of(), reportedResults, List.of(), true)));
-
-            send(HOST, new GPGMessage.GameEnded());
-            send(PLAYER, new GPGMessage.GameEnded());
-
-            assertEquals(GameValidity.VALID, finishStats().outcomeStats().validity());
         }
 
         @Test

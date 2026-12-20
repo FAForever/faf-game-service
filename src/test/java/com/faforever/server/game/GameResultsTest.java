@@ -473,6 +473,15 @@ class GameResultsTest {
     }
 
     @Test
+    void enforcedRatingIsInSnapshot() {
+        assertThat(gameResults.snapshot().ratingEnforced(), is(false));
+
+        gameResults.enforceRating();
+
+        assertThat(gameResults.snapshot().ratingEnforced(), is(true));
+    }
+
+    @Test
     void enforcedRatingIsRestored() {
         reportAgreedVictory();
         gameResults.enforceRating();

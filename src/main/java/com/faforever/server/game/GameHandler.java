@@ -724,7 +724,6 @@ class GameHandler {
         STARTED, ALREADY_IN_GAME, REJECTED
     }
 
-    /// Only read and changed with the game lock held.
     private static final class PlayerConnection {
         private final GamePlayer player;
         private final Future<?> timeoutFuture;

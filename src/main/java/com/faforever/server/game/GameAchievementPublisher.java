@@ -96,8 +96,8 @@ class GameAchievementPublisher {
                                                                                        .toList();
 
         GamePlayerStats highestScorer = humans.stream()
-                                              .filter(entry -> entry.getValue().general().score() != null)
-                                              .filter(entry -> entry.getValue().general().score() > 0)
+                                              .filter(entry -> entry.getValue().general().score() != null &&
+                                                               entry.getValue().general().score() > 0)
                                               .max(Comparator.<Map.Entry<GamePlayerStats, JsonStatsPayload.ArmyStats>, @Nullable Integer>comparing(
                                                                      entry -> entry.getValue().general().score(),
                                                                      Comparator.nullsFirst(Comparator.naturalOrder()))

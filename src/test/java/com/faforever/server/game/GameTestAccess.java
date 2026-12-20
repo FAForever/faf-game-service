@@ -39,7 +39,7 @@ public class GameTestAccess {
     /// must have been recorded already.
     public void restartGame(int gameId) {
         // Removes and destroys the handler without closing the game, so its snapshot is kept
-        gameRegistry.onGameClosed(new GameLifecycleEvent.Cancelled(gameId));
+        gameRegistry.onGameClosed(new GameLifecycleEvent.Cancelled(gameId, Set.of()));
         playerGameStates.getStates().forEach((playerId, state) -> {
             if (state instanceof PlayerGameState.Playing(int playingGameId) && playingGameId == gameId) {
                 playerGameStates.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));

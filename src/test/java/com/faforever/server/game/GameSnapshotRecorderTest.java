@@ -88,7 +88,7 @@ class GameSnapshotRecorderTest {
     }
 
     private void closed(int gameId) {
-        lifecycleEvent.fire(new GameLifecycleEvent.Cancelled(gameId));
+        lifecycleEvent.fire(new GameLifecycleEvent.Cancelled(gameId, Set.of()));
     }
 
     private List<GameSnapshotEntity> savedEntities(int times) {

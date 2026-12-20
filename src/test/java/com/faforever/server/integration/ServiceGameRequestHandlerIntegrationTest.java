@@ -5,6 +5,7 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
+import static com.faforever.server.integration.ClientMessageCase.gpg;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 
@@ -102,6 +103,27 @@ class ServiceGameRequestHandlerIntegrationTest extends IntegrationTestBase {
         JsonNode response = nextReply("launch-1");
         assertThat(response.path("state").path("@type").asString(), is("rejected"));
         assertThat(games.isFree(JOINER_ID), is(true));
+    }
+
+    @Test
+    void playerClosingTheirGameBeforeLaunchCancelsTheServiceGame() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        requestLock("lock-1", HOST_ID, "acquire");
+        requestLock("lock-2", JOINER_ID, "acquire");
+        rabbit.publishToLobby("game.launch.request", launchRequest("launch-1", hostSessionId, joinerSessionId),
+                              RabbitMQTestClient.LOBBY_QUEUE);
+        int gameId = nextReply("launch-1").path("state").path("game_id").asInt();
+        nextOutbound(forSession(hostSessionId), "game_launch");
+        nextOutbound(forSession(joinerSessionId), "game_launch");
+
+        send(gpg("GameState", "Ended"), joinerSessionId, JOINER_ID);
+
+        JsonNode failure = nextLobbyMessage("game.launch.failure", forGame(gameId));
+        assertThat(failure.path("failed_player_ids").size(), is(1));
+        assertThat(failure.path("failed_player_ids").get(0).asInt(), is(JOINER_ID));
+        assertThat(games.gameExists(gameId), is(false));
+        assertThat(games.isFree(HOST_ID), is(true));
     }
 
     private JsonNode requestLock(String requestId, int playerId, String action) throws InterruptedException {

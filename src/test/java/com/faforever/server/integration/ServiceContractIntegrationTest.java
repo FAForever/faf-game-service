@@ -152,7 +152,7 @@ class ServiceContractIntegrationTest extends IntegrationTestBase {
         send(gpg("GameState", "Ended"), sessionId, HOST_ID);
 
         JSONAssert.assertEquals("""
-                                {"@type": "failure", "game_id": %d}
+                                {"@type": "failure", "game_id": %d, "failed_player_ids": []}
                                 """.formatted(gameId), lobbyBody("game.launch.failure", gameId),
                                 JSONCompareMode.NON_EXTENSIBLE);
     }

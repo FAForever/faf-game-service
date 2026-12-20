@@ -21,6 +21,7 @@ import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 
 import java.time.Instant;
+import java.util.Set;
 
 @ApplicationScoped
 @Slf4j
@@ -52,8 +53,8 @@ class GameStatsPublisher {
                     gameStatsPublisherRepository.saveLaunchStats(gameId, launchedAt, launchStats, details);
                     gameLaunchCreateEmitter.send(new GameLaunchResult.Success(gameId));
                 }
-                case GameLifecycleEvent.Cancelled(int gameId) ->
-                        gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId));
+                case GameLifecycleEvent.Cancelled(int gameId, Set<Integer> failedPlayerIds) ->
+                        gameLaunchFailEmitter.send(new GameLaunchResult.Failure(gameId, failedPlayerIds));
                 case GameLifecycleEvent.Finished(
                         int gameId, GameDetails details, Instant endedAt, GameFinishStats finishStats
                 ) -> {

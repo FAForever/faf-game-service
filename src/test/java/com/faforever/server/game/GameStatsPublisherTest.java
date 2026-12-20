@@ -107,9 +107,9 @@ class GameStatsPublisherTest {
 
     @Test
     void testGameCancelledAnnouncesLaunchFailure() {
-        gameStatsPublisher.gameLifecycleEvent(new GameLifecycleEvent.Cancelled(GAME_ID));
+        gameStatsPublisher.gameLifecycleEvent(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(HOST.id())));
 
-        verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID));
+        verify(gameLaunchFailEmitter).send(new GameLaunchResult.Failure(GAME_ID, Set.of(HOST.id())));
         verifyNoInteractions(gameStatsPublisherRepository, gameLaunchCreateEmitter, gameResultsCreateEmitter);
     }
 

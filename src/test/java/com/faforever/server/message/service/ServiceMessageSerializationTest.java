@@ -208,6 +208,54 @@ class ServiceMessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
+    // ---- AchievementUpdate and EventUpdate (outbound, read by the FAF API in camelCase) ----
+
+    @Test
+    void serializeAchievementIncrement() throws JSONException {
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Increment(42, "achievement-id", 3));
+
+        JSONAssert.assertEquals("""
+                                {"playerId": 42, "achievementId": "achievement-id", "operation": "INCREMENT", "steps": 3}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void serializeAchievementSetStepsAtLeast() throws JSONException {
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.SetStepsAtLeast(42, "achievement-id", 3));
+
+        JSONAssert.assertEquals("""
+                                {"playerId": 42, "achievementId": "achievement-id", "operation": "SET_STEPS_AT_LEAST",
+                                 "steps": 3}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void serializeAchievementUnlock() throws JSONException {
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Unlock(42, "achievement-id"));
+
+        JSONAssert.assertEquals("""
+                                {"playerId": 42, "achievementId": "achievement-id", "operation": "UNLOCK"}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void serializeAchievementReveal() throws JSONException {
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Reveal(42, "achievement-id"));
+
+        JSONAssert.assertEquals("""
+                                {"playerId": 42, "achievementId": "achievement-id", "operation": "REVEAL"}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void serializeEventUpdate() throws JSONException {
+        String json = jsonMapper.writeValueAsString(new EventUpdate(42, "event-id", 5));
+
+        JSONAssert.assertEquals("""
+                                {"playerId": 42, "eventId": "event-id", "count": 5}
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
     // ---- PlayerSessionState (inbound) ----
 
     @Test

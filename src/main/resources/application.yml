@@ -80,6 +80,8 @@ reference:
       game-launch-success: game.launch.success
       game-launch-failure: game.launch.failure
       game-results-create: success.gameResults.create
+      achievement-update: request.achievement.update
+      event-update: request.event.update
 
 smallrye:
   messaging:
@@ -116,6 +118,18 @@ mp:
           name: ${reference.faf.lobby-exchange}
           durable: true
         default-routing-key: ${reference.faf.routing-key.game-results-create}
+      achievement-update:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.achievement-update}
+      event-update:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        default-routing-key: ${reference.faf.routing-key.event-update}
       game-launch-create:
         connector: smallrye-rabbitmq
         exchange:

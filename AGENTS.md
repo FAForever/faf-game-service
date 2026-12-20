@@ -55,7 +55,9 @@ All code is in `src/main/java/com/faforever/server/`:
       GPGNet messages to the player's game, and `ServiceGameRequestHandler` handles player lock and game launch requests
       from other services.
     - `GameStatsPublisher` writes launched and finished games to the database and announces them to other services;
-      `GameMetrics` records game metrics.
+      `GameMetrics` records game metrics. `GameAchievementPublisher` turns a finished game's reported army stats
+      (`JsonStatsPayload`) into achievement and event updates for the FAF API (ported from the Python server's
+      `GameStatsService`; ids in `dto/Achievement` and `dto/PlayerAchievementEvent`), for valid games only.
     - `GameSnapshotRecorder` writes each open game's latest `GameSnapshot` to the game snapshot database on a virtual
       thread per task (`@GameSnapshotExecutor`). Each game has at most one task, which drains the game's changes, so its
       writes stay in order; never hand a game's next write to another task. A failed write is retried with doubling
@@ -78,7 +80,9 @@ All code is in `src/main/java/com/faforever/server/`:
   (inbound) and `Server` (outbound) subtypes.
 - `message/service/`: messages exchanged with other services (`InboundGameMessage`/`OutboundGameMessage`,
   `InboundGPGMessage`/`OutboundGPGMessage` with `OutboundTarget`, `PlayerSessionState`, `PlayerLockRequest`/`Response`,
-  `ServiceGameRequest`/`Response`, `GameLaunchResult`, `GameResultsCreate`, `LobbySchemaDetails`).
+  `ServiceGameRequest`/`Response`, `GameLaunchResult`, `GameResultsCreate`, `AchievementUpdate`/`EventUpdate`
+  (camelCase,
+  as the API reads them), `LobbySchemaDetails`).
   `ServiceGameRequest` and `PlayerLockRequest` document the lock contract with the requesting service.
 - `message/utility/`: `LobbySchemaRegistrar` (generates and publishes the command JSON schemas) and `JsonConverter`.
 - `jackson/`: `JacksonCustomizer` (snake_case naming) and the GPGNet deserializers (`GPGMessageDeserializer` checks the

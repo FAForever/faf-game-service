@@ -19,6 +19,7 @@ import jakarta.data.restrict.Restrict;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
+import java.time.Duration;
 import java.time.LocalTime;
 
 import static com.faforever.server.integration.ClientMessageCase.gpg;
@@ -172,9 +173,6 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
                 _ModStatsEntity.timesPlayed.equalTo(1))));
     }
 
-    /// Hosts a coop game for the host and the joiner, launches it, has the host report the operation and ends it.
-    ///
-    /// @return the game id
     private int playCoopGame(boolean primary, boolean secondary) throws InterruptedException {
         long hostSessionId = connect(HOST_ID);
         int gameId = hostLobby(hostSessionId, HOST_ID, "coop");
@@ -187,7 +185,10 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
         send(gpg("OperationComplete", primary ? 1 : 0, secondary ? 1 : 0, "00:42:17"), hostSessionId, HOST_ID);
         send(gpg("GameState", "Ended"), hostSessionId, HOST_ID);
         send(gpg("GameState", "Ended"), joinerSessionId, JOINER_ID);
-        nextLobbyMessage("success.gameResults.create", forGame(gameId));
+        // Coop games aren't rated, so no results are announced; the end time is saved together with the leaderboard
+        eventually().until(() -> testDatabase.exists(GameEntity.class, Restrict.all(
+                _GameEntity.id.equalTo(gameId),
+                _GameEntity.endDateTime.notNull())));
         return gameId;
     }
 
@@ -206,6 +207,17 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
                 _CoopLeaderboardEntity.numPlayers.equalTo(2),
                 _CoopLeaderboardEntity.secondary.equalTo(true),
                 _CoopLeaderboardEntity.completionTime.equalTo(LocalTime.of(0, 42, 17)))), is(true));
+    }
+
+    /// Coop games aren't rated, so other services aren't asked to process their results.
+    @Test
+    void finishedCoopGameAnnouncesNoResults() throws InterruptedException {
+        int gameId = playCoopGame(true, true);
+
+        // The results would be sent right after the end time was saved, so a second is plenty
+        rabbit.lobbyMessages().assertNoMessage(received -> received.routingKey().equals("success.gameResults.create")
+                                                           && forGame(gameId).test(json(received)),
+                                               Duration.ofSeconds(1));
     }
 
     @Test

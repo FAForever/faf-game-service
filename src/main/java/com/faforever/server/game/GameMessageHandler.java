@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
+import com.faforever.server.domain.GameJoinLogEntity;
 import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
@@ -66,7 +67,7 @@ public class GameMessageHandler {
             case GameMessage.HostGameRequest hostGameRequest -> hostGame(sessionId, playerId, hostGameRequest);
             case GameMessage.JoinGameRequest joinGameRequest -> joinGame(sessionId, playerId, joinGameRequest);
             case GameMessage.RestoreGameSessionRequest restoreGameSessionRequest ->
-                    restoreConnectionToGame(sessionId, playerId, restoreGameSessionRequest.gameId());
+                    restoreConnectionToGame(sessionId, playerId, restoreGameSessionRequest);
         };
     }
 
@@ -157,6 +158,8 @@ public class GameMessageHandler {
     private boolean joinGame(long sessionId, int playerId, GameMessage.JoinGameRequest joinMessage) {
         String requestId = joinMessage.requestId();
         int gameId = joinMessage.gameId();
+        logJoinAttempt(playerId, gameId);
+
         GamePlayer player = gameObjectRepository.loadPlayer(playerId);
         if (player == null) {
             LOG.warn("Unknown joining player id {}", playerId);
@@ -190,30 +193,48 @@ public class GameMessageHandler {
         return true;
     }
 
+    private void logJoinAttempt(int playerId, int gameId) {
+        try {
+            gameMessageHandlerRepository.insertJoinLog(new GameJoinLogEntity(playerId, gameId));
+        } catch (RuntimeException e) {
+            LOG.warn("Unable to log join of game {}", gameId, e);
+        }
+    }
+
     private boolean joinFailed(long sessionId, String requestId, String reason, int gameId) {
         outboundEmitter.send(
                 OutboundGameMessage.forSession(sessionId, new GameMessage.GameJoinFailed(requestId, reason, gameId)));
         return false;
     }
 
-    boolean restoreConnectionToGame(long sessionId, int playerId, int gameId) {
+    private boolean restoreConnectionToGame(long sessionId, int playerId,
+                                            GameMessage.RestoreGameSessionRequest restoreMessage) {
+        String requestId = restoreMessage.requestId();
+        int gameId = restoreMessage.gameId();
         GameHandler gameHandler = gameRegistry.get(gameId);
         if (gameHandler == null) {
             LOG.warn("Trying to restore connection to game that no longer exists");
-            return false;
+            return restoreFailed(sessionId, requestId, "game_not_found", gameId);
         }
 
         if (!playerGameStatesRegistry.tryRestore(playerId, gameId)) {
             LOG.warn("Trying to reconnect player to game while they are not in the proper state: game id {}", gameId);
-            return false;
+            return restoreFailed(sessionId, requestId, "player_not_ready", gameId);
         }
 
         if (!gameHandler.updatePlayerSession(playerId, sessionId)) {
             LOG.warn("Trying to reconnect player to game they are not a part of: game id {}", gameId);
             playerGameStatesRegistry.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));
-            return false;
+            return restoreFailed(sessionId, requestId, "not_in_game", gameId);
         }
 
         return true;
+    }
+
+    private boolean restoreFailed(long sessionId, String requestId, String reason, int gameId) {
+        outboundEmitter.send(OutboundGameMessage.forSession(sessionId,
+                                                            new GameMessage.GameRestoreFailed(requestId, reason,
+                                                                                              gameId)));
+        return false;
     }
 }

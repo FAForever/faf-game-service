@@ -52,7 +52,13 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
                                                "registered_players": [{"id": 100, "name": "host"}],
                                                "sim_mods": []
                                              },
-                                             "results": {"desyncs": 0, "reported_operations": [], "reported_results": [], "reported_stats": []}
+                                             "results": {
+                                               "desyncs": 0,
+                                               "reported_operations": [],
+                                               "reported_results": [],
+                                               "reported_stats": [],
+                                               "rating_enforced": false
+                                             }
                                            }
                                            """.formatted(GAME_ID, TITLE);
 

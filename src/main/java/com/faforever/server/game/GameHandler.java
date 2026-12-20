@@ -17,6 +17,7 @@ import com.faforever.server.game.event.GameEvent;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.game.event.GameSnapshotEvent;
+import com.faforever.server.game.event.GameTeamkillEvent;
 import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.message.client.GPGMessage;
@@ -47,6 +48,7 @@ import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -88,6 +90,7 @@ class GameHandler {
     private final int maxUnrecognizedSessionMessages;
 
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
+    private final Set<GameTeamkillEvent> recordedTeamkills = new HashSet<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
 
@@ -282,15 +285,20 @@ class GameHandler {
                 }
                 case LIVE -> {
                     LOG.info("Game finished normally");
+                    Instant endedAt = instantSource.instant();
                     GameLaunchStats launchStats = gameSettings.computeLaunchStats();
                     Set<GamePlayerStats> gamePlayerStats = launchStats.playerStats();
                     GameValidity launchValidity = launchStats.validity();
+                    // Only custom games can be too short
+                    Duration duration = details.gameType() == GameType.PlayerControlled.CUSTOM && launchedAt != null ?
+                                        Duration.between(launchedAt, endedAt) :
+                                        null;
                     GameOutcomeStats outcomeStats = details.gameType() == GameType.PlayerControlled.COOP ?
                                                     gameResults.computeOutcomeStatsCoop(launchValidity,
                                                                                         gameSettings.getMapFolderName(),
                                                                                         gamePlayerStats.size()) :
                                                     gameResults.computeOutcomeStatsNonCoop(launchValidity,
-                                                                                           gamePlayerStats);
+                                                                                           gamePlayerStats, duration);
                     Map<Integer, GamePlayer> registeredPlayerMap = gameSettings.getRegisteredPlayerMap();
                     Map<GamePlayerStats, String> gamePlayerStatsArmyNameMap = new HashMap<>();
                     gamePlayerStats.forEach(gamePlayerStat -> {
@@ -306,7 +314,7 @@ class GameHandler {
                     });
                     Map<GamePlayerStats, JsonStatsPayload.ArmyStats> gamePlayerStatsArmyStatsMap = gameResults.computeArmyStats(
                             gamePlayerStatsArmyNameMap);
-                    gameEvent.fire(new GameLifecycleEvent.Finished(gameId, details, instantSource.instant(),
+                    gameEvent.fire(new GameLifecycleEvent.Finished(gameId, details, endedAt,
                                                                    new GameFinishStats(outcomeStats,
                                                                                        gamePlayerStatsArmyStatsMap)));
                 }
@@ -348,7 +356,10 @@ class GameHandler {
             case GPGMessage.Client.GameSetting gameSetting when isHost -> handleGameSetting(gameSetting);
             case GPGMessage.Client.GameSetting gameSetting ->
                     LOG.warn("Game setup message received from non host {}", gameSetting);
-            case GPGMessage.EnforceRating _ -> {}
+            case GPGMessage.EnforceRating _ -> {
+                gameResults.enforceRating();
+                recordSnapshot();
+            }
             case GPGMessage.Bottleneck bottleneck -> LOG.debug("Bottleneck detected: {}", bottleneck);
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
             case GPGMessage.Desync _ -> {
@@ -376,7 +387,7 @@ class GameHandler {
                 recordSnapshot();
             }
             case GPGMessage.Rehost _ -> LOG.info("Game rehost requested");
-            case GPGMessage.TeamkillHappened teamkillHappened -> LOG.info("Teamkill happened: {}", teamkillHappened);
+            case GPGMessage.TeamkillHappened teamkillHappened -> handleTeamkill(teamkillHappened);
             case GPGMessage.TeamkillReport teamkillReport -> LOG.info("Teamkill reported: {}", teamkillReport);
             case GPGMessage.Chat _ -> {}
             case GPGMessage.Beat _ -> {}
@@ -419,7 +430,6 @@ class GameHandler {
         }
     }
 
-    /// Only the host's game launching launches the game; the other players' games follow it.
     private void onPlayerLaunching(PlayerConnection playerConnection) {
         if (!isHost(playerConnection)) {
             LOG.debug("Non host launching");
@@ -439,6 +449,29 @@ class GameHandler {
         checkAllGone();
 
         gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, gameSettings.computeLaunchStats()));
+    }
+
+    /// Every player's game runs the sim and reports the same teamkill, so each is recorded once. Only teamkills between
+    /// players of the game are recorded: AIs have the id 0, and the ids are not trusted beyond that.
+    private void handleTeamkill(GPGMessage.TeamkillHappened teamkill) {
+        LOG.debug("Teamkill happened: {}", teamkill);
+        if (state != GameHandlerState.LIVE) {
+            LOG.warn("Teamkill reported while game is not live: {}", teamkill);
+            return;
+        }
+
+        int teamkillerId = teamkill.killerId();
+        int victimId = teamkill.victimId();
+        Map<Integer, GamePlayer> registeredPlayerMap = gameSettings.getRegisteredPlayerMap();
+        if (!registeredPlayerMap.containsKey(teamkillerId) || !registeredPlayerMap.containsKey(victimId)) {
+            LOG.debug("Ignoring teamkill not between players of the game: {}", teamkill);
+            return;
+        }
+
+        GameTeamkillEvent teamkillEvent = new GameTeamkillEvent(gameId, teamkillerId, victimId, teamkill.time());
+        if (recordedTeamkills.add(teamkillEvent)) {
+            gameEvent.fire(teamkillEvent);
+        }
     }
 
     private void forwardIceMessage(int receiverId, String iceMessage, int playerId) {
@@ -591,7 +624,6 @@ class GameHandler {
         }
     }
 
-    /// The players the game cannot go on without: the host until the game launches, or every player once it has.
     private List<PlayerConnection> requiredConnections() {
         if (state == GameHandlerState.INITIALIZING || state == GameHandlerState.LOBBY) {
             return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
@@ -692,11 +724,9 @@ class GameHandler {
         STARTED, ALREADY_IN_GAME, REJECTED
     }
 
-    /// Only read and changed with the game lock held.
     private static final class PlayerConnection {
         private final GamePlayer player;
         private final Future<?> timeoutFuture;
-        /// GPG messages from sessions other than [#sessionId], in the order they were received.
         private final List<InboundGPGMessage<GPGMessage.Client>> unrecognizedSessionMessages = new ArrayList<>();
 
         private long sessionId;

@@ -1,7 +1,10 @@
 package com.faforever.server.integration;
 
+import com.faforever.server.domain.GameJoinLogEntity;
+import com.faforever.server.domain._GameJoinLogEntity;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.data.restrict.Restrict;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -70,6 +73,9 @@ class GameMessageHandlerIntegrationTest extends IntegrationTestBase {
         JsonNode launch = nextOutbound(forSession(joinerSessionId), "game_launch");
         assertThat(launch.path("uid").asInt(), is(gameId));
         assertThat(games.isPlaying(JOINER_ID, gameId), is(true));
+        assertThat(testDatabase.exists(GameJoinLogEntity.class, Restrict.all(
+                _GameJoinLogEntity.playerId.equalTo(JOINER_ID),
+                _GameJoinLogEntity.gameId.equalTo(gameId))), is(true));
 
         send(gpg("GameState", "Lobby"), joinerSessionId, JOINER_ID);
 
@@ -134,6 +140,9 @@ class GameMessageHandlerIntegrationTest extends IntegrationTestBase {
 
         JsonNode failure = nextOutbound(forSession(joinerSessionId), "game_join_failed");
         assertThat(failure.path("reason").asString(), is("host_left_game"));
+        assertThat(testDatabase.exists(GameJoinLogEntity.class, Restrict.all(
+                _GameJoinLogEntity.playerId.equalTo(JOINER_ID),
+                _GameJoinLogEntity.gameId.equalTo(Integer.MAX_VALUE))), is(true));
     }
 
     @Test
@@ -152,5 +161,32 @@ class GameMessageHandlerIntegrationTest extends IntegrationTestBase {
         join(joinerSessionId, JOINER_ID, gameId);
         JsonNode connectToPeer = nextOutbound(forSession(newSessionId), "ConnectToPeer");
         assertThat(connectToPeer.path("args").get(1).asInt(), is(JOINER_ID));
+    }
+
+    @Test
+    void restoreUnknownGameFails() throws InterruptedException {
+        long sessionId = connect(HOST_ID);
+
+        send(restoreGameSession("restore-1", Integer.MAX_VALUE), sessionId, HOST_ID);
+
+        JsonNode failure = nextOutbound(forSession(sessionId), "game_restore_failed");
+        assertThat(failure.path("request_id").asString(), is("restore-1"));
+        assertThat(failure.path("reason").asString(), is("game_not_found"));
+        assertThat(failure.path("uid").asInt(), is(Integer.MAX_VALUE));
+        assertThat(games.isFree(HOST_ID), is(true));
+    }
+
+    @Test
+    void restoreGameThePlayerIsNotPartOfFails() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+
+        send(restoreGameSession("restore-1", gameId), joinerSessionId, JOINER_ID);
+
+        JsonNode failure = nextOutbound(forSession(joinerSessionId), "game_restore_failed");
+        assertThat(failure.path("reason").asString(), is("not_in_game"));
+        assertThat(failure.path("uid").asInt(), is(gameId));
+        assertThat(games.isFree(JOINER_ID), is(true));
     }
 }

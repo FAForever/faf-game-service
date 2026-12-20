@@ -11,7 +11,8 @@ import lombok.NoArgsConstructor;
 @Getter
 @PersistenceUnit(DataStores.FAF_LOBBY)
 @Entity
-@Table(name = "mod")
+// Quoted because MOD is a reserved word in MariaDB
+@Table(name = "`mod`")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
 public class ModEntity extends AbstractEntity {

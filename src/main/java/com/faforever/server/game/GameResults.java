@@ -2,6 +2,7 @@ package com.faforever.server.game;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.GameSnapshot;
+import com.faforever.server.game.dto.setting.SlotHolder;
 import com.faforever.server.game.dto.stat.GameOperationResult;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
@@ -13,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -37,6 +39,7 @@ class GameResults {
                                                                       Comparator.nullsFirst(
                                                                               Comparator.naturalOrder())));
     static final int MAX_DESYNCS = 20;
+    static final Duration MIN_DURATION_PER_PLAYER = Duration.ofMinutes(1);
 
     private static final TeamResult.ArmyResult UNKNOWN_OUTCOME = new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN,
                                                                                            0);
@@ -55,9 +58,14 @@ class GameResults {
     private final Map<String, Map<Integer, JsonStatsPayload.ArmyStats>> reportedArmyStats = new ConcurrentHashMap<>();
     private final Map<Integer, GameOperationResult> reportedOperationResults = new ConcurrentHashMap<>();
     private long desyncs;
+    private boolean ratingEnforced;
 
     void recordDesync() {
         desyncs++;
+    }
+
+    void enforceRating() {
+        ratingEnforced = true;
     }
 
     void handleGameResults(int playerId, GPGMessage.GameResult gameResult) {
@@ -134,11 +142,12 @@ class GameResults {
                                                                                                   entry.getKey(),
                                                                                                   entry.getValue()))
                                                                                           .toList();
-        return new GameSnapshot.Results(desyncs, reportedOperations, reportedResults, reportedStats);
+        return new GameSnapshot.Results(desyncs, reportedOperations, reportedResults, reportedStats, ratingEnforced);
     }
 
     void restore(GameSnapshot.Results results) {
         desyncs = results.desyncs();
+        ratingEnforced = results.ratingEnforced();
         reportedOperationResults.clear();
         results.reportedOperations()
                .forEach(report -> reportedOperationResults.put(report.playerId(), report.operationResult()));
@@ -163,12 +172,25 @@ class GameResults {
     }
 
     GameOutcomeStats.NonCoop computeOutcomeStatsNonCoop(GameValidity launchValidity,
-                                                        Collection<GamePlayerStats> gamePlayerStats) {
+                                                        Collection<GamePlayerStats> gamePlayerStats,
+                                                        @Nullable Duration duration) {
         Set<TeamResult> teamResults = gamePlayerStats.stream()
                                                      .gather(BY_TEAM)
                                                      .map(this::computeTeamResult)
                                                      .collect(Collectors.toSet());
-        return new GameOutcomeStats.NonCoop(computeOutcomeValidity(launchValidity, teamResults), teamResults);
+        boolean tooShort = duration != null && isTooShort(duration, gamePlayerStats);
+        return new GameOutcomeStats.NonCoop(computeOutcomeValidity(launchValidity, tooShort, teamResults),
+                                            teamResults);
+    }
+
+    private boolean isTooShort(Duration duration, Collection<GamePlayerStats> gamePlayerStats) {
+        if (ratingEnforced) {
+            return false;
+        }
+
+        long numPlayers = gamePlayerStats.stream().filter(stats -> stats.slotHolder() instanceof SlotHolder.Player)
+                                         .count();
+        return duration.compareTo(MIN_DURATION_PER_PLAYER.multipliedBy(numPlayers)) < 0;
     }
 
     GameOutcomeStats.Coop computeOutcomeStatsCoop(GameValidity launchValidity, String mapName, int numPlayers) {
@@ -193,7 +215,8 @@ class GameResults {
         }).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
-    private GameValidity computeOutcomeValidity(GameValidity launchValidity, Set<TeamResult> teamResults) {
+    private GameValidity computeOutcomeValidity(GameValidity launchValidity, boolean tooShort,
+                                                Set<TeamResult> teamResults) {
         if (launchValidity != GameValidity.VALID) {
             return launchValidity;
         }
@@ -206,7 +229,11 @@ class GameResults {
         if (desyncs > MAX_DESYNCS) {
             LOG.warn("Too many desyncs: {}", desyncs);
             return GameValidity.TOO_MANY_DESYNCS;
-        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.UNKNOWN)) {
+        } else if (tooShort) {
+            LOG.info("Game too short");
+            return GameValidity.TOO_SHORT;
+        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.UNKNOWN) &&
+                   teamsByOutcome.getOrDefault(TeamResult.Outcome.VICTORY, Set.of()).size() != 1) {
             LOG.warn("Unknown result for team");
             return GameValidity.UNKNOWN_RESULT;
         } else if (teamsByOutcome.getOrDefault(TeamResult.Outcome.VICTORY, Set.of()).size() > 1) {

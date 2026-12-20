@@ -7,6 +7,7 @@ import com.faforever.server.domain.GameEntity;
 import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GamePlayerStatsEntity;
 import com.faforever.server.domain.GameValidity;
+import com.faforever.server.domain.TeamkillEntity;
 import com.faforever.server.domain._CoopMapEntity;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.setting.SlotHolder;
@@ -66,7 +67,20 @@ interface GameStatsPublisherRepository {
                                                                          .filter(Objects::nonNull)
                                                                          .toList();
         insertPlayerStats(gamePlayerStatsEntities);
+        if (!launchStats.simModUids().isEmpty()) {
+            incrementModTimesPlayed(launchStats.simModUids());
+        }
     }
+
+    @Query("""
+           update ModStatsEntity s set s.timesPlayed = s.timesPlayed + 1
+           where s.modId in (select v.mod.id from ModVersionEntity v where v.uid in :uids)
+           """)
+    @Transactional(Transactional.TxType.MANDATORY)
+    void incrementModTimesPlayed(Collection<String> uids);
+
+    @Insert
+    void insertTeamkill(TeamkillEntity teamkill);
 
     @Query("update GameEntity e set e.endDateTime = :endInstant, e.validity = :validity where e.id = :gameId")
     @Transactional(Transactional.TxType.MANDATORY)

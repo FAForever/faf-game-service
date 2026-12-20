@@ -74,7 +74,8 @@ class GameSnapshotSerializationTest {
                                                                                            List.of("recall"))),
                                                                                    List.of(new GameSnapshot.ReportedStats(
                                                                                            "host", 1, armyStats("host",
-                                                                                                                JsonStatsPayload.BrainType.Known.HUMAN)))));
+                                                                                                                JsonStatsPayload.BrainType.Known.HUMAN))),
+                                                                                   true));
 
     static JsonStatsPayload.ArmyStats armyStats(String name, JsonStatsPayload.BrainType type) {
         return new JsonStatsPayload.ArmyStats(name, type, Faction.AEON, 915.0,
@@ -175,7 +176,8 @@ class GameSnapshotSerializationTest {
                                          }
                                        }
                                      }
-                                   ]
+                                   ],
+                                   "rating_enforced": true
                                  }
                                }
                                """;

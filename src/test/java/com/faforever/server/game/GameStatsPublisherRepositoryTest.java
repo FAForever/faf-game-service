@@ -3,11 +3,21 @@ package com.faforever.server.game;
 import com.faforever.server.domain.CoopLeaderboardEntity;
 import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GameValidity;
+import com.faforever.server.domain.GameVictory;
+import com.faforever.server.game.dto.FeaturedMod;
+import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GamePlayer;
+import com.faforever.server.game.dto.Leaderboard;
+import com.faforever.server.game.dto.setting.FAFMap;
+import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.SlotHolder;
+import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameFinishStats;
+import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GameOperationResult;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.TeamResult;
+import com.faforever.server.message.client.dto.GameType;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,6 +53,12 @@ class GameStatsPublisherRepositoryTest {
     private static final int NUM_PLAYERS = 3;
     private static final LocalTime COMPLETION_TIME = LocalTime.of(0, 42, 17);
 
+    private static final GameDetails DETAILS = new GameDetails(new Visibility.Public(Set.of()), null,
+                                                               new Leaderboard(1, "global"),
+                                                               GameType.PlayerControlled.CUSTOM,
+                                                               new FeaturedMod(1, "faf"), new GamePlayer(1, "host"),
+                                                               new RatingRange(false, null, null));
+
     private final GameStatsPublisherRepository repository = Mockito.mock(GameStatsPublisherRepository.class,
                                                                          Mockito.CALLS_REAL_METHODS);
 
@@ -60,6 +76,25 @@ class GameStatsPublisherRepositoryTest {
         ArgumentCaptor<CoopLeaderboardEntity> captor = ArgumentCaptor.captor();
         verify(repository).saveCoopLeaderboard(captor.capture());
         return captor.getValue();
+    }
+
+    private static GameLaunchStats launchStats(Set<String> simModUids) {
+        return new GameLaunchStats("title", new FAFMap.Vault(1, true), GameValidity.VALID, GameVictory.DEMORALIZATION,
+                                   Set.of(), simModUids);
+    }
+
+    @Test
+    void testLaunchCountsAPlayOfEachSimMod() {
+        repository.saveLaunchStats(GAME_ID, END, launchStats(Set.of("uid-1", "uid-2")), DETAILS);
+
+        verify(repository).incrementModTimesPlayed(Set.of("uid-1", "uid-2"));
+    }
+
+    @Test
+    void testLaunchWithoutSimModsCountsNoPlays() {
+        repository.saveLaunchStats(GAME_ID, END, launchStats(Set.of()), DETAILS);
+
+        verify(repository, never()).incrementModTimesPlayed(any());
     }
 
     @Test

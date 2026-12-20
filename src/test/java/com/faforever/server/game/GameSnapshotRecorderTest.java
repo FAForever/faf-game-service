@@ -154,7 +154,8 @@ class GameSnapshotRecorderTest {
         lifecycleEvent.fire(new GameLifecycleEvent.Launched(GAME_ID, SNAPSHOT.details().toGameDetails(), Instant.EPOCH,
                                                             new GameLaunchStats("title", new FAFMap.Vault(1, true),
                                                                                 GameValidity.VALID,
-                                                                                GameVictory.DEMORALIZATION, Set.of())));
+                                                                                GameVictory.DEMORALIZATION, Set.of(),
+                                                                                Set.of())));
 
         writer.runAll();
 

@@ -91,6 +91,34 @@ class ServiceGameRequestHandlerIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
+    void launchRequestRecordsTheRequestedSettings() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        requestLock("lock-1", HOST_ID, "acquire");
+        requestLock("lock-2", JOINER_ID, "acquire");
+
+        rabbit.publishToLobby("game.launch.request", launchRequest("launch-1", hostSessionId, joinerSessionId),
+                              RabbitMQTestClient.LOBBY_QUEUE);
+        int gameId = nextReply("launch-1").path("state").path("game_id").asInt();
+
+        eventually().until(() -> testDatabase.gameSnapshot(gameId)
+                                             .map(json -> option(jsonMapper.readTree(json), "Slots"))
+                                             .orElse(""), is("2"));
+        JsonNode snapshot = jsonMapper.readTree(testDatabase.gameSnapshot(gameId).orElseThrow());
+        assertThat(option(snapshot, "Share"), is("SHAREUNTILDEATH"));
+    }
+
+    /// @return the value of the game option recorded in the snapshot, or an empty string if it isn't recorded
+    private static String option(JsonNode snapshot, String key) {
+        for (JsonNode option : snapshot.path("settings").path("options")) {
+            if (option.path("key").asString("").equals(key)) {
+                return option.path("value").asString("");
+            }
+        }
+        return "";
+    }
+
+    @Test
     void launchRequestWithAPlayingPlayerIsRejectedAndConsumesTheLocks() throws InterruptedException {
         long hostSessionId = connect(HOST_ID);
         long joinerSessionId = connect(JOINER_ID);

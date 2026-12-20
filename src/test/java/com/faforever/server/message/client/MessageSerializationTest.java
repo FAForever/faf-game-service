@@ -225,6 +225,7 @@ class MessageSerializationTest {
     // ---- Client messages ----
 
     @Test
+    @SuppressWarnings("deprecation")
     void deserializeHostGameRequest() {
         GameMessage.Client message = deserializeGameClient("""
                                                            {
@@ -388,6 +389,7 @@ class MessageSerializationTest {
                 case EJECTED -> "Ejected";
                 case REJECTED -> "Rejected";
                 case FAILED -> "Failed";
+                case HOSTING -> "Hosting";
             };
             cases.add(new GPGClientCase("LaunchStatus", List.of(value), new GPGMessage.LaunchStatus(known)));
         }

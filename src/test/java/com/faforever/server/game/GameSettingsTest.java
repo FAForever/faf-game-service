@@ -41,6 +41,7 @@ import static com.faforever.server.testutil.DtoCreator.slotOption;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.when;
 
 @QuarkusComponentTest
@@ -69,6 +70,14 @@ class GameSettingsTest {
                                                                            new FeaturedMod(2, "coop"),
                                                                            new GamePlayer(PLAYER_1, "host"),
                                                                            new RatingRange(false, null, null)));
+    static final GameSetup SERVICE_GAME_SETUP = new GameSetup(1, "created title", "scmp_002",
+                                                              new GameDetails(new Visibility.Public(Set.of()), null,
+                                                                              new Leaderboard(2, "ladder_1v1"),
+                                                                              new GameType.ServiceControlled(
+                                                                                      "matchmaker"),
+                                                                              new FeaturedMod(1, "faf"),
+                                                                              new GamePlayer(PLAYER_1, "host"),
+                                                                              new RatingRange(false, null, null)));
 
     @Inject
     Instance<GameSettings> gameSettingsInstance;
@@ -582,8 +591,16 @@ class GameSettingsTest {
             new OptionCase(new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE), GameValidity.CHEATS_ENABLED),
             new OptionCase(new GameOption.AIReplacement(GameOption.TrueFalse.TRUE), GameValidity.HAS_AI_PLAYERS),
             new OptionCase(new GameOption.Unranked(GameOption.TrueFalse.TRUE), GameValidity.HOST_SET_UNRANKED),
-            // the share condition only matters for other games
+            new OptionCase(new GameOption.FogOfWar(GameOption.FogOfWar.Known.NONE), GameValidity.NO_FOG_OF_WAR),
+            new OptionCase(new GameOption.GameSpeed(GameOption.GameSpeed.Known.FAST), GameValidity.CHEATS_ENABLED),
+            new OptionCase(new GameOption.PrebuiltUnits(GameOption.TrueFalse.TRUE), GameValidity.PREBUILT_ENABLED),
+            new OptionCase(new GameOption.TeamLock(GameOption.TeamLock.Known.UNLOCKED), GameValidity.UNLOCKED_TEAMS),
+            // the share condition, no rush and unit restrictions only matter for custom games
             new OptionCase(new GameOption.Share(GameOption.Share.Known.TRANSFER_TO_KILLER),
+                           GameValidity.COOP_NOT_RANKED),
+            new OptionCase(new GameOption.NoRushOption(new GameOption.NoRushOption.On(5)),
+                           GameValidity.COOP_NOT_RANKED),
+            new OptionCase(new GameOption.RestrictedCategories(GameOption.TrueFalse.TRUE),
                            GameValidity.COOP_NOT_RANKED));
 
     @ParameterizedTest
@@ -636,6 +653,145 @@ class GameSettingsTest {
         assertThat(gameSettings.snapshot().options(), hasItem(option("TeamSpawn", "BALANCED_REVEAL_MIRRORED")));
     }
 
+    /// The slots, map and players a service sets up, without any of the options a lobby host would send.
+    private static List<GPGMessage.Client.GameSetting> serviceLaunchSettings() {
+        List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(List.of(
+                new GameOption.Slots(2),
+                new GameOption.ScenarioFile(Path.of("/maps", MAP_FOLDER_NAME, MAP_FOLDER_NAME + "_scenario.lua"))));
+        settings.addAll(playerOptions(PLAYER_1, 1, TEAM_1));
+        settings.addAll(playerOptions(PLAYER_2, 2, TEAM_2));
+        return settings;
+    }
+
+    /// Creates the settings of a service game with [#serviceLaunchSettings()] and then the given settings applied.
+    private GameSettings serviceGameSettings(GPGMessage.Client.GameSetting... settings) {
+        GameSettings serviceSettings = new GameSettings(gameSettingsRepository, SERVICE_GAME_SETUP);
+        applyTo(serviceSettings, serviceLaunchSettings());
+        applyTo(serviceSettings, List.of(settings));
+        return serviceSettings;
+    }
+
+    private static GameValidity validityOf(GameSettings settings) {
+        return settings.computeLaunchStats().validity();
+    }
+
+    @Test
+    void serviceGameWithoutOptionsIsValid() {
+        assertThat(validityOf(serviceGameSettings()), is(GameValidity.VALID));
+    }
+
+    @Test
+    void playerControlledGameWithoutOptionsIsNotValid() {
+        GameSettings playerControlledSettings = gameSettingsInstance.get();
+
+        applyTo(playerControlledSettings, serviceLaunchSettings());
+
+        assertThat(validityOf(playerControlledSettings), is(not(GameValidity.VALID)));
+    }
+
+    /// The service decides the options of its games, so only cheats and unlocked teams it explicitly sets make them
+    /// invalid.
+    static final List<OptionCase> SERVICE_OPTIONS = List.of(
+            new OptionCase(new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE), GameValidity.CHEATS_ENABLED),
+            new OptionCase(new GameOption.CheatsEnabled(new GameOption.Unknown("maybe")), GameValidity.VALID),
+            new OptionCase(new GameOption.TeamLock(GameOption.TeamLock.Known.UNLOCKED), GameValidity.UNLOCKED_TEAMS),
+            new OptionCase(new GameOption.TeamLock(new GameOption.Unknown("maybe")), GameValidity.VALID),
+            new OptionCase(new GameOption.AIReplacement(GameOption.TrueFalse.TRUE), GameValidity.VALID),
+            new OptionCase(new GameOption.FogOfWar(GameOption.FogOfWar.Known.NONE), GameValidity.VALID),
+            new OptionCase(new GameOption.GameSpeed(GameOption.GameSpeed.Known.FAST), GameValidity.VALID),
+            new OptionCase(new GameOption.PrebuiltUnits(GameOption.TrueFalse.TRUE), GameValidity.VALID),
+            new OptionCase(new GameOption.NoRushOption(new GameOption.NoRushOption.On(5)), GameValidity.VALID),
+            new OptionCase(new GameOption.RestrictedCategories(GameOption.TrueFalse.TRUE), GameValidity.VALID),
+            new OptionCase(new GameOption.Unranked(GameOption.TrueFalse.TRUE), GameValidity.VALID),
+            new OptionCase(new GameOption.Victory(GameOption.Victory.Known.SANDBOX), GameValidity.VALID),
+            new OptionCase(new GameOption.Share(GameOption.Share.Known.TRANSFER_TO_KILLER), GameValidity.VALID));
+
+    @ParameterizedTest
+    @FieldSource("SERVICE_OPTIONS")
+    void serviceSingleOptionChangeComputesValidity(@SkipInject OptionCase optionCase) {
+        assertThat(validityOf(serviceGameSettings(optionCase.option())), is(optionCase.expected()));
+    }
+
+    @Test
+    void serviceGameOptionIsRecordedInSnapshot() {
+        GameSettings serviceSettings = serviceGameSettings(
+                new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));
+
+        assertThat(serviceSettings.snapshot().options(), hasItem(option("Share", "SHAREUNTILDEATH")));
+    }
+
+    @Test
+    void serviceGameWithThreeTeamsIsMultiTeam() {
+        GameSettings serviceSettings = serviceGameSettings(new GameOption.Slots(3));
+        applyTo(serviceSettings, playerOptions(3, 3, 4));
+
+        assertThat(validityOf(serviceSettings), is(GameValidity.MULTI_TEAM));
+    }
+
+    @Test
+    void serviceGameMultiTeamTakesPrecedenceOverCheats() {
+        GameSettings serviceSettings = serviceGameSettings(new GameOption.Slots(3),
+                                                           new GameOption.CheatsEnabled(GameOption.TrueFalse.TRUE));
+        applyTo(serviceSettings, playerOptions(3, 3, 4));
+
+        assertThat(validityOf(serviceSettings), is(GameValidity.MULTI_TEAM));
+    }
+
+    @Test
+    void serviceGameWithFfaTeamIsFfaNotRanked() {
+        GameSettings serviceSettings = serviceGameSettings(new GameOption.Slots(3),
+                                                           new GPGMessage.PlayerOption(PLAYER_1,
+                                                                                       new SlotOption.Team(
+                                                                                               GameSettings.FFA_TEAM)));
+        applyTo(serviceSettings, playerOptions(3, 3, TEAM_2));
+
+        assertThat(validityOf(serviceSettings), is(GameValidity.FFA_NOT_RANKED));
+    }
+
+    @Test
+    void serviceGameWithSinglePlayerIsSinglePlayer() {
+        GameSettings serviceSettings = serviceGameSettings();
+        serviceSettings.removePlayer(PLAYER_2);
+
+        assertThat(validityOf(serviceSettings), is(GameValidity.SINGLE_PLAYER));
+    }
+
+    @Test
+    void serviceGameWithUnevenTeamsIsUnevenTeamsNotRanked() {
+        GameSettings serviceSettings = serviceGameSettings(new GameOption.Slots(3));
+        applyTo(serviceSettings, playerOptions(3, 3, TEAM_2));
+
+        assertThat(validityOf(serviceSettings), is(GameValidity.UNEVEN_TEAMS_NOT_RANKED));
+    }
+
+    /// The service picks the map, so it is valid even if it isn't ranked in the vault.
+    @Test
+    void serviceGameOnUnrankedMapIsValid() {
+        when(gameSettingsRepository.findMap(MAP_FOLDER_NAME)).thenReturn(new FAFMap.Vault(1, false));
+
+        assertThat(validityOf(serviceGameSettings()), is(GameValidity.VALID));
+    }
+
+    @Test
+    void serviceGameWithUnrankedModIsValid() {
+        when(gameSettingsRepository.findMod("uid-1")).thenReturn(new SimMod.Vault("uid-1", "Mod", false));
+
+        assertThat(validityOf(serviceGameSettings(new GPGMessage.GameMods.Uids(List.of("uid-1")))),
+                   is(GameValidity.VALID));
+    }
+
+    @Test
+    void testRestoreFromServiceGameSnapshot() {
+        GameSettings serviceSettings = new GameSettings(gameSettingsRepository, SERVICE_GAME_SETUP);
+        applyTo(serviceSettings, serviceLaunchSettings());
+        GameSettings restored = new GameSettings(gameSettingsRepository, SERVICE_GAME_SETUP);
+
+        restored.restore(serviceSettings.snapshot());
+
+        assertSameSnapshot(restored.snapshot(), serviceSettings.snapshot());
+        assertThat(restored.computeLaunchStats(), is(serviceSettings.computeLaunchStats()));
+    }
+
     @Test
     void coopSinglePlayerIsCoopNotRanked() {
         GameSettings coopSettings = coopGameSettings();
@@ -668,11 +824,28 @@ class GameSettingsTest {
     }
 
     @Test
-    void coopWithThreeTeamsIsMultiTeam() {
+    void coopWithThreeTeamsIsCoopNotRanked() {
         GameSettings coopSettings = coopGameSettings();
         applyTo(coopSettings, playerOptions(3, 3, 4));
 
-        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.MULTI_TEAM));
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
+    }
+
+    @Test
+    void coopWithUnrankedModIsBadMod() {
+        when(gameSettingsRepository.findMod("uid-1")).thenReturn(new SimMod.Vault("uid-1", "Mod", false));
+
+        GameSettings coopSettings = coopGameSettings(new GPGMessage.GameMods.Uids(List.of("uid-1")));
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.BAD_MOD));
+    }
+
+    @Test
+    void coopWithAIIsHasAIPlayers() {
+        GameSettings coopSettings = coopGameSettings();
+        applyTo(coopSettings, aiOptions("AI: Rufus", 3, TEAM_2));
+
+        assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.HAS_AI_PLAYERS));
     }
 
     @Test

@@ -36,6 +36,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -228,6 +229,26 @@ class ServiceGameRequestHandlerTest {
             verify(playerGameStates).tryPrepareStart(HOST.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
             verify(playerGameStates).tryPrepareStart(PLAYER.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
             verify(gameRegistry).create(TITLE, MAP_NAME, serviceGameDetails());
+        }
+
+        @Test
+        void testLaunchInitializesSettingsFromRequest() {
+            ServiceGameRequest request = serviceGameRequest(HOST, PLAYER);
+
+            launch(request);
+
+            verify(gameHandler).initializeServiceRequestSettings(GAME_OPTIONS, request.playerLaunchParameters());
+        }
+
+        @Test
+        void testSettingsInitializedBeforePlayersLaunch() {
+            Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
+
+            response.ack().toCompletableFuture().join();
+
+            var inOrder = inOrder(gameHandler, playerGameStates);
+            inOrder.verify(gameHandler).initializeServiceRequestSettings(any(), any());
+            inOrder.verify(playerGameStates).start(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID);
         }
 
         @Test

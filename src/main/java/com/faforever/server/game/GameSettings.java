@@ -343,6 +343,46 @@ class GameSettings {
     }
 
     private GameValidity computePrelaunchValidity(Set<GamePlayerStats> gamePlayerStats, FAFMap map) {
+        return switch (gameType) {
+            case GameType.PlayerControlled.COOP -> computeCoopValidity(gamePlayerStats);
+            case GameType.PlayerControlled.CUSTOM -> computeCustomValidity(gamePlayerStats, map);
+            case GameType.ServiceControlled _ -> computeServiceValidity(gamePlayerStats);
+        };
+    }
+
+    private GameValidity computeServiceValidity(Set<GamePlayerStats> gamePlayerStats) {
+        Map<Integer, Long> teamSizeMap = gamePlayerStats.stream()
+                                                        .collect(Collectors.groupingBy(GamePlayerStats::teamIndex,
+                                                                                       Collectors.counting()));
+        if (teamSizeMap.size() > 2 || teamSizeMap.getOrDefault(FFA_TEAM, 0L) > 2) {
+            return GameValidity.MULTI_TEAM;
+        }
+
+        if (cheatsEnabled == GameOption.TrueFalse.TRUE) {
+            return GameValidity.CHEATS_ENABLED;
+        }
+
+        if (teamLock == GameOption.TeamLock.Known.UNLOCKED) {
+            return GameValidity.UNLOCKED_TEAMS;
+        }
+
+        long numPlayers = teamSizeMap.values().stream().mapToLong(Long::longValue).sum();
+        if (numPlayers > 2 && teamSizeMap.containsKey(FFA_TEAM)) {
+            return GameValidity.FFA_NOT_RANKED;
+        }
+
+        if (numPlayers < 2) {
+            return GameValidity.SINGLE_PLAYER;
+        }
+
+        if (Set.copyOf(teamSizeMap.values()).size() != 1) {
+            return GameValidity.UNEVEN_TEAMS_NOT_RANKED;
+        }
+
+        return GameValidity.VALID;
+    }
+
+    private GameValidity computeCustomValidity(Set<GamePlayerStats> gamePlayerStats, FAFMap map) {
         if (!simMods.stream().allMatch(SimMod::ranked)) {
             return GameValidity.BAD_MOD;
         }
@@ -393,12 +433,6 @@ class GameSettings {
             return GameValidity.HOST_SET_UNRANKED;
         }
 
-        return gameType == GameType.PlayerControlled.COOP ?
-               computeCoopValidity() :
-               computeNonCoopValidity(map, teamSizeMap);
-    }
-
-    private GameValidity computeNonCoopValidity(FAFMap map, Map<Integer, Long> teamSizeMap) {
         long numPlayers = teamSizeMap.values().stream().mapToLong(Long::longValue).sum();
         if (numPlayers > 2 && teamSizeMap.containsKey(FFA_TEAM)) {
             return GameValidity.FFA_NOT_RANKED;
@@ -429,7 +463,42 @@ class GameSettings {
         return GameValidity.VALID;
     }
 
-    private GameValidity computeCoopValidity() {
+    private GameValidity computeCoopValidity(Set<GamePlayerStats> gamePlayerStats) {
+        if (!simMods.stream().allMatch(SimMod::ranked)) {
+            return GameValidity.BAD_MOD;
+        }
+
+        if (gamePlayerStats.stream()
+                           .map(GamePlayerStats::slotHolder)
+                           .anyMatch(slotHolder -> slotHolder instanceof SlotHolder.AI)) {
+            return GameValidity.HAS_AI_PLAYERS;
+        }
+
+        if (aiReplacement != GameOption.TrueFalse.FALSE) {
+            return GameValidity.HAS_AI_PLAYERS;
+        }
+
+        if (fogOfWar != GameOption.FogOfWar.Known.EXPLORED) {
+            return GameValidity.NO_FOG_OF_WAR;
+        }
+
+        if (cheatsEnabled != GameOption.TrueFalse.FALSE ||
+            gameSpeed != GameOption.GameSpeed.Known.NORMAL) {
+            return GameValidity.CHEATS_ENABLED;
+        }
+
+        if (prebuildUnits != GameOption.TrueFalse.FALSE) {
+            return GameValidity.PREBUILT_ENABLED;
+        }
+
+        if (teamLock != GameOption.TeamLock.Known.LOCKED) {
+            return GameValidity.UNLOCKED_TEAMS;
+        }
+
+        if (unranked != GameOption.TrueFalse.FALSE) {
+            return GameValidity.HOST_SET_UNRANKED;
+        }
+
         if (victory != GameOption.Victory.Known.SANDBOX) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }

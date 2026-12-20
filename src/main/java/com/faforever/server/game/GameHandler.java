@@ -90,7 +90,6 @@ class GameHandler {
     private final int maxUnrecognizedSessionMessages;
 
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
-    /// Not part of the snapshot: a teamkill reported both before and after a restart is recorded twice.
     private final Set<GameTeamkillEvent> recordedTeamkills = new HashSet<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
@@ -431,7 +430,6 @@ class GameHandler {
         }
     }
 
-    /// Only the host's game launching launches the game; the other players' games follow it.
     private void onPlayerLaunching(PlayerConnection playerConnection) {
         if (!isHost(playerConnection)) {
             LOG.debug("Non host launching");
@@ -626,7 +624,6 @@ class GameHandler {
         }
     }
 
-    /// The players the game cannot go on without: the host until the game launches, or every player once it has.
     private List<PlayerConnection> requiredConnections() {
         if (state == GameHandlerState.INITIALIZING || state == GameHandlerState.LOBBY) {
             return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
@@ -731,7 +728,6 @@ class GameHandler {
     private static final class PlayerConnection {
         private final GamePlayer player;
         private final Future<?> timeoutFuture;
-        /// GPG messages from sessions other than [#sessionId], in the order they were received.
         private final List<InboundGPGMessage<GPGMessage.Client>> unrecognizedSessionMessages = new ArrayList<>();
 
         private long sessionId;

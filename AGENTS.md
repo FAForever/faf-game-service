@@ -54,7 +54,8 @@ All code is in `src/main/java/com/faforever/server/`:
     - `GameMessageHandler` handles client `game` commands (host, join, restore session), `GPGMessageHandler` delivers
       GPGNet messages to the player's game, and `ServiceGameRequestHandler` handles player lock and game launch requests
       from other services.
-    - `GameStatsPublisher` writes launched and finished games to the database and announces them to other services;
+    - `GameStatsPublisher` writes launched and finished games to the database and announces them to other services,
+      and records teamkills (`GameTeamkillEvent`) and sim mod plays;
       `GameMetrics` records game metrics. `GameAchievementPublisher` turns a finished game's reported army stats
       (`JsonStatsPayload`) into achievement and event updates for the FAF API (ported from the Python server's
       `GameStatsService`; ids in `dto/Achievement` and `dto/PlayerAchievementEvent`), for valid games only.

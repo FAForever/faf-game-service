@@ -117,6 +117,8 @@ class ServiceContractIntegrationTest extends IntegrationTestBase {
         send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
         nextLobbyMessage("game.launch.success", forGame(gameId));
 
+        // The game sends this when an ACU dies, so the game counts even though it ends at once
+        send(gpg("EnforceRating"), hostSessionId, HOST_ID);
         send(gpg("GameResult", 1, "victory 10"), hostSessionId, HOST_ID);
         send(gpg("GameResult", 2, "defeat -1"), hostSessionId, HOST_ID);
         send(gpg("JsonStats", """

@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.domain.FriendOrFoeEntity;
+import com.faforever.server.domain.GameJoinLogEntity;
 import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.List;
@@ -43,6 +45,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -160,6 +163,11 @@ class GameMessageHandlerTest {
     private void verifyJoinFailed(String reason) {
         verify(outboundEmitter).send(OutboundGameMessage.forSession(
                 PLAYER_SESSION_ID, new GameMessage.GameJoinFailed(REQUEST_ID, reason, GAME_ID)));
+    }
+
+    private void verifyRestoreFailed(String reason) {
+        verify(outboundEmitter).send(OutboundGameMessage.forSession(
+                PLAYER_SESSION_ID, new GameMessage.GameRestoreFailed(REQUEST_ID, reason, GAME_ID)));
     }
 
     @Nested
@@ -347,6 +355,40 @@ class GameMessageHandlerTest {
             verifyNoInteractions(outboundEmitter);
         }
 
+        private GameJoinLogEntity loggedJoin() {
+            ArgumentCaptor<GameJoinLogEntity> captor = ArgumentCaptor.captor();
+            verify(gameMessageHandlerRepository).insertJoinLog(captor.capture());
+            return captor.getValue();
+        }
+
+        @Test
+        void testJoinIsLogged() {
+            player(joinRequest());
+
+            GameJoinLogEntity joinLog = loggedJoin();
+            assertEquals(PLAYER.id(), joinLog.getPlayerId());
+            assertEquals(GAME_ID, joinLog.getGameId());
+        }
+
+        @Test
+        void testRejectedJoinIsLogged() {
+            when(gameRegistry.get(GAME_ID)).thenReturn(null);
+
+            player(joinRequest());
+
+            assertEquals(GAME_ID, loggedJoin().getGameId());
+        }
+
+        @Test
+        void testJoinLogFailureDoesNotStopJoin() {
+            doThrow(new IllegalStateException("database down")).when(gameMessageHandlerRepository)
+                                                               .insertJoinLog(any());
+
+            assertTrue(player(joinRequest()));
+
+            verify(playerGameStates).start(gameHandler, PLAYER_LAUNCH_DETAILS, null);
+        }
+
         @Test
         void testUnknownPlayerRejected() {
             when(gameObjectRepository.loadPlayer(PLAYER.id())).thenReturn(null);
@@ -407,6 +449,7 @@ class GameMessageHandlerTest {
 
             verify(gameHandler).updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID);
             verify(playerGameStates, never()).onPlayerLeftGame(any());
+            verifyNoInteractions(outboundEmitter);
         }
 
         @Test
@@ -415,6 +458,7 @@ class GameMessageHandlerTest {
 
             assertFalse(player(restoreRequest()));
 
+            verifyRestoreFailed("game_not_found");
             verify(playerGameStates, never()).tryRestore(anyInt(), anyInt());
         }
 
@@ -424,6 +468,7 @@ class GameMessageHandlerTest {
 
             assertFalse(player(restoreRequest()));
 
+            verifyRestoreFailed("player_not_ready");
             verify(gameHandler, never()).updatePlayerSession(anyInt(), anyLong());
         }
 
@@ -433,6 +478,7 @@ class GameMessageHandlerTest {
 
             assertFalse(player(restoreRequest()));
 
+            verifyRestoreFailed("not_in_game");
             verify(playerGameStates).onPlayerLeftGame(new GamePlayerEvent.Left(GAME_ID, PLAYER.id()));
         }
     }

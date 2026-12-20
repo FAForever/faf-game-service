@@ -11,9 +11,11 @@ public record GameLaunchStats(
         FAFMap map,
         GameValidity validity,
         GameVictory victory,
-        Set<GamePlayerStats> playerStats
+        Set<GamePlayerStats> playerStats,
+        Set<String> simModUids
 ) {
     public GameLaunchStats {
         playerStats = Set.copyOf(playerStats);
+        simModUids = Set.copyOf(simModUids);
     }
 }

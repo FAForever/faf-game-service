@@ -45,6 +45,7 @@ public class LobbySchemaRegistrarTest {
         assertEquals(Set.of(key(Direction.OUTBOUND, "game", "game_info"),
                             key(Direction.OUTBOUND, "game", "game_join_failed"),
                             key(Direction.OUTBOUND, "game", "game_host_failed"),
+                            key(Direction.OUTBOUND, "game", "game_restore_failed"),
                             key(Direction.OUTBOUND, "game", "game_launch"), key(Direction.INBOUND, "game", "game_host"),
                             key(Direction.INBOUND, "game", "game_join"),
                             key(Direction.INBOUND, "game", "restore_game_session")), registered);
@@ -522,6 +523,22 @@ public class LobbySchemaRegistrarTest {
         assertInvalid(Direction.OUTBOUND, "game_host_failed", """
                                                               {"command": "game_host_failed", "request_id": "1234", "reason": "title_empty", "uid": 42}
                                                               """);
+    }
+
+    // ---- Outbound: game_restore_failed ----
+
+    @Test
+    void testGameRestoreFailedIsValid() {
+        assertValid(Direction.OUTBOUND, "game_restore_failed", """
+                                                               {"command": "game_restore_failed", "request_id": "1234", "reason": "game_not_found", "uid": 42}
+                                                               """);
+    }
+
+    @Test
+    void testGameRestoreFailedWithoutGameIdIsInvalid() {
+        assertInvalid(Direction.OUTBOUND, "game_restore_failed", """
+                                                                 {"command": "game_restore_failed", "request_id": "1234", "reason": "game_not_found"}
+                                                                 """);
     }
 
     // ---- Outbound: game_launch ----

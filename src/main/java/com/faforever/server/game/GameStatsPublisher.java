@@ -1,9 +1,12 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.TeamkillEntity;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
+import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.game.event.GameTeamkillEvent;
 import com.faforever.server.message.service.GameLaunchResult;
 import com.faforever.server.message.service.GameResultsCreate;
 import com.faforever.server.micrometer.GameLifecycleEventResolver;
@@ -55,11 +58,23 @@ class GameStatsPublisher {
                         int gameId, GameDetails details, Instant endedAt, GameFinishStats finishStats
                 ) -> {
                     gameStatsPublisherRepository.saveFinishStats(gameId, endedAt, finishStats);
-                    gameResultsCreateEmitter.send(new GameResultsCreate(gameId, details.leaderboard().technicalName()));
+                    if (finishStats.outcomeStats() instanceof GameOutcomeStats.NonCoop) {
+                        gameResultsCreateEmitter.send(
+                                new GameResultsCreate(gameId, details.leaderboard().technicalName()));
+                    }
                 }
             }
         } catch (RuntimeException e) {
             LOG.warn("Unable to save stats for game update event: {}", event, e);
+        }
+    }
+
+    void teamkill(@Observes GameTeamkillEvent event) {
+        try {
+            gameStatsPublisherRepository.insertTeamkill(
+                    new TeamkillEntity(event.teamkillerId(), event.victimId(), event.gameId(), event.gameTime()));
+        } catch (RuntimeException e) {
+            LOG.warn("Unable to save teamkill: {}", event, e);
         }
     }
 }

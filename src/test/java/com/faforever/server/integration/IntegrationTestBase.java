@@ -25,7 +25,7 @@ import static org.awaitility.Awaitility.await;
 /// Tagged `integration`, so `./gradlew test -PskipIntegrationTests` can leave the integration tests out.
 ///
 /// The sessions, games and player game states stay in memory for the whole run, where the database cleanup can't reset
-/// them. Open sessions with [#connect(int)] or [#connectExisting(int)]: after each test the base class closes every
+/// them. Open sessions with [#connect(int)]: after each test the base class closes every
 /// game, frees every player and ends the sessions.
 @Tag(IntegrationTestBase.TAG)
 abstract class IntegrationTestBase {
@@ -50,6 +50,9 @@ abstract class IntegrationTestBase {
     static final int COOP_FEATURED_MOD_ID = 25;
     /// The coop mission of db/integration-test-data.sql, played on [#MAP].
     static final int COOP_MISSION_ID = 100;
+    /// The ranked mod of db/integration-test-data.sql, never played yet.
+    static final int TEST_MOD_ID = 100;
+    static final String TEST_MOD_UID = "test-mod-uid";
 
     private static final AtomicLong SESSION_IDS = new AtomicLong(System.currentTimeMillis());
 
@@ -102,10 +105,6 @@ abstract class IntegrationTestBase {
 
     long connect(int playerId) {
         return openSession(playerId, "new");
-    }
-
-    long connectExisting(int playerId) {
-        return openSession(playerId, "existing");
     }
 
     private long openSession(int playerId, String state) {
@@ -189,10 +188,6 @@ abstract class IntegrationTestBase {
                            .orElse(null);
     }
 
-    JsonNode nextLobbyMessage(String routingKey) throws InterruptedException {
-        return json(rabbit.lobbyMessages().next(routingKey));
-    }
-
     JsonNode nextLobbyMessage(String routingKey, Predicate<JsonNode> filter) throws InterruptedException {
         return json(rabbit.lobbyMessages().next(routingKey, received -> filter.test(json(received))));
     }
@@ -205,11 +200,6 @@ abstract class IntegrationTestBase {
     static Predicate<JsonNode> forSession(long sessionId) {
         return target -> target.path("@type").asString("").equals("session") &&
                          target.path("session_id").asLong() == sessionId;
-    }
-
-    static Predicate<JsonNode> forPlayer(int playerId) {
-        return target -> target.path("@type").asString("").equals("player") &&
-                         target.path("player_id").asInt() == playerId;
     }
 
     static Predicate<JsonNode> forAll() {

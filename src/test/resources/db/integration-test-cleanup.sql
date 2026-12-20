@@ -8,6 +8,10 @@ FROM coop_leaderboard;
 DELETE
 FROM coop_map;
 DELETE
+FROM game_join_log;
+DELETE
+FROM teamkills;
+DELETE
 FROM game_player_stats;
 DELETE
 FROM game_stats;
@@ -19,6 +23,12 @@ DELETE
 FROM map_version;
 DELETE
 FROM map;
+DELETE
+FROM mod_stats;
+DELETE
+FROM mod_version;
+DELETE
+FROM `mod`;
 DELETE
 FROM login;
 

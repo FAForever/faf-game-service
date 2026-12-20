@@ -86,6 +86,20 @@ class MessageSerializationTest {
     }
 
     @Test
+    void serializeGameRestoreFailed() throws JSONException {
+        String json = serializeGameServer(new GameMessage.GameRestoreFailed("1234", "game_not_found", 42));
+
+        JSONAssert.assertEquals("""
+                                {
+                                  "command": "game_restore_failed",
+                                  "request_id": "1234",
+                                  "reason": "game_not_found",
+                                  "uid": 42
+                                }
+                                """, json, JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
     void serializeGameHostFailed() throws JSONException {
         String json = serializeGameServer(new GameMessage.GameHostFailed("1234", "title_empty"));
 
@@ -475,9 +489,9 @@ class MessageSerializationTest {
             new GPGClientCase("IceMsg", List.of(102, "not json"), new GPGMessage.IceMsg(102, "not json")),
             // TeamkillHappened / TeamkillReport player names; an id is the int 0 (not text) when the army has no client
             new GPGClientCase("TeamkillHappened", List.of(412, "123456", "Victim", "654321", "Killer"),
-                              new GPGMessage.TeamkillHappened(412, "123456", "Victim", "654321", "Killer")),
+                              new GPGMessage.TeamkillHappened(412, 123456, "Victim", 654321, "Killer")),
             new GPGClientCase("TeamkillHappened", List.of(412, 0, "-", "654321", "Killer"),
-                              new GPGMessage.TeamkillHappened(412, "0", "-", "654321", "Killer")),
+                              new GPGMessage.TeamkillHappened(412, 0, "-", 654321, "Killer")),
             new GPGClientCase("TeamkillReport", List.of(412, "123456", "Victim", "654321", "Killer"),
                               new GPGMessage.TeamkillReport(412, "123456", "Victim", "654321", "Killer")),
             // Desync hashes

@@ -37,6 +37,8 @@ import java.util.stream.Collectors;
 class GameSettings {
 
     public static final int FFA_TEAM = 1;
+    /// The longest title `game_stats.gameName` can hold.
+    static final int MAX_TITLE_LENGTH = 128;
 
     private final GameSettingsRepository gameSettingsHandlerRepository;
 
@@ -72,8 +74,17 @@ class GameSettings {
     GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
         this.gameSettingsHandlerRepository = gameSettingsHandlerRepository;
         this.gameType = gameSetup.details().gameType();
-        this.gameTitle = gameSetup.title();
+        this.gameTitle = normalizeTitle(gameSetup.title());
         this.mapFolderName = gameSetup.mapName();
+    }
+
+    static boolean isValidTitle(String title) {
+        return !title.isBlank() && title.chars().allMatch(character -> character < 128);
+    }
+
+    static String normalizeTitle(String title) {
+        String stripped = title.strip();
+        return stripped.length() > MAX_TITLE_LENGTH ? stripped.substring(0, MAX_TITLE_LENGTH) : stripped;
     }
 
     void processGameSetting(GPGMessage.Client.GameSetting gameSetting) {
@@ -112,7 +123,8 @@ class GameSettings {
                     clearSlot(i);
                 }
             }
-            case GameOption.Title(String value) -> gameTitle = value;
+            case GameOption.Title(String value) when isValidTitle(value) -> gameTitle = normalizeTitle(value);
+            case GameOption.Title(String value) -> LOG.warn("Ignoring invalid game title {}", value);
             case GameOption.RevealCivilians(GameOption.RevealCivilians.Value value) -> revealCivilians = value;
             case GameOption.TeamSpawn(GameOption.TeamSpawn.Value value) -> teamSpawn = value;
             case GameOption.Difficulty(GameOption.Difficulty.Value value) -> difficulty = value;
@@ -300,7 +312,8 @@ class GameSettings {
             }
         };
 
-        launchStats = new GameLaunchStats(gameTitle, map, validity, victory, gamePlayerStats);
+        Set<String> simModUids = simMods.stream().map(SimMod::uid).collect(Collectors.toSet());
+        launchStats = new GameLaunchStats(gameTitle, map, validity, victory, gamePlayerStats, simModUids);
         return launchStats;
     }
 
@@ -309,6 +322,11 @@ class GameSettings {
                                    .stream()
                                    .filter(entry -> entry.getValue().getStartSpot() > 0 &&
                                                     entry.getValue().getStartSpot() <= numSlots)
+                                   .filter(entry -> switch (entry.getKey()) {
+                                       case SlotHolder.Player(int playerId) ->
+                                               registeredPlayerMap.containsKey(playerId);
+                                       case SlotHolder.AI _ -> true;
+                                   })
                                    .map(entry -> {
                                        SlotProperties slotProperties = entry.getValue();
                                        return new GamePlayerStats(entry.getKey(), slotProperties.getFactionIndex(),

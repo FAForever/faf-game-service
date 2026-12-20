@@ -128,7 +128,8 @@ public record GameSnapshot(
             long desyncs,
             List<ReportedOperation> reportedOperations,
             List<ReportedResult> reportedResults,
-            List<ReportedStats> reportedStats
+            List<ReportedStats> reportedStats,
+            boolean ratingEnforced
     ) {
 
         public Results {

@@ -6,9 +6,13 @@ import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GamePlayerStatsEntity;
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
+import com.faforever.server.domain.ModStatsEntity;
+import com.faforever.server.domain.TeamkillEntity;
 import com.faforever.server.domain._CoopLeaderboardEntity;
 import com.faforever.server.domain._GameEntity;
 import com.faforever.server.domain._GamePlayerStatsEntity;
+import com.faforever.server.domain._ModStatsEntity;
+import com.faforever.server.domain._TeamkillEntity;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.data.restrict.Restrict;
@@ -107,6 +111,65 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
                 _GamePlayerStatsEntity.playerId.equalTo(JOINER_ID),
                 _GamePlayerStatsEntity.outcome.equalTo(GameOutcome.DEFEAT),
                 _GamePlayerStatsEntity.score.equalTo(-1))), is(true));
+    }
+
+    @Test
+    void teamkillIsRecorded() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        join(joinerSessionId, JOINER_ID, gameId);
+        setUpTwoPlayerGame(hostSessionId);
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+        nextLobbyMessage("game.launch.success", forGame(gameId));
+
+        // Every player's game reports the teamkill
+        for (long sessionId : new long[]{hostSessionId, joinerSessionId}) {
+            int playerId = sessionId == hostSessionId ? HOST_ID : JOINER_ID;
+            send(gpg("TeamkillHappened", 300, String.valueOf(JOINER_ID), JOINER_NAME, String.valueOf(HOST_ID),
+                     HOST_NAME), sessionId, playerId);
+        }
+
+        eventually().until(() -> testDatabase.exists(TeamkillEntity.class, Restrict.all(
+                _TeamkillEntity.gameId.equalTo(gameId),
+                _TeamkillEntity.teamkillerId.equalTo(HOST_ID),
+                _TeamkillEntity.victimId.equalTo(JOINER_ID),
+                _TeamkillEntity.gameTime.equalTo(300))));
+    }
+
+    /// A title longer than the database column must not stop the game from being recorded.
+    @Test
+    void longTitleIsTruncatedWhenTheGameIsRecorded() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        join(joinerSessionId, JOINER_ID, gameId);
+        setUpTwoPlayerGame(hostSessionId);
+        send(gpg("GameOption", "Title", "t".repeat(200)), hostSessionId, HOST_ID);
+
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+
+        nextLobbyMessage("game.launch.success", forGame(gameId));
+        assertThat(testDatabase.exists(GameEntity.class, Restrict.all(
+                _GameEntity.id.equalTo(gameId),
+                _GameEntity.title.equalTo("t".repeat(128)))), is(true));
+    }
+
+    @Test
+    void launchingAGameCountsAPlayOfItsSimMods() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        join(joinerSessionId, JOINER_ID, gameId);
+        setUpTwoPlayerGame(hostSessionId);
+        send(gpg("GameMods", "uids", TEST_MOD_UID), hostSessionId, HOST_ID);
+
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+
+        nextLobbyMessage("game.launch.success", forGame(gameId));
+        eventually().until(() -> testDatabase.exists(ModStatsEntity.class, Restrict.all(
+                _ModStatsEntity.modId.equalTo(TEST_MOD_ID),
+                _ModStatsEntity.timesPlayed.equalTo(1))));
     }
 
     /// Hosts a coop game for the host and the joiner, launches it, has the host report the operation and ends it.

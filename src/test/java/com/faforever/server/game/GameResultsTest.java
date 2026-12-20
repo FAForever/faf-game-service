@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 
+import java.time.Duration;
 import java.time.LocalTime;
 import java.util.Arrays;
 import java.util.Collection;
@@ -75,8 +76,8 @@ class GameResultsTest {
         assertThat(Set.copyOf(restored.snapshot().reportedResults()),
                    is(Set.copyOf(gameResults.snapshot().reportedResults())));
         assertThat(restored.snapshot().desyncs(), is(1L));
-        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE),
-                   is(gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE)));
+        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null),
+                   is(gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null)));
     }
 
     @Test
@@ -88,7 +89,7 @@ class GameResultsTest {
         GameResults restored = new GameResults();
         restored.restore(gameResults.snapshot());
 
-        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE).validity(),
+        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null).validity(),
                    is(GameValidity.TOO_MANY_DESYNCS));
     }
 
@@ -96,11 +97,11 @@ class GameResultsTest {
         for (long i = 0; i < desyncs; i++) {
             gameResults.recordDesync();
         }
-        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE);
+        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null);
     }
 
     private Set<TeamResult> computeTeamResults(Collection<GamePlayerStats> playerStats) {
-        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, playerStats).teamResults();
+        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, playerStats, null).teamResults();
     }
 
     /// Reports a decisive [#ONE_VS_ONE] where both players agree that [#PLAYER_1] won.
@@ -371,7 +372,12 @@ class GameResultsTest {
                                    new Report(PLAYER_2, 1, DRAW), new Report(PLAYER_2, 2, DRAW)),
                            GameValidity.VALID),
             new FinishCase("No results is unknown result", List.of(), GameValidity.UNKNOWN_RESULT),
-            new FinishCase("Unreported army is unknown result", List.of(new Report(PLAYER_1, 1, VICTORY)),
+            new FinishCase("Unreported army with victory is valid", List.of(new Report(PLAYER_1, 1, VICTORY)),
+                           GameValidity.VALID),
+            new FinishCase("Unreported army with only defeat is unknown result",
+                           List.of(new Report(PLAYER_1, 1, DEFEAT)),
+                           GameValidity.UNKNOWN_RESULT),
+            new FinishCase("Unreported army with only draw is unknown result", List.of(new Report(PLAYER_1, 1, DRAW)),
                            GameValidity.UNKNOWN_RESULT),
             new FinishCase("Both teams declaring victory is unknown result",
                            List.of(new Report(PLAYER_1, 1, VICTORY), new Report(PLAYER_2, 2, VICTORY)),
@@ -431,6 +437,88 @@ class GameResultsTest {
                    is(computeTeamResults(ONE_VS_ONE)));
     }
 
+    /// A [#ONE_VS_ONE] has two players, so it must last two minutes.
+    private GameValidity validityAfter(Duration duration) {
+        return gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, duration).validity();
+    }
+
+    @Test
+    void gameShorterThanAMinutePerPlayerIsTooShort() {
+        reportAgreedVictory();
+
+        assertThat(validityAfter(Duration.ofMinutes(2).minusSeconds(1)), is(GameValidity.TOO_SHORT));
+    }
+
+    @Test
+    void gameLastingAMinutePerPlayerIsValid() {
+        reportAgreedVictory();
+
+        assertThat(validityAfter(Duration.ofMinutes(2)), is(GameValidity.VALID));
+    }
+
+    @Test
+    void gameWithoutDurationIsNeverTooShort() {
+        reportAgreedVictory();
+
+        assertThat(gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null).validity(),
+                   is(GameValidity.VALID));
+    }
+
+    @Test
+    void enforcedRatingKeepsShortGameValid() {
+        reportAgreedVictory();
+        gameResults.enforceRating();
+
+        assertThat(validityAfter(Duration.ZERO), is(GameValidity.VALID));
+    }
+
+    @Test
+    void enforcedRatingIsRestored() {
+        reportAgreedVictory();
+        gameResults.enforceRating();
+
+        GameResults restored = new GameResults();
+        restored.restore(gameResults.snapshot());
+
+        assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, Duration.ZERO).validity(),
+                   is(GameValidity.VALID));
+    }
+
+    @Test
+    void aisDoNotCountTowardsTheMinimumDuration() {
+        List<GamePlayerStats> withAi = List.of(stats(HOLDER_1, TEAM_1, 1), stats(HOLDER_2, TEAM_2, 2),
+                                               stats(new SlotHolder.AI("AI: Rufus"), TEAM_2, 3));
+        reportAgreedVictory();
+        report(PLAYER_1, 3, DEFEAT, -10);
+
+        assertThat(gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, withAi, Duration.ofMinutes(2))
+                              .validity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void tooManyDesyncsTakesPrecedenceOverTooShort() {
+        reportAgreedVictory();
+        for (int i = 0; i <= GameResults.MAX_DESYNCS; i++) {
+            gameResults.recordDesync();
+        }
+
+        assertThat(validityAfter(Duration.ZERO), is(GameValidity.TOO_MANY_DESYNCS));
+    }
+
+    @Test
+    void tooShortTakesPrecedenceOverUnknownResult() {
+        assertThat(validityAfter(Duration.ZERO), is(GameValidity.TOO_SHORT));
+    }
+
+    @ParameterizedTest
+    @FieldSource("INVALID_LAUNCH_VALIDITIES")
+    void invalidLaunchValidityTakesPrecedenceOverTooShort(GameValidity launchValidity) {
+        reportAgreedVictory();
+
+        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE, Duration.ZERO).validity(),
+                   is(launchValidity));
+    }
+
     @Test
     void reportsForArmyNotInGameAreIgnored() {
         report(PLAYER_1, 5, VICTORY, 10);
@@ -450,7 +538,8 @@ class GameResultsTest {
     void invalidLaunchValidityIsKept(GameValidity launchValidity) {
         reportAgreedVictory();
 
-        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE).validity(), is(launchValidity));
+        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE, null).validity(),
+                   is(launchValidity));
     }
 
     @ParameterizedTest
@@ -460,14 +549,15 @@ class GameResultsTest {
             gameResults.recordDesync();
         }
 
-        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE).validity(), is(launchValidity));
+        assertThat(gameResults.computeOutcomeStatsNonCoop(launchValidity, ONE_VS_ONE, null).validity(),
+                   is(launchValidity));
     }
 
     @Test
     void invalidLaunchValidityStillComputesTeamResults() {
         reportAgreedVictory();
 
-        assertThat(gameResults.computeOutcomeStatsNonCoop(GameValidity.BAD_MAP, ONE_VS_ONE).teamResults(),
+        assertThat(gameResults.computeOutcomeStatsNonCoop(GameValidity.BAD_MAP, ONE_VS_ONE, null).teamResults(),
                    is(computeTeamResults(ONE_VS_ONE)));
     }
 

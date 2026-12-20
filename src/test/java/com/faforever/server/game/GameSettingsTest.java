@@ -95,6 +95,46 @@ class GameSettingsTest {
         assertThat(newGameSettings.getMapFolderName(), is("scmp_002"));
     }
 
+    @Test
+    void testCreatedTitleIsStrippedAndTruncated() {
+        String longTitle = "x".repeat(GameSettings.MAX_TITLE_LENGTH + 10);
+        GameSettings newGameSettings = new GameSettings(gameSettingsRepository,
+                                                        new GameSetup(1, "  " + longTitle + "  ", "scmp_002",
+                                                                      GAME_SETUP.details()));
+
+        assertThat(newGameSettings.getGameTitle(), is("x".repeat(GameSettings.MAX_TITLE_LENGTH)));
+    }
+
+    @Test
+    void testTitleOptionIsStrippedAndTruncated() {
+        String longTitle = "y".repeat(GameSettings.MAX_TITLE_LENGTH + 10);
+
+        apply(new GameOption.Title(" " + longTitle));
+
+        assertThat(gameSettings.getGameTitle(), is("y".repeat(GameSettings.MAX_TITLE_LENGTH)));
+        assertThat(gameSettings.computeLaunchStats().title(), is("y".repeat(GameSettings.MAX_TITLE_LENGTH)));
+    }
+
+    static final List<String> INVALID_TITLES = List.of("", "   ", "Spiel für alle");
+
+    @ParameterizedTest
+    @FieldSource("INVALID_TITLES")
+    void testInvalidTitleOptionIsIgnored(@SkipInject String title) {
+        apply(new GameOption.Title(title));
+
+        assertThat(gameSettings.getGameTitle(), is("Test Game"));
+    }
+
+    @Test
+    void testLaunchStatsHaveSimModUids() {
+        when(gameSettingsRepository.findMod("uid-1")).thenReturn(new SimMod.Vault("uid-1", "Mod", true));
+        when(gameSettingsRepository.findMod("uid-2")).thenReturn(new SimMod.Unknown("uid-2"));
+
+        apply(new GPGMessage.GameMods.Uids(List.of("uid-1", "uid-2")));
+
+        assertThat(gameSettings.computeLaunchStats().simModUids(), is(Set.of("uid-1", "uid-2")));
+    }
+
     private static List<GPGMessage.Client.GameSetting> validGameSettings() {
         List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(List.of(
                 new GameOption.Slots(NUM_SLOTS),
@@ -121,7 +161,27 @@ class GameSettingsTest {
     }
 
     private void apply(List<? extends GPGMessage.Client.GameSetting> settings) {
-        settings.forEach(gameSettings::processGameSetting);
+        applyTo(gameSettings, settings);
+    }
+
+    /// Applies the settings, first registering each player given a slot option, as the game registers a player when it
+    /// launches them.
+    private static void applyTo(GameSettings target, List<? extends GPGMessage.Client.GameSetting> settings) {
+        settings.forEach(setting -> {
+            if (setting instanceof GPGMessage.PlayerOption(int playerId, _) &&
+                !target.getRegisteredPlayerMap().containsKey(playerId)) {
+                target.registerPlayer(player(playerId));
+            }
+            target.processGameSetting(setting);
+        });
+    }
+
+    private static GamePlayer player(int playerId) {
+        return switch (playerId) {
+            case PLAYER_1 -> HOST_PLAYER;
+            case PLAYER_2 -> OTHER_PLAYER;
+            default -> new GamePlayer(playerId, "player" + playerId);
+        };
     }
 
     private GameValidity computeValidity() {
@@ -353,8 +413,10 @@ class GameSettingsTest {
 
     @Test
     void noPlayersAreRegisteredByDefault() {
-        assertThat(gameSettings.getRegisteredPlayerMap(), is(Map.of()));
-        assertThat(gameSettings.snapshot().registeredPlayers(), is(List.of()));
+        GameSettings newGameSettings = gameSettingsInstance.get();
+
+        assertThat(newGameSettings.getRegisteredPlayerMap(), is(Map.of()));
+        assertThat(newGameSettings.snapshot().registeredPlayers(), is(List.of()));
     }
 
     @Test
@@ -373,7 +435,7 @@ class GameSettingsTest {
 
         gameSettings.registerPlayer(renamed);
 
-        assertThat(gameSettings.getRegisteredPlayerMap(), is(Map.of(PLAYER_1, renamed)));
+        assertThat(gameSettings.getRegisteredPlayerMap(), is(Map.of(PLAYER_1, renamed, PLAYER_2, OTHER_PLAYER)));
     }
 
     @Test
@@ -405,7 +467,7 @@ class GameSettingsTest {
 
         restored.restore(gameSettings.snapshot());
 
-        assertThat(restored.getRegisteredPlayerMap(), is(Map.of(PLAYER_1, HOST_PLAYER)));
+        assertThat(restored.getRegisteredPlayerMap(), is(Map.of(PLAYER_1, HOST_PLAYER, PLAYER_2, OTHER_PLAYER)));
     }
 
     @Test
@@ -475,9 +537,9 @@ class GameSettingsTest {
     /// needs, followed by `settings`.
     private GameSettings coopGameSettings(GPGMessage.Client.GameSetting... settings) {
         GameSettings coopSettings = new GameSettings(gameSettingsRepository, COOP_GAME_SETUP);
-        validGameSettings().forEach(coopSettings::processGameSetting);
-        validCoopOptions().forEach(coopSettings::processGameSetting);
-        List.of(settings).forEach(coopSettings::processGameSetting);
+        applyTo(coopSettings, validGameSettings());
+        applyTo(coopSettings, validCoopOptions());
+        applyTo(coopSettings, List.of(settings));
         return coopSettings;
     }
 
@@ -489,7 +551,7 @@ class GameSettingsTest {
     @Test
     void coopWithoutCoopOptionsIsWrongVictoryCondition() {
         GameSettings coopSettings = new GameSettings(gameSettingsRepository, COOP_GAME_SETUP);
-        validGameSettings().forEach(coopSettings::processGameSetting);
+        applyTo(coopSettings, validGameSettings());
 
         assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.WRONG_VICTORY_CONDITION));
     }
@@ -593,7 +655,7 @@ class GameSettingsTest {
     @Test
     void coopUnevenTeamsIsCoopNotRanked() {
         GameSettings coopSettings = coopGameSettings();
-        playerOptions(3, 3, TEAM_1).forEach(coopSettings::processGameSetting);
+        applyTo(coopSettings, playerOptions(3, 3, TEAM_1));
 
         assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.COOP_NOT_RANKED));
     }
@@ -608,7 +670,7 @@ class GameSettingsTest {
     @Test
     void coopWithThreeTeamsIsMultiTeam() {
         GameSettings coopSettings = coopGameSettings();
-        playerOptions(3, 3, 4).forEach(coopSettings::processGameSetting);
+        applyTo(coopSettings, playerOptions(3, 3, 4));
 
         assertThat(coopSettings.computeLaunchStats().validity(), is(GameValidity.MULTI_TEAM));
     }
@@ -835,6 +897,26 @@ class GameSettingsTest {
         apply(observerOptions(3));
 
         assertThat(gameSettings.computeLaunchStats().playerStats().size(), is(2));
+    }
+
+    /// A host can give slot options to any player id, but only players launched into the game count.
+    @Test
+    void playerNotInGameIsNotInGamePlayerStats() {
+        playerOptions(3, 3, TEAM_1).forEach(gameSettings::processGameSetting);
+
+        assertThat(gameSettings.computeLaunchStats().playerStats(),
+                   is(Set.of(new GamePlayerStats(new SlotHolder.Player(PLAYER_1), DEFAULT_FACTION, 1, TEAM_1, 1, 1),
+                             new GamePlayerStats(new SlotHolder.Player(PLAYER_2), DEFAULT_FACTION, 2, TEAM_2, 2,
+                                                 2))));
+        assertThat(computeValidity(), is(GameValidity.VALID));
+    }
+
+    @Test
+    void playerNotInGameDoesNotMakeASinglePlayerGameValid() {
+        apply(observerOptions(PLAYER_2));
+        playerOptions(3, 2, TEAM_2).forEach(gameSettings::processGameSetting);
+
+        assertThat(computeValidity(), is(GameValidity.SINGLE_PLAYER));
     }
 
     @Test

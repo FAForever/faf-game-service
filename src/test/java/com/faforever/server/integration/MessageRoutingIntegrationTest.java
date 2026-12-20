@@ -96,13 +96,14 @@ class MessageRoutingIntegrationTest extends IntegrationTestBase {
 
         Set<String> inbound = new HashSet<>();
         Set<String> outbound = new HashSet<>();
-        for (int i = 0; i < 7; i++) {
+        for (int i = 0; i < 8; i++) {
             JsonNode schema = json(rabbit.lobbyMessages().next(RabbitMQTestClient.LOBBY_QUEUE));
             assertThat(schema.path("route").asString(), is("game"));
             Set<String> direction = schema.path("direction").asString().equals("inbound") ? inbound : outbound;
             direction.add(schema.path("command").asString());
         }
         assertThat(inbound, is(Set.of("game_host", "game_join", "restore_game_session")));
-        assertThat(outbound, is(Set.of("game_info", "game_launch", "game_join_failed", "game_host_failed")));
+        assertThat(outbound, is(Set.of("game_info", "game_launch", "game_join_failed", "game_host_failed",
+                                       "game_restore_failed")));
     }
 }

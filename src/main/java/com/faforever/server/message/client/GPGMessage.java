@@ -294,9 +294,9 @@ public sealed interface GPGMessage {
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record TeamkillHappened(
             int time,
-            String victimId,
+            int victimId,
             String victimName,
-            String killerId,
+            int killerId,
             String killerName
     ) implements Client {}
 

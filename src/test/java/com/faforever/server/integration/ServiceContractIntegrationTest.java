@@ -8,6 +8,7 @@ import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import tools.jackson.databind.JsonNode;
 
+import java.util.Map;
 import java.util.Set;
 
 import static com.faforever.server.integration.ClientMessageCase.gpg;
@@ -74,6 +75,71 @@ class ServiceContractIntegrationTest extends IntegrationTestBase {
                                 {"game_id": %d, "rating_type": "ladder_1v1"}
                                 """.formatted(gameId), lobbyBody("success.gameResults.create", gameId),
                                 JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void achievementUpdate() throws InterruptedException, JSONException {
+        playGameWithStats();
+
+        JSONAssert.assertEquals("""
+                                {"playerId": %d, "achievementId": "c6e6039f-c543-424e-ab5f-b34df1336e81",
+                                 "operation": "INCREMENT", "steps": 1}
+                                """.formatted(HOST_ID),
+                                playerBody("request.achievement.update", HOST_ID, "achievementId",
+                                           "c6e6039f-c543-424e-ab5f-b34df1336e81"),
+                                JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void eventUpdate() throws InterruptedException, JSONException {
+        playGameWithStats();
+
+        JSONAssert.assertEquals("""
+                                {"playerId": %d, "eventId": "1b900d26-90d2-43d0-a64e-ed90b74c3704", "count": 1}
+                                """.formatted(HOST_ID),
+                                playerBody("request.event.update", HOST_ID, "eventId",
+                                           "1b900d26-90d2-43d0-a64e-ed90b74c3704"),
+                                JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    /// Plays a valid two player game the host wins as UEF, reporting the game stats achievements are computed from.
+    private void playGameWithStats() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        join(joinerSessionId, JOINER_ID, gameId);
+        setUpTwoPlayerGame(hostSessionId);
+        // Only valid games count for achievements
+        Map.of("Share", "FullShare", "AIReplacement", "Off", "FogOfWar", "explored", "CheatsEnabled", "false",
+               "GameSpeed", "normal", "PrebuiltUnits", "Off", "NoRushOption", "Off", "RestrictedCategories", 0,
+               "TeamLock", "locked", "Unranked", "No")
+           .forEach((key, value) -> send(gpg("GameOption", key, value), hostSessionId, HOST_ID));
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+        nextLobbyMessage("game.launch.success", forGame(gameId));
+
+        send(gpg("GameResult", 1, "victory 10"), hostSessionId, HOST_ID);
+        send(gpg("GameResult", 2, "defeat -1"), hostSessionId, HOST_ID);
+        send(gpg("JsonStats", """
+                              {"stats": [%s, %s]}
+                              """.formatted(humanArmyStats(HOST_NAME), humanArmyStats(JOINER_NAME))), hostSessionId,
+             HOST_ID);
+        send(gpg("GameState", "Ended"), hostSessionId, HOST_ID);
+        send(gpg("GameState", "Ended"), joinerSessionId, JOINER_ID);
+    }
+
+    private static String humanArmyStats(String name) {
+        return """
+               {"name": "%s", "type": "Human", "faction": 1, "general": {"score": 10, "lastupdatetick": 100},
+                "units": {}, "resources": {}}
+               """.formatted(name);
+    }
+
+    private String playerBody(String routingKey, int playerId, String idField, String id)
+            throws InterruptedException {
+        return rabbit.lobbyMessages().next(routingKey, received -> {
+            JsonNode message = json(received);
+            return message.path("playerId").asInt() == playerId && message.path(idField).asString().equals(id);
+        }).body();
     }
 
     @Test

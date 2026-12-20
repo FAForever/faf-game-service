@@ -19,6 +19,7 @@ import tools.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
@@ -181,19 +182,19 @@ class ServiceMessageSerializationTest {
 
     @Test
     void serializeGameLaunchFailure() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7));
+        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7, Set.of(1, 2)));
 
         JSONAssert.assertEquals("""
-                                {"@type": "failure", "game_id": 7}
+                                {"@type": "failure", "game_id": 7, "failed_player_ids": [1, 2]}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
-    void serializeGameLaunchFailureWithoutRequestId() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7));
+    void serializeGameLaunchFailureWithoutFailedPlayers() throws JSONException {
+        String json = jsonMapper.writeValueAsString(new GameLaunchResult.Failure(7, Set.of()));
 
         JSONAssert.assertEquals("""
-                                {"@type": "failure", "game_id": 7}
+                                {"@type": "failure", "game_id": 7, "failed_player_ids": []}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 

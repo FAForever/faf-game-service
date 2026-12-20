@@ -194,6 +194,11 @@ class GameHandlerTest {
                                NO_RATING_RANGE);
     }
 
+    private static GameDetails serviceGameDetails() {
+        return new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, MATCHMAKER, FAF_MOD, HOST,
+                               NO_RATING_RANGE);
+    }
+
     private static GameDetails coopGameDetails() {
         return new GameDetails(new Visibility.Public(Set.of()), null, GLOBAL, GameType.PlayerControlled.COOP, COOP_MOD,
                                HOST, NO_RATING_RANGE);
@@ -397,7 +402,7 @@ class GameHandlerTest {
             scheduledExecutorService.advance(PLAYER_TIMEOUT);
 
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertEquals(GameHandlerState.ENDED, gameHandler.getState());
         }
@@ -408,7 +413,7 @@ class GameHandlerTest {
 
             gameHandler.closeGame();
 
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertEquals(GameStatus.CLOSED, lastUpdate().gameInfo().state());
             assertEquals(GameHandlerState.ENDED, gameHandler.getState());
@@ -565,7 +570,7 @@ class GameHandlerTest {
 
             assertEquals(GameHandler.StartResult.REJECTED, launch(HOST));
 
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertEquals(GameHandlerState.ENDED, gameHandler.getState());
         }
@@ -776,7 +781,7 @@ class GameHandlerTest {
                                                                      new GameMessage.GameJoinFailed(null,
                                                                                                     "host_left_game",
                                                                                                     GAME_ID)));
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
         }
 
@@ -788,7 +793,7 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
             verify(lobbyEmitter, never()).send(OutboundGameMessage.forSession(PLAYER_SESSION_ID,
@@ -1052,7 +1057,7 @@ class GameHandlerTest {
 
             send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
@@ -1115,7 +1120,7 @@ class GameHandlerTest {
                                                                      new GameMessage.GameJoinFailed(null,
                                                                                                     "host_left_game",
                                                                                                     GAME_ID)));
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
         }
 
@@ -1175,6 +1180,109 @@ class GameHandlerTest {
     }
 
     @Nested
+    class FailedLaunch {
+
+        @Test
+        void testPlayerLeavingServiceGameLobbyCancelsIt() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+            joinLobby(OTHER);
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(PLAYER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, HOST.id())));
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, OTHER.id())));
+        }
+
+        @Test
+        void testPlayerGameEndedInServiceGameLobbyCancelsIt() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(PLAYER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testPlayerNotReachingServiceGameLobbyCancelsIt() {
+            hostLobby(serviceGameDetails());
+            launch(PLAYER);
+
+            scheduledExecutorService.advance(PLAYER_TIMEOUT);
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(PLAYER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testHostLeavingServiceGameBeforeHostingCancelsIt() {
+            initialize(serviceGameDetails());
+            launch(HOST);
+            launch(PLAYER);
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(HOST.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testHostDisconnectedFromServiceGameLobbyIsFailed() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+
+            disconnect(HOST);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(HOST.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testPlayerLaunchSendFailureCancelsServiceGameWithoutFailingThem() {
+            hostLobby(serviceGameDetails());
+            when(lobbyEmitter.send(ArgumentMatchers.<OutboundGameMessage<GameMessage.Server>>any())).thenThrow(
+                    new RuntimeException("not delivered"));
+
+            assertEquals(GameHandler.StartResult.REJECTED, launch(PLAYER));
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testPlayerLeavingLiveServiceGameKeepsItOpen() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testPlayerLeavingCustomGameLobbyIsNotFailed() {
+            hostLobby();
+            joinLobby(PLAYER);
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+    }
+
+    @Nested
     class DisconnectedPlayers {
 
         @Test
@@ -1190,7 +1298,7 @@ class GameHandlerTest {
             scheduledExecutorService.advance(Duration.ofSeconds(1));
 
             assertEquals(GameHandlerState.ENDED, gameHandler.getState());
-            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID)),
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
         }
 
@@ -2140,7 +2248,7 @@ class GameHandlerTest {
             gameHandler.closeGame();
 
             assertEquals(snapshotsBefore, recordedEvents.ofType(GameSnapshotEvent.class).size());
-            assertTrue(recordedEvents.contains(new GameLifecycleEvent.Cancelled(GAME_ID)));
+            assertTrue(recordedEvents.contains(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())));
         }
 
         @Test
@@ -2201,7 +2309,7 @@ class GameHandlerTest {
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
 
             assertTrue(closed());
-            assertTrue(recordedEvents.contains(new GameLifecycleEvent.Cancelled(GAME_ID)));
+            assertTrue(recordedEvents.contains(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())));
         }
 
         @Test

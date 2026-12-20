@@ -104,7 +104,7 @@ class GameRegistryTest {
     }
 
     private void close(int gameId) {
-        gameRegistry.onGameClosed(new GameLifecycleEvent.Cancelled(gameId));
+        gameRegistry.onGameClosed(new GameLifecycleEvent.Cancelled(gameId, Set.of()));
     }
 
     private void newSession() {

@@ -5,6 +5,7 @@ import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
 
 import java.time.Instant;
+import java.util.Set;
 
 public sealed interface GameLifecycleEvent extends GameEvent {
 
@@ -25,7 +26,13 @@ public sealed interface GameLifecycleEvent extends GameEvent {
     ) implements GameLifecycleEvent.Closed {}
 
     record Cancelled(
-            int gameId
-    ) implements GameLifecycleEvent.Closed {}
+            int gameId,
+            Set<Integer> failedPlayerIds
+    ) implements GameLifecycleEvent.Closed {
+
+        public Cancelled {
+            failedPlayerIds = Set.copyOf(failedPlayerIds);
+        }
+    }
 
 }

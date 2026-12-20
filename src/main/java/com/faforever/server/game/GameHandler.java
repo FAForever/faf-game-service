@@ -173,7 +173,7 @@ class GameHandler {
                 return StartResult.STARTED;
             } catch (RuntimeException e) {
                 LOG.warn("Unable to send launch message", e);
-                removePlayerConnection(playerConnection);
+                removePlayerConnection(playerConnection, false);
                 return StartResult.REJECTED;
             }
         });
@@ -260,6 +260,10 @@ class GameHandler {
     }
 
     void closeGame() {
+        closeGame(Set.of());
+    }
+
+    private void closeGame(Set<Integer> failedPlayerIds) {
         withLock(() -> {
             GameHandlerState stateAtEnd = state;
             if (stateAtEnd == GameHandlerState.ENDED) {
@@ -281,7 +285,7 @@ class GameHandler {
             switch (stateAtEnd) {
                 case INITIALIZING, LOBBY -> {
                     LOG.info("Game cancelled before launching, from {}", stateAtEnd);
-                    gameEvent.fire(new GameLifecycleEvent.Cancelled(gameId));
+                    gameEvent.fire(new GameLifecycleEvent.Cancelled(gameId, failedPlayerIds));
                 }
                 case LIVE -> {
                     LOG.info("Game finished normally");
@@ -367,7 +371,7 @@ class GameHandler {
                 recordSnapshot();
             }
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
-            case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection);
+            case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection, true);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
             case GPGMessage.GameResult gameResult -> {
                 gameResults.handleGameResults(playerId, gameResult);
@@ -423,7 +427,7 @@ class GameHandler {
             case GPGMessage.GameState.Value.Known.LAUNCHING -> onPlayerLaunching(playerConnection);
             case GPGMessage.GameState.Value.Known.ENDED -> {
                 LOG.info("Player game closed");
-                removePlayerConnection(playerConnection);
+                removePlayerConnection(playerConnection, true);
             }
             case GPGMessage.GameState.Value.Unknown(String unknownState) ->
                     LOG.warn("Unknown game state received {}", unknownState);
@@ -525,7 +529,7 @@ class GameHandler {
         if (state != GameHandlerState.LOBBY) {
             LOG.error("Not joining player {} to game that is not in the lobby but {}", joiner.player.id(), state);
             sendJoinFailed(joiner, "game_not_ready");
-            removePlayerConnection(joiner);
+            removePlayerConnection(joiner, false);
             return;
         }
 
@@ -559,7 +563,7 @@ class GameHandler {
                                                          new GameMessage.GameJoinFailed(null, reason, gameId)));
     }
 
-    private void removePlayerConnection(PlayerConnection playerConnection) {
+    private void removePlayerConnection(PlayerConnection playerConnection, boolean playerAbandoned) {
         playerConnection.stopTimeout();
         int playerId = playerConnection.player.id();
         if (!playerConnections.remove(playerId, playerConnection)) {
@@ -578,6 +582,12 @@ class GameHandler {
 
         if (state == GameHandlerState.LOBBY) {
             gameSettings.removePlayer(playerId);
+        }
+
+        if (isServiceControlledBeforeLaunch()) {
+            LOG.info("Cancelling service controlled game, player {} left before launch", playerId);
+            closeGame(playerAbandoned ? Set.of(playerId) : Set.of());
+            return;
         }
         publishUpdate();
 
@@ -618,14 +628,22 @@ class GameHandler {
         if (allDisconnectedFuture.isDone()) {
             allDisconnectedFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
                 if (state != GameHandlerState.ENDED && noneConnectedToServer(requiredConnections())) {
-                    closeGame();
+                    closeGame(isServiceControlledBeforeLaunch() ? Set.of(details.host().id()) : Set.of());
                 }
             }), DISCONNECT_GRACE_PERIOD.toMillis(), TimeUnit.MILLISECONDS);
         }
     }
 
+    private boolean isBeforeLaunch() {
+        return state == GameHandlerState.INITIALIZING || state == GameHandlerState.LOBBY;
+    }
+
+    private boolean isServiceControlledBeforeLaunch() {
+        return details.gameType() instanceof GameType.ServiceControlled && isBeforeLaunch();
+    }
+
     private List<PlayerConnection> requiredConnections() {
-        if (state == GameHandlerState.INITIALIZING || state == GameHandlerState.LOBBY) {
+        if (isBeforeLaunch()) {
             return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
         }
         return List.copyOf(playerConnections.values());
@@ -638,7 +656,7 @@ class GameHandler {
     private Future<?> scheduleTimeout(PlayerConnection playerConnection) {
         return scheduledExecutorService.schedule(() -> withLock(() -> {
             if (playerConnection.stage == PlayerConnectionStage.LAUNCHING && state != GameHandlerState.ENDED) {
-                removePlayerConnection(playerConnection);
+                removePlayerConnection(playerConnection, true);
             }
         }), PLAYER_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }

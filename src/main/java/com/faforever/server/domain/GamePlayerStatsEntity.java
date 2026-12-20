@@ -51,18 +51,14 @@ public class GamePlayerStatsEntity extends AbstractEntity {
     @Column(name = "deviation")
     private double deviation;
 
-    @Column(name = "after_mean")
-    private double afterMean;
-
-    @Column(name = "after_deviation")
-    private double afterDeviation;
-
     @Column(name = "score")
     private int score;
 
+    @SuppressWarnings("unused")
     @Column(name = "scoreTime")
     private @Nullable Instant scoreTime;
 
+    @SuppressWarnings("unused")
     @Column(name = "result")
     @Enumerated(EnumType.STRING)
     private @Nullable GameOutcome outcome;

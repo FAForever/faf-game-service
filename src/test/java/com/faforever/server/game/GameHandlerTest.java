@@ -1772,7 +1772,6 @@ class GameHandlerTest {
             send(PLAYER, new GPGMessage.GameEnded());
         }
 
-        /// Two players need two minutes.
         @Test
         void testCustomGameEndedWithinAMinutePerPlayerIsTooShort() {
             startLiveGame();

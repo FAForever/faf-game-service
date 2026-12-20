@@ -192,6 +192,7 @@ class GameAchievementPublisher {
 
         boolean nearlyDeadAcu = ACUS.stream()
                                     .map(blueprints::get)
+                                    .filter(Objects::nonNull)
                                     .mapToDouble(acu -> Objects.requireNonNullElse(acu.lowestHealth(), 0.0))
                                     .anyMatch(acuHealth -> acuHealth > 0 && acuHealth < 500);
         if (survived && nearlyDeadAcu) {

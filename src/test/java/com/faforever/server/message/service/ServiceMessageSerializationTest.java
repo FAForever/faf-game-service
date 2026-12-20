@@ -212,38 +212,38 @@ class ServiceMessageSerializationTest {
 
     @Test
     void serializeAchievementIncrement() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Increment(42, "achievement-id", 3));
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Increment(42, Achievement.ADDICT, 3));
 
         JSONAssert.assertEquals("""
-                                {"playerId": 42, "achievementId": "achievement-id", "operation": "INCREMENT", "steps": 3}
+                                {"playerId": 42, "achievementId": "805f268c-88aa-4073-aa2b-ea30700f70d6", "operation": "INCREMENT", "steps": 3}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
     void serializeAchievementSetStepsAtLeast() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new AchievementUpdate.SetStepsAtLeast(42, "achievement-id", 3));
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.SetStepsAtLeast(42, Achievement.ADDICT, 3));
 
         JSONAssert.assertEquals("""
-                                {"playerId": 42, "achievementId": "achievement-id", "operation": "SET_STEPS_AT_LEAST",
+                                {"playerId": 42, "achievementId": "805f268c-88aa-4073-aa2b-ea30700f70d6", "operation": "SET_STEPS_AT_LEAST",
                                  "steps": 3}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
     void serializeAchievementUnlock() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Unlock(42, "achievement-id"));
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Unlock(42, Achievement.ADDICT));
 
         JSONAssert.assertEquals("""
-                                {"playerId": 42, "achievementId": "achievement-id", "operation": "UNLOCK"}
+                                {"playerId": 42, "achievementId": "805f268c-88aa-4073-aa2b-ea30700f70d6", "operation": "UNLOCK"}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
     @Test
     void serializeAchievementReveal() throws JSONException {
-        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Reveal(42, "achievement-id"));
+        String json = jsonMapper.writeValueAsString(new AchievementUpdate.Reveal(42, Achievement.ADDICT));
 
         JSONAssert.assertEquals("""
-                                {"playerId": 42, "achievementId": "achievement-id", "operation": "REVEAL"}
+                                {"playerId": 42, "achievementId": "805f268c-88aa-4073-aa2b-ea30700f70d6", "operation": "REVEAL"}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 

@@ -156,10 +156,11 @@ mp:
       game-inbound:
         connector: smallrye-rabbitmq
         queue:
-          name: game.message.game.${reference.faf.instance-id}
+          name: game.message.game.shared
           durable: true
           exclusive: false
           auto-delete: false
+          single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
@@ -172,10 +173,11 @@ mp:
       gpg-inbound:
         connector: smallrye-rabbitmq
         queue:
-          name: game.message.gpg.${reference.faf.instance-id}
+          name: game.message.gpg.shared
           durable: true
           exclusive: false
           auto-delete: false
+          single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
@@ -213,10 +215,11 @@ mp:
           name: ${reference.faf.lobby-exchange}
           durable: true
         queue:
-          name: game.launch.request.${reference.faf.instance-id}
+          name: game.launch.request.shared
           durable: true
           exclusive: false
           auto-delete: false
+          single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
         routing-keys: ${reference.faf.routing-key.game-launch-request}
         pausable:

@@ -12,6 +12,8 @@ FROM game_join_log;
 DELETE
 FROM teamkills;
 DELETE
+FROM game_desync;
+DELETE
 FROM game_player_stats;
 DELETE
 FROM game_stats;

@@ -13,6 +13,7 @@ import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
+import com.faforever.server.game.event.GameDesyncEvent;
 import com.faforever.server.game.event.GameEvent;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GamePlayerEvent;
@@ -370,10 +371,7 @@ class GameHandler {
             }
             case GPGMessage.Bottleneck bottleneck -> LOG.debug("Bottleneck detected: {}", bottleneck);
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
-            case GPGMessage.Desync _ -> {
-                gameResults.recordDesync();
-                recordSnapshot();
-            }
+            case GPGMessage.Desync _ -> handleDesync(playerId);
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
             case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection, true);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
@@ -457,6 +455,17 @@ class GameHandler {
         checkAllGone();
 
         gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, gameSettings.computeLaunchStats()));
+    }
+
+    private void handleDesync(int playerId) {
+        gameResults.recordDesync();
+        Instant launchedAt = this.launchedAt;
+        if (state == GameHandlerState.LIVE && launchedAt != null && gameResults.recordDesyncReporter(playerId)) {
+            Instant reportedAt = instantSource.instant();
+            int gameTime = Math.toIntExact(Duration.between(launchedAt, reportedAt).toSeconds());
+            gameEvent.fire(new GameDesyncEvent(gameId, playerId, reportedAt, gameTime));
+        }
+        recordSnapshot();
     }
 
     /// Every player's game runs the sim and reports the same teamkill, so each is recorded once. Only teamkills between

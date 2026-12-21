@@ -126,6 +126,7 @@ public record GameSnapshot(
 
     public record Results(
             long desyncs,
+            Set<Integer> desyncReporters,
             List<ReportedOperation> reportedOperations,
             List<ReportedResult> reportedResults,
             List<ReportedStats> reportedStats,
@@ -133,6 +134,7 @@ public record GameSnapshot(
     ) {
 
         public Results {
+            desyncReporters = Set.copyOf(desyncReporters);
             reportedOperations = List.copyOf(reportedOperations);
             reportedResults = List.copyOf(reportedResults);
             reportedStats = List.copyOf(reportedStats);

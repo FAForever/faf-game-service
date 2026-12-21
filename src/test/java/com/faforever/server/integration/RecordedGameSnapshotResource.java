@@ -54,6 +54,7 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
                                              },
                                              "results": {
                                                "desyncs": 0,
+                                               "desync_reporters": [],
                                                "reported_operations": [],
                                                "reported_results": [],
                                                "reported_stats": [],

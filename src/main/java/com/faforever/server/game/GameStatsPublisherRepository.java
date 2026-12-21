@@ -3,6 +3,7 @@ package com.faforever.server.game;
 import com.faforever.server.domain.CoopLeaderboardEntity;
 import com.faforever.server.domain.CoopMapEntity;
 import com.faforever.server.domain.DataStores;
+import com.faforever.server.domain.GameDesyncEntity;
 import com.faforever.server.domain.GameEntity;
 import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GamePlayerStatsEntity;
@@ -82,6 +83,9 @@ interface GameStatsPublisherRepository {
     @Insert
     void insertTeamkill(TeamkillEntity teamkill);
 
+    @Insert
+    void insertDesync(GameDesyncEntity desync);
+
     @Query("update GameEntity e set e.endDateTime = :endInstant, e.validity = :validity where e.id = :gameId")
     @Transactional(Transactional.TxType.MANDATORY)
     void updateGameEndStats(int gameId, Instant endInstant, GameValidity validity);
@@ -102,14 +106,16 @@ interface GameStatsPublisherRepository {
     default void saveFinishStats(int gameId, Instant endInstant, GameFinishStats finishStats) {
         updateGameEndStats(gameId, endInstant, finishStats.outcomeStats().validity());
         switch (finishStats.outcomeStats()) {
-            case GameOutcomeStats.NonCoop(_, Set<TeamResult> teamResults) -> {
-                teamResults.stream()
-                           .map(TeamResult::armyResultsMap)
-                           .map(Map::entrySet)
-                           .flatMap(Collection::stream)
-                           .forEach(armyResultEntry -> saveArmyResult(gameId, endInstant, armyResultEntry.getKey(),
-                                                                      armyResultEntry.getValue()));
-            }
+            case GameOutcomeStats.NonCoop(_, Set<TeamResult> teamResults) -> teamResults.stream()
+                                                                                        .map(TeamResult::armyResultsMap)
+                                                                                        .map(Map::entrySet)
+                                                                                        .flatMap(Collection::stream)
+                                                                                        .forEach(
+                                                                                                armyResultEntry -> saveArmyResult(
+                                                                                                        gameId,
+                                                                                                        endInstant,
+                                                                                                        armyResultEntry.getKey(),
+                                                                                                        armyResultEntry.getValue()));
             case GameOutcomeStats.Coop(_, String mapName, int numPlayers, GameOperationResult operationResult) -> {
                 if (finishStats.outcomeStats().validity() != GameValidity.COOP_NOT_RANKED) {
                     return;

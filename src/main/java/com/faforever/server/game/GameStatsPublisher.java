@@ -1,10 +1,12 @@
 package com.faforever.server.game;
 
+import com.faforever.server.domain.GameDesyncEntity;
 import com.faforever.server.domain.TeamkillEntity;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameLaunchStats;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
+import com.faforever.server.game.event.GameDesyncEvent;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GameTeamkillEvent;
 import com.faforever.server.message.service.GameLaunchResult;
@@ -76,6 +78,15 @@ class GameStatsPublisher {
                     new TeamkillEntity(event.teamkillerId(), event.victimId(), event.gameId(), event.gameTime()));
         } catch (RuntimeException e) {
             LOG.warn("Unable to save teamkill: {}", event, e);
+        }
+    }
+
+    void desync(@Observes GameDesyncEvent event) {
+        try {
+            gameStatsPublisherRepository.insertDesync(
+                    new GameDesyncEntity(event.gameId(), event.playerId(), event.reportedAt(), event.gameTime()));
+        } catch (RuntimeException e) {
+            LOG.warn("Unable to save desync: {}", event, e);
         }
     }
 }

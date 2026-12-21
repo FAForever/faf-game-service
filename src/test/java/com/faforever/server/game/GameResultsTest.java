@@ -69,6 +69,7 @@ class GameResultsTest {
         gameResults.handleGameResults(PLAYER_2, new GPGMessage.GameResult(2, new ResultDetails(MUTUAL_DRAW, -1,
                                                                                                List.of())));
         gameResults.recordDesync();
+        gameResults.recordDesyncReporter(PLAYER_1);
 
         GameResults restored = new GameResults();
         restored.restore(gameResults.snapshot());
@@ -76,6 +77,8 @@ class GameResultsTest {
         assertThat(Set.copyOf(restored.snapshot().reportedResults()),
                    is(Set.copyOf(gameResults.snapshot().reportedResults())));
         assertThat(restored.snapshot().desyncs(), is(1L));
+        assertThat(restored.recordDesyncReporter(PLAYER_1), is(false));
+        assertThat(restored.recordDesyncReporter(PLAYER_2), is(true));
         assertThat(restored.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null),
                    is(gameResults.computeOutcomeStatsNonCoop(GameValidity.VALID, ONE_VS_ONE, null)));
     }

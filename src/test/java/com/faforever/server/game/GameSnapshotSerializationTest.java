@@ -60,7 +60,7 @@ class GameSnapshotSerializationTest {
                                                                                             new GameSnapshot.Mod(
                                                                                                     "uid-2", null,
                                                                                                     false))),
-                                                          new GameSnapshot.Results(3,
+                                                          new GameSnapshot.Results(3, Set.of(1),
                                                                                    List.of(new GameSnapshot.ReportedOperation(
                                                                                            1,
                                                                                            new GameOperationResult(true,
@@ -138,6 +138,7 @@ class GameSnapshotSerializationTest {
                                  },
                                  "results": {
                                    "desyncs": 3,
+                                   "desync_reporters": [1],
                                    "reported_operations": [
                                      {
                                        "player_id": 1,

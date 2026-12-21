@@ -1,6 +1,7 @@
 package com.faforever.server.integration;
 
 import com.faforever.server.domain.CoopLeaderboardEntity;
+import com.faforever.server.domain.GameDesyncEntity;
 import com.faforever.server.domain.GameEntity;
 import com.faforever.server.domain.GameOutcome;
 import com.faforever.server.domain.GamePlayerStatsEntity;
@@ -9,6 +10,7 @@ import com.faforever.server.domain.GameVictory;
 import com.faforever.server.domain.ModStatsEntity;
 import com.faforever.server.domain.TeamkillEntity;
 import com.faforever.server.domain._CoopLeaderboardEntity;
+import com.faforever.server.domain._GameDesyncEntity;
 import com.faforever.server.domain._GameEntity;
 import com.faforever.server.domain._GamePlayerStatsEntity;
 import com.faforever.server.domain._ModStatsEntity;
@@ -136,6 +138,26 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
                 _TeamkillEntity.teamkillerId.equalTo(HOST_ID),
                 _TeamkillEntity.victimId.equalTo(JOINER_ID),
                 _TeamkillEntity.gameTime.equalTo(300))));
+    }
+
+    @Test
+    void desyncIsRecorded() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long joinerSessionId = connect(JOINER_ID);
+        join(joinerSessionId, JOINER_ID, gameId);
+        setUpTwoPlayerGame(hostSessionId);
+        send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
+        nextLobbyMessage("game.launch.success", forGame(gameId));
+
+        // The game keeps reporting the desync
+        send(gpg("Desync", 10, 1, "hash1", "hash2"), hostSessionId, HOST_ID);
+        send(gpg("Desync", 11, 1, "hash1", "hash2"), hostSessionId, HOST_ID);
+
+        eventually().until(() -> testDatabase.exists(GameDesyncEntity.class, Restrict.all(
+                _GameDesyncEntity.id_gameId.equalTo(gameId),
+                _GameDesyncEntity.id_playerId.equalTo(HOST_ID),
+                _GameDesyncEntity.gameTime.notNull())));
     }
 
     /// A title longer than the database column must not stop the game from being recorded.

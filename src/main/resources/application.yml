@@ -49,7 +49,7 @@ quarkus:
     profile: test,devservices
 
 faf:
-  minimum-database-version: 144
+  minimum-database-version: 146
   max-message-queue-size: ${MAX_MESSAGE_QUEUE_SIZE:1000}
   game-snapshot:
     # A game whose last change is older than this when the service starts is closed rather than resumed

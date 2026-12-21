@@ -57,11 +57,19 @@ class GameResults {
     private final Map<Integer, Map<Integer, ResultDetails>> reportedArmyResults = new ConcurrentHashMap<>();
     private final Map<String, Map<Integer, JsonStatsPayload.ArmyStats>> reportedArmyStats = new ConcurrentHashMap<>();
     private final Map<Integer, GameOperationResult> reportedOperationResults = new ConcurrentHashMap<>();
+    private final Set<Integer> desyncReporters = ConcurrentHashMap.newKeySet();
     private long desyncs;
     private boolean ratingEnforced;
 
     void recordDesync() {
         desyncs++;
+    }
+
+    /// The game keeps reporting a desync for as long as it stays desynced, so only a player's first report counts.
+    ///
+    /// @return whether this is the player's first desync report
+    boolean recordDesyncReporter(int playerId) {
+        return desyncReporters.add(playerId);
     }
 
     void enforceRating() {
@@ -142,11 +150,14 @@ class GameResults {
                                                                                                   entry.getKey(),
                                                                                                   entry.getValue()))
                                                                                           .toList();
-        return new GameSnapshot.Results(desyncs, reportedOperations, reportedResults, reportedStats, ratingEnforced);
+        return new GameSnapshot.Results(desyncs, Set.copyOf(desyncReporters), reportedOperations, reportedResults,
+                                        reportedStats, ratingEnforced);
     }
 
     void restore(GameSnapshot.Results results) {
         desyncs = results.desyncs();
+        desyncReporters.clear();
+        desyncReporters.addAll(results.desyncReporters());
         ratingEnforced = results.ratingEnforced();
         reportedOperationResults.clear();
         results.reportedOperations()

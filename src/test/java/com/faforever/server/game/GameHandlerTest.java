@@ -20,6 +20,7 @@ import com.faforever.server.game.dto.stat.GameOperationResult;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.game.dto.stat.TeamResult;
+import com.faforever.server.game.event.GameDesyncEvent;
 import com.faforever.server.game.event.GameEvent;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GamePlayerEvent;
@@ -138,7 +139,8 @@ class GameHandlerTest {
     private static final GameSnapshot.Settings SETTINGS_SNAPSHOT = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
                                                                                              List.of(), List.of(),
                                                                                              List.of(), List.of());
-    private static final GameSnapshot.Results NO_RESULTS = new GameSnapshot.Results(0, List.of(), List.of(), List.of(),
+    private static final GameSnapshot.Results NO_RESULTS = new GameSnapshot.Results(0, Set.of(), List.of(), List.of(),
+                                                                                    List.of(),
                                                                                     false);
     private static final Instant HOSTED_AT = Instant.parse("2026-12-16T10:00:00Z");
     private static final Instant LAUNCHED_AT = Instant.parse("2026-12-16T10:05:00Z");
@@ -1955,6 +1957,32 @@ class GameHandlerTest {
         }
 
         @Test
+        void testDesyncIsRecordedOncePerPlayer() {
+            startLiveGame();
+            scheduledExecutorService.advance(Duration.ofSeconds(90));
+
+            send(HOST, new GPGMessage.Desync(1, HOST_ARMY, "a", "b"));
+            send(HOST, new GPGMessage.Desync(2, HOST_ARMY, "a", "b"));
+            Instant hostReportedAt = scheduledExecutorService.instant();
+            scheduledExecutorService.advance(Duration.ofSeconds(10));
+            send(PLAYER, new GPGMessage.Desync(3, PLAYER_ARMY, "a", "b"));
+
+            assertEquals(List.of(new GameDesyncEvent(GAME_ID, HOST.id(), hostReportedAt, 90),
+                                 new GameDesyncEvent(GAME_ID, PLAYER.id(), hostReportedAt.plusSeconds(10), 100)),
+                         recordedEvents.ofType(GameDesyncEvent.class));
+        }
+
+        @Test
+        void testDesyncInLobbyIsNotRecorded() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            send(HOST, new GPGMessage.Desync(1, HOST_ARMY, "a", "b"));
+
+            assertTrue(recordedEvents.ofType(GameDesyncEvent.class).isEmpty());
+        }
+
+        @Test
         void testTeamkillInLobbyIsIgnored() {
             hostLobby();
             joinLobby(PLAYER);
@@ -2269,6 +2297,7 @@ class GameHandlerTest {
 
             GameSnapshot.Results results = lastSaved().results();
             assertEquals(1, results.desyncs());
+            assertEquals(Set.of(PLAYER.id()), results.desyncReporters());
             assertEquals(List.of(new GameSnapshot.ReportedResult(HOST_ARMY, HOST.id(), "VICTORY", 10, List.of())),
                          results.reportedResults());
         }
@@ -2417,7 +2446,8 @@ class GameHandlerTest {
                     new GameSnapshot.ReportedResult(HOST_ARMY, HOST.id(), "VICTORY", 10, List.of()),
                     new GameSnapshot.ReportedResult(PLAYER_ARMY, HOST.id(), "DEFEAT", -10, List.of()));
             List<GameSnapshot.ReportedStats> reportedStats = List.of();
-            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(), reportedResults, reportedStats,
+            GameSnapshot.Results results = new GameSnapshot.Results(0, Set.of(), List.of(), reportedResults,
+                                                                    reportedStats,
                                                                     false);
             restore(snapshot(GameHandlerState.LIVE, List.of(joined(HOST), joined(PLAYER)), results));
             assertTrue(isVisibleWithoutLookingUpRating(OTHER));
@@ -2446,7 +2476,7 @@ class GameHandlerTest {
         void testRestoredLiveGameFinishesWithRestoredJsonStats() {
             JsonStatsPayload.ArmyStats hostStats = armyStats(HOST.name(), 100);
             JsonStatsPayload.ArmyStats playerStats = armyStats(PLAYER.name(), 100);
-            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(), List.of(),
+            GameSnapshot.Results results = new GameSnapshot.Results(0, Set.of(), List.of(), List.of(),
                                                                     List.of(new GameSnapshot.ReportedStats(HOST.name(),
                                                                                                            HOST.id(),
                                                                                                            hostStats),
@@ -2480,7 +2510,8 @@ class GameHandlerTest {
         void testRestoredCoopGameFinishesWithRestoredOperation() {
             when(gameSettings.computeLaunchStats()).thenReturn(launchStats(GameValidity.COOP_NOT_RANKED, PLAYER_STATS));
             GameOperationResult operationResult = new GameOperationResult(true, true, COMPLETION_TIME);
-            GameSnapshot.Results results = new GameSnapshot.Results(0, List.of(new GameSnapshot.ReportedOperation(
+            GameSnapshot.Results results = new GameSnapshot.Results(0, Set.of(),
+                                                                    List.of(new GameSnapshot.ReportedOperation(
                     HOST.id(), operationResult)), List.of(), List.of(), false);
             GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LIVE, HOSTED_AT, LAUNCHED_AT,
                                                      GameSnapshot.Details.of(coopGameDetails()),

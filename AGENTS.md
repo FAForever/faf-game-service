@@ -33,8 +33,9 @@ Use the Gradle wrapper (`./gradlew` on POSIX, `.\gradlew.bat` on Windows).
 | Dev mode                                | `./gradlew quarkusDev` (needs MariaDB, PostgreSQL and RabbitMQ, see `application.yml`) |
 
 Dev Services are disabled (`quarkus.devservices.enabled: false`), so dev mode connects to the databases and broker
-configured by the `DATABASE_*`, `LOBBY_DATABASE_*`, `GAME_SNAPSHOTS_DATABASE_*` and `RABBITMQ_*` environment variables,
-by default on `localhost` (for example from the FAForever gitops-stack Tilt setup).
+configured by the `LOBBY_DATABASE_*` (MariaDB), `SNAPSHOT_DATABASE_*` (PostgreSQL) and `RABBITMQ_*` environment
+variables, with `DATABASE_USERNAME` and `DATABASE_PASSWORD` shared by both databases, by default on `localhost` (for
+example from the FAForever gitops-stack Tilt setup).
 
 ## Layout
 

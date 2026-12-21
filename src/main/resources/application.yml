@@ -165,6 +165,7 @@ mp:
         exchange:
           name: ${reference.faf.client-exchange}
           durable: true
+        consumer-exclusive: true
         routing-keys: ${reference.faf.routing-key.game-inbound}
         # Paused until GameSnapshotRestorer has restored the recorded games (GameSnapshotRestorer.PAUSED_CHANNELS)
         pausable:
@@ -182,6 +183,7 @@ mp:
         exchange:
           name: ${reference.faf.client-exchange}
           durable: true
+        consumer-exclusive: true
         routing-keys: ${reference.faf.routing-key.gpg-inbound}
         pausable:
           ~: true
@@ -221,6 +223,7 @@ mp:
           auto-delete: false
           single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
+        consumer-exclusive: true
         routing-keys: ${reference.faf.routing-key.game-launch-request}
         pausable:
           ~: true

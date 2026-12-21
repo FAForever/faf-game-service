@@ -80,7 +80,14 @@ class GameSnapshotRecorder {
         }
 
         try {
-            writerExecutor.execute(() -> write(gameId));
+            writerExecutor.execute(() -> {
+                MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
+                try {
+                    write(gameId);
+                } finally {
+                    MDC.remove(MDCInterceptor.GAME_ID);
+                }
+            });
         } catch (RejectedExecutionException _) {
             pendingWrites.remove(gameId, write);
             LOG.info("Not recording game {} after the snapshot writer shut down", gameId);
@@ -122,7 +129,7 @@ class GameSnapshotRecorder {
             case PendingWrite.Delete _ -> "delete";
         };
         boolean success = false;
-        try (var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
+        try {
             switch (write) {
                 case PendingWrite.Save(GameSnapshot snapshot, Instant recordedAt) -> gameSnapshotRepository.save(
                         new GameSnapshotEntity(gameId, FORMAT_VERSION, jsonMapper.writeValueAsString(snapshot),
@@ -143,7 +150,8 @@ class GameSnapshotRecorder {
         List<Recorded> recorded = new ArrayList<>();
         for (GameSnapshotEntity entity : gameSnapshotRepository.findAll()) {
             int gameId = entity.getGameId();
-            try (var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
+            MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
+            try {
                 if (entity.getFormatVersion() != FORMAT_VERSION) {
                     LOG.warn("Discarding game snapshot in format {}, this release reads format {}",
                              entity.getFormatVersion(), FORMAT_VERSION);
@@ -158,6 +166,8 @@ class GameSnapshotRecorder {
                     LOG.warn("Discarding unreadable game snapshot", e);
                     gameSnapshotRepository.deleteByGameId(gameId);
                 }
+            } finally {
+                MDC.remove(MDCInterceptor.GAME_ID);
             }
         }
         return recorded;

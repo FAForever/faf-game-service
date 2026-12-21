@@ -64,7 +64,8 @@ class GameSnapshotRestorer {
         int restored = 0;
         for (GameSnapshotRecorder.Recorded recorded : recordedGames) {
             GameSnapshot snapshot = recorded.snapshot();
-            try (var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(snapshot.gameId()))) {
+            MDC.put(MDCInterceptor.GAME_ID, String.valueOf(snapshot.gameId()));
+            try {
                 GameHandler gameHandler = restore(snapshot);
                 restored++;
                 if (recorded.recordedAt().isBefore(staleBefore)) {
@@ -73,6 +74,8 @@ class GameSnapshotRestorer {
                 }
             } catch (RuntimeException e) {
                 LOG.warn("Unable to restore game", e);
+            } finally {
+                MDC.remove(MDCInterceptor.GAME_ID);
             }
         }
         LOG.info("Restored {} of {} recorded games", restored, recordedGames.size());

@@ -253,13 +253,16 @@ class GameHandler {
         try {
             gpgMessageExecutor.execute(() -> withLock(() -> processGPGMessage(message)));
         } catch (RejectedExecutionException e) {
-            try (var _ = MDC.putCloseable(MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
+            MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
+            try {
                 if (gpgMessageExecutor.isShutdown()) {
                     LOG.info("Dropping gpg message queued after game closed");
                 } else {
                     LOG.warn("Unable to queue gpg message due to full capacity");
                     gameMetrics.gpgMessageDropped();
                 }
+            } finally {
+                MDC.remove(MDCInterceptor.GAME_ID);
             }
         }
     }
@@ -332,14 +335,18 @@ class GameHandler {
     }
 
     private void processGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
-        try (var _ = MDC.putCloseable(MDCInterceptor.SESSION_ID,
-                                      String.valueOf(message.sessionId())); var _ = MDC.putCloseable(
-                MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId())); var _ = MDC.putCloseable(
-                MDCInterceptor.GAME_ID, String.valueOf(gameId))) {
+        MDC.put(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
+        MDC.put(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
+        MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
+        try {
             gameMetrics.timeGpgMessage(message.message().content().getClass().getSimpleName(),
                                        () -> handleGPGMessage(message));
         } catch (RuntimeException e) {
             LOG.warn("Unable to process gpg message", e);
+        } finally {
+            MDC.remove(MDCInterceptor.SESSION_ID);
+            MDC.remove(MDCInterceptor.PLAYER_ID);
+            MDC.remove(MDCInterceptor.GAME_ID);
         }
     }
 
@@ -759,6 +766,7 @@ class GameHandler {
                                        .orElse(0);
         withLock(() -> {
             gameSettings.processGameSetting(new GameOption.Slots(numSlots));
+            gameSettings.processGameSetting(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION));
             gameOptions.forEach((key, value) -> gameSettings.processGameSetting(
                     GameOption.of(new KeyValue(key, new OptionValue.Str(value)))));
             recordSnapshot();

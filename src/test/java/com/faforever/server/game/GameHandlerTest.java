@@ -67,6 +67,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import org.mockito.InOrder;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -908,7 +909,7 @@ class GameHandlerTest {
 
             assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
-            var inOrder = inOrder(gpgEmitter);
+            InOrder inOrder = inOrder(gpgEmitter);
             inOrder.verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "first")));
             inOrder.verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "second")));
         }
@@ -2157,7 +2158,7 @@ class GameHandlerTest {
                                                          List.of(launchParameters(HOST, 1),
                                                                  launchParameters(PLAYER, 2)));
 
-            var inOrder = inOrder(gameSettings);
+            InOrder inOrder = inOrder(gameSettings);
             inOrder.verify(gameSettings).processGameSetting(new GameOption.Slots(2));
             inOrder.verify(gameSettings).processGameSetting(
                     new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));

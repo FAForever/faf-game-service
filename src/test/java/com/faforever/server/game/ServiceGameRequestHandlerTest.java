@@ -24,6 +24,7 @@ import org.eclipse.microprofile.reactive.messaging.Metadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.time.Duration;
@@ -246,7 +247,7 @@ class ServiceGameRequestHandlerTest {
 
             response.ack().toCompletableFuture().join();
 
-            var inOrder = inOrder(gameHandler, playerGameStates);
+            InOrder inOrder = inOrder(gameHandler, playerGameStates);
             inOrder.verify(gameHandler).initializeServiceRequestSettings(any(), any());
             inOrder.verify(playerGameStates).start(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID);
         }

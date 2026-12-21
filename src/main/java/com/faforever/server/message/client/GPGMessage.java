@@ -257,7 +257,7 @@ public sealed interface GPGMessage {
     ) implements Client {
         public sealed interface Status {
             enum Known implements LaunchStatus.Status {
-                CONNECTING, MISSING_LOCAL_PEERS, REJOINING, READY, EJECTED, REJECTED, FAILED
+                CONNECTING, MISSING_LOCAL_PEERS, REJOINING, READY, EJECTED, REJECTED, FAILED, HOSTING
             }
 
             record Unknown(String value) implements LaunchStatus.Status {}

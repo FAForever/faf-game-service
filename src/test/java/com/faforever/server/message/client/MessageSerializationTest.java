@@ -251,7 +251,9 @@ class MessageSerializationTest {
         assertThat(request.mapName(), is("scmp_007"));
         assertThat(request.title(), is("Test Game"));
         assertThat(request.featuredMod(), is("faf"));
+        //noinspection deprecation
         assertThat(request.options(), equalTo(new boolean[]{true, false}));
+        //noinspection deprecation
         assertThat(request.version(), is(3));
         assertThat(request.access(), is(GameAccess.PASSWORD));
         assertThat(request.password(), is("secret"));
@@ -388,6 +390,7 @@ class MessageSerializationTest {
                 case EJECTED -> "Ejected";
                 case REJECTED -> "Rejected";
                 case FAILED -> "Failed";
+                case HOSTING -> "Hosting";
             };
             cases.add(new GPGClientCase("LaunchStatus", List.of(value), new GPGMessage.LaunchStatus(known)));
         }

@@ -22,13 +22,17 @@ import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
+import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
+import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.LobbyMode;
+import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.player.PlayerGameFilter;
 import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -736,6 +740,20 @@ class GameHandler {
         } finally {
             gameLock.unlock();
         }
+    }
+
+    public void initializeServiceRequestSettings(Map<String, String> gameOptions,
+                                                 Collection<ServiceGameRequest.LaunchParameters> launchParameters) {
+        int numSlots = launchParameters.stream()
+                                       .mapToInt(ServiceGameRequest.LaunchParameters::mapPosition)
+                                       .max()
+                                       .orElse(0);
+        withLock(() -> {
+            gameSettings.processGameSetting(new GameOption.Slots(numSlots));
+            gameOptions.forEach((key, value) -> gameSettings.processGameSetting(
+                    GameOption.of(new KeyValue(key, new OptionValue.Str(value)))));
+            recordSnapshot();
+        });
     }
 
     enum StartResult {

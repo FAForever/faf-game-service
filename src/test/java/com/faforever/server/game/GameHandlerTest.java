@@ -36,10 +36,12 @@ import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.LobbyMode;
+import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.ResultDetails;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
@@ -2075,6 +2077,73 @@ class GameHandlerTest {
             endGame();
 
             assertEquals(Map.of(HOST_PLAYER_STATS, hostStats), finishStats().armyStats());
+        }
+    }
+
+    @Nested
+    class ServiceRequestSettings {
+
+        private static ServiceGameRequest.LaunchParameters launchParameters(GamePlayer player, int mapPosition) {
+            return new ServiceGameRequest.LaunchParameters(sessionId(player), player.id(), mapPosition, TEAM_1,
+                                                           Faction.UEF);
+        }
+
+        @Test
+        void testSlotsAreHighestMapPosition() {
+            initialize(serviceGameDetails());
+
+            gameHandler.initializeServiceRequestSettings(Map.of(), List.of(launchParameters(HOST, 3),
+                                                                           launchParameters(PLAYER, 1)));
+
+            verify(gameSettings).processGameSetting(new GameOption.Slots(3));
+        }
+
+        @Test
+        void testKnownGameOptionsAreParsed() {
+            initialize(serviceGameDetails());
+
+            gameHandler.initializeServiceRequestSettings(Map.of("Share", "ShareUntilDeath", "Victory", "sandbox"),
+                                                         List.of(launchParameters(HOST, 1),
+                                                                 launchParameters(PLAYER, 2)));
+
+            verify(gameSettings).processGameSetting(
+                    new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));
+            verify(gameSettings).processGameSetting(new GameOption.Victory(GameOption.Victory.Known.SANDBOX));
+        }
+
+        @Test
+        void testUnknownGameOptionIsKept() {
+            initialize(serviceGameDetails());
+
+            gameHandler.initializeServiceRequestSettings(Map.of("Timeouts", "3"), List.of(launchParameters(HOST, 1)));
+
+            verify(gameSettings).processGameSetting(new GameOption.Other("Timeouts", new OptionValue.Str("3")));
+        }
+
+        /// The slots come first, as a lowered slot count clears the start spots above it.
+        @Test
+        void testSlotsAreSetBeforeGameOptions() {
+            initialize(serviceGameDetails());
+
+            gameHandler.initializeServiceRequestSettings(Map.of("Share", "ShareUntilDeath"),
+                                                         List.of(launchParameters(HOST, 1),
+                                                                 launchParameters(PLAYER, 2)));
+
+            var inOrder = inOrder(gameSettings);
+            inOrder.verify(gameSettings).processGameSetting(new GameOption.Slots(2));
+            inOrder.verify(gameSettings).processGameSetting(
+                    new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));
+        }
+
+        @Test
+        void testSettingsAreRecorded() {
+            initialize(serviceGameDetails());
+            int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
+
+            gameHandler.initializeServiceRequestSettings(Map.of("Share", "ShareUntilDeath"),
+                                                         List.of(launchParameters(HOST, 1)));
+
+            assertTrue(recordedEvents.ofType(GameSnapshotEvent.class).size() > snapshotsBefore);
         }
     }
 

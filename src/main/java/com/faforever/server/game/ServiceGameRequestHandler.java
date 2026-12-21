@@ -116,6 +116,8 @@ class ServiceGameRequestHandler {
 
         GameHandler gameHandler = gameRegistry.create(request.gameTitle(), request.mapName(),
                                                       serviceGame.gameDetails());
+        gameHandler.initializeServiceRequestSettings(request.gameOptions(), request.playerLaunchParameters());
+
         Runnable abortLaunch = () -> {
             gameHandler.closeGame();
             playerIds.forEach(playerId -> playerGameStates.cancelStart(playerId, startId));

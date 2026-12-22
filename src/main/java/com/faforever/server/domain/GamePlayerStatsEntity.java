@@ -21,7 +21,7 @@ import java.time.Instant;
 @Table(name = "game_player_stats")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @SuppressWarnings("NullAway.Init")
-public class GamePlayerStatsEntity extends AbstractEntity {
+public class GamePlayerStatsEntity extends LongAbstractEntity {
 
     @ManyToOne
     @JoinColumn(name = "gameId")

@@ -160,7 +160,6 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-          single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
@@ -178,7 +177,6 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-          single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
@@ -221,7 +219,6 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-          single-active-consumer: true
           ttl: ${reference.faf.game-snapshot-max-age-ms}
         consumer-exclusive: true
         routing-keys: ${reference.faf.routing-key.game-launch-request}

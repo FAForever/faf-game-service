@@ -1,9 +1,9 @@
 package com.faforever.server.game;
 
+import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.service.InboundGPGMessage;
 import io.micrometer.core.annotation.Timed;
-import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.smallrye.reactive.messaging.annotations.Blocking;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.RequiredArgsConstructor;
@@ -20,12 +20,13 @@ class GPGMessageHandler {
 
     @Incoming("gpg-inbound")
     @Timed(value = "faf.gpg.messages.delegated", histogram = true)
-    @RunOnVirtualThread
     @Blocking
+    @MDCPopulated
     void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
         GameHandler gameHandler = playerGameStates.getGame(message.playerId());
         if (gameHandler == null) {
-            LOG.warn("Received message from player not in an active game: {}", message);
+            LOG.warn("Received gpg message {} from player not in an active game",
+                     message.message().content().getClass().getSimpleName());
             return;
         }
 

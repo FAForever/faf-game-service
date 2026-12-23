@@ -3,7 +3,6 @@ package com.faforever.server.game;
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
-import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
@@ -20,7 +19,6 @@ import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.context.Dependent;
@@ -50,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -64,15 +63,14 @@ class GameRegistryTest {
     private static final String TITLE = "title";
     private static final String MAP_NAME = "scmp_007";
     private static final Leaderboard GLOBAL = new Leaderboard(1, "global");
-    private static final Leaderboard LADDER = new Leaderboard(2, "ladder_1v1");
     private static final FeaturedMod FAF_MOD = new FeaturedMod(1, "faf");
 
     @Inject
     GameRegistry gameRegistry;
     @Inject
     MockGameHandlers gameHandlers;
-    @Inject
-    TestMeterRegistry meterRegistry;
+    @InjectMock
+    GameMetrics gameMetrics;
 
     @InjectMock
     GameRegistryRepository gameRegistryRepository;
@@ -118,21 +116,6 @@ class GameRegistryTest {
 
     private GameHandler create() {
         return gameRegistry.create(TITLE, MAP_NAME, gameDetails(GLOBAL));
-    }
-
-    /// Creates a game whose handler reports `state` and `leaderboard` to the gauge.
-    private void createForGauge(GameHandlerState state, Leaderboard leaderboard) {
-        GameHandler gameHandler = create();
-        when(gameHandler.getState()).thenReturn(state);
-        when(gameHandler.getDetails()).thenReturn(gameDetails(leaderboard));
-    }
-
-    private double activeGames(GameHandlerState state, Leaderboard leaderboard) {
-        return meterRegistry.get("faf.games.active")
-                            .tags("featuredMod", FAF_MOD.technicalName(), "state", state.name(), "leaderboard",
-                                  leaderboard.technicalName())
-                            .gauge()
-                            .value();
     }
 
     @Test
@@ -308,32 +291,25 @@ class GameRegistryTest {
     }
 
     @Test
-    void testUpdateGameMultiGaugeGroupsGames() {
-        createForGauge(GameHandlerState.LOBBY, GLOBAL);
-        createForGauge(GameHandlerState.LOBBY, GLOBAL);
-        createForGauge(GameHandlerState.LIVE, GLOBAL);
-        createForGauge(GameHandlerState.LIVE, LADDER);
+    void testUpdateGameMultiGaugeReportsActiveGames() {
+        GameHandler first = create();
+        GameHandler second = create();
 
         gameRegistry.updateGameMultiGauge();
 
-        assertEquals(2, activeGames(GameHandlerState.LOBBY, GLOBAL));
-        assertEquals(1, activeGames(GameHandlerState.LIVE, GLOBAL));
-        assertEquals(1, activeGames(GameHandlerState.LIVE, LADDER));
+        verify(gameMetrics).updateActiveGames(argThat(games -> games.size() == 2 && games.containsAll(
+                List.of(first, second))));
     }
 
     @Test
-    void testUpdateGameMultiGaugeDropsRowsWithoutGames() {
-        createForGauge(GameHandlerState.LOBBY, GLOBAL);
-        gameRegistry.updateGameMultiGauge();
-
+    void testUpdateGameMultiGaugeExcludesClosedGames() {
+        create();
         close(MAX_GAME_ID + 1);
+
         gameRegistry.updateGameMultiGauge();
 
-        assertTrue(meterRegistry.find("faf.games.active").gauges().isEmpty());
+        verify(gameMetrics).updateActiveGames(List.of());
     }
-
-    @Singleton
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
 
     /// Produces mocked [GameHandler]s, recording which handlers were created and destroyed. Each handler reports the
     /// game id and details of the [GameSetup] it was created with.

@@ -14,10 +14,13 @@ import com.faforever.server.message.service.PlayerLockRequest;
 import com.faforever.server.message.service.PlayerLockResponse;
 import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.message.service.ServiceGameResponse;
+import com.faforever.server.testutil.CallerThreadExecutorService;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata;
 import io.smallrye.reactive.messaging.rabbitmq.OutgoingRabbitMQMetadata;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.reactive.messaging.Message;
 import org.eclipse.microprofile.reactive.messaging.Metadata;
@@ -33,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -298,6 +302,20 @@ class ServiceGameRequestHandlerTest {
         }
 
         @Test
+        void testAckWithPlayerLaunchErrorClosesGame() {
+            Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
+            when(playerGameStates.start(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID)).thenThrow(
+                    new IllegalStateException("start failed"));
+
+            response.ack().toCompletableFuture().join();
+
+            verify(playerGameStates, never()).start(gameHandler, automaticLaunchDetails(PLAYER, 1), SERVICE_LAUNCH_ID);
+            verify(gameHandler).closeGame();
+            verify(playerGameStates).cancelStart(HOST.id(), SERVICE_LAUNCH_ID);
+            verify(playerGameStates).cancelStart(PLAYER.id(), SERVICE_LAUNCH_ID);
+        }
+
+        @Test
         void testNackClosesGameAndCancelsLaunches() {
             Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
 
@@ -358,6 +376,17 @@ class ServiceGameRequestHandlerTest {
         @Test
         void testLaunchRejectedWithDuplicatePlayers() {
             assertRejectedBeforeLaunching(launch(serviceGameRequest(HOST, PLAYER, PLAYER)), HOST, PLAYER);
+        }
+    }
+
+    static class Producers {
+
+        /// Runs the ack and nack on the calling thread, so they have run once a test's join of them returns.
+        @Produces
+        @Dependent
+        @GameLaunchExecutor
+        ExecutorService launchExecutor() {
+            return new CallerThreadExecutorService();
         }
     }
 }

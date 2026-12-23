@@ -8,6 +8,9 @@ import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.interceptor.cdi.MDCInterceptor;
+import com.faforever.server.interceptor.cdi.MDCInterceptor.MDCScope;
+import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.PlayerLockRequest;
 import com.faforever.server.message.service.PlayerLockResponse;
@@ -19,7 +22,6 @@ import io.smallrye.common.annotation.RunOnVirtualThread;
 import io.smallrye.reactive.messaging.rabbitmq.IncomingRabbitMQMetadata;
 import io.smallrye.reactive.messaging.rabbitmq.OutgoingRabbitMQMetadata;
 import jakarta.enterprise.context.ApplicationScoped;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 import org.eclipse.microprofile.reactive.messaging.Message;
@@ -29,20 +31,32 @@ import org.jspecify.annotations.Nullable;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Slf4j
 @ApplicationScoped
-@RequiredArgsConstructor
 class ServiceGameRequestHandler {
 
     private final GameRegistry gameRegistry;
     private final PlayerGameStateRegistry playerGameStates;
     private final GameObjectRepository gameObjectRepository;
+    private final ExecutorService launchExecutor;
+
+    ServiceGameRequestHandler(GameRegistry gameRegistry, PlayerGameStateRegistry playerGameStates,
+                              GameObjectRepository gameObjectRepository,
+                              @GameLaunchExecutor ExecutorService launchExecutor) {
+        this.gameRegistry = gameRegistry;
+        this.playerGameStates = playerGameStates;
+        this.gameObjectRepository = gameObjectRepository;
+        this.launchExecutor = launchExecutor;
+    }
 
     /// Request from a service to lock or unlock a player for a service controlled game type, so that the player cannot
     /// host, join or be launched into any other game while the service prepares a game for them.
@@ -54,6 +68,7 @@ class ServiceGameRequestHandler {
     @Outgoing("player-lock-response")
     @Timed(value = "faf.player.lock.handle", histogram = true)
     @RunOnVirtualThread
+    @MDCPopulated
     Message<PlayerLockResponse> handlePlayerLockRequest(Message<PlayerLockRequest> message) {
         PlayerLockRequest request = message.getPayload();
 
@@ -68,6 +83,8 @@ class ServiceGameRequestHandler {
             }
         };
 
+        LOG.info("{} {} of the {} lock", accepted ? "Accepted" : "Rejected",
+                 request.action().getClass().getSimpleName().toLowerCase(Locale.ROOT), gameType);
         PlayerLockResponse.State state = accepted ?
                                          new PlayerLockResponse.State.Accepted() :
                                          new PlayerLockResponse.State.Rejected();
@@ -93,6 +110,7 @@ class ServiceGameRequestHandler {
     @Timed(value = "faf.game.launch", histogram = true)
     @Counted(value = "faf.games.action", extraTags = {"type", "service-launch"})
     @RunOnVirtualThread
+    @MDCPopulated
     Message<ServiceGameResponse> handleServiceLaunchRequest(Message<ServiceGameRequest> message) {
         ServiceGameRequest request = message.getPayload();
         GameType.ServiceControlled gameType = request.gameType();
@@ -102,9 +120,14 @@ class ServiceGameRequestHandler {
                                         .map(ServiceGameRequest.LaunchParameters::playerId)
                                         .collect(Collectors.toSet());
 
+        LOG.info("Requested launch of a {} game for players {}", gameType, playerIds);
         ServiceGame serviceGame = prepareServiceGame(request, playerIds);
         if (serviceGame == null ||
             !playerIds.stream().allMatch(playerId -> playerGameStates.tryPrepareStart(playerId, gameType, startId))) {
+            if (serviceGame != null) {
+                LOG.info("Rejected launch, not every player is available: {}",
+                         playerGameStates.describeStates(playerIds));
+            }
             playerIds.forEach(playerId -> {
                 playerGameStates.releaseLock(playerId, gameType);
                 playerGameStates.cancelStart(playerId, startId);
@@ -117,29 +140,53 @@ class ServiceGameRequestHandler {
         GameHandler gameHandler = gameRegistry.create(request.gameTitle(), request.mapName(),
                                                       serviceGame.gameDetails());
         gameHandler.initializeServiceRequestSettings(request.gameOptions(), request.playerLaunchParameters());
+        LOG.info("Accepted launch as game {}", gameHandler.getGameId());
 
         Runnable abortLaunch = () -> {
             gameHandler.closeGame();
             playerIds.forEach(playerId -> playerGameStates.cancelStart(playerId, startId));
         };
 
+        // The connector acks and nacks on a Vert.x event loop, which must not wait for the game lock and where the MDC
+        // can't hold values, so the players are started on a virtual thread
         return message.withPayload(new ServiceGameResponse(request.requestId(),
                                                            new ServiceGameResponse.State.Accepted(
                                                                    gameHandler.getGameId())))
-                      .withAck(() -> {
+                      .withAck(() -> runForLaunch(request, () -> {
                           if (!serviceGame.launchDetails()
                                           .stream()
-                                          .allMatch(
-                                                  details -> playerGameStates.start(gameHandler, details, startId))) {
+                                          .allMatch(details -> tryStart(gameHandler, details, startId))) {
+                              LOG.warn("Aborting launch of game {}, not every player could be started",
+                                       gameHandler.getGameId());
                               abortLaunch.run();
                           }
-                          return message.ack();
-                      })
-                      .withNack(throwable -> {
+                      }).thenCompose(_ -> message.ack()))
+                      .withNack(throwable -> runForLaunch(request, () -> {
+                          LOG.warn("Aborting launch of game {}, the response was not delivered",
+                                   gameHandler.getGameId(), throwable);
                           abortLaunch.run();
-                          return message.nack(throwable);
-                      })
+                      }).thenCompose(_ -> message.nack(throwable)))
                       .addMetadata(createOutgoingMetadata(message, "game.launch.accepted"));
+    }
+
+    private boolean tryStart(GameHandler gameHandler, PlayerLaunchDetails.Automatic details, StartId startId) {
+        try {
+            return playerGameStates.start(gameHandler, details, startId);
+        } catch (RuntimeException e) {
+            LOG.error("Unable to start player {} in game {}", details.player().id(), gameHandler.getGameId(), e);
+            return false;
+        }
+    }
+
+    /// The returned stage completes normally even if `action` fails, so the incoming request is still acknowledged.
+    private CompletableFuture<Void> runForLaunch(ServiceGameRequest request, Runnable action) {
+        return CompletableFuture.runAsync(() -> {
+            try (MDCScope _ = MDCScope.of(MDCInterceptor.REQUEST_ID, request.requestId())) {
+                action.run();
+            } catch (RuntimeException e) {
+                LOG.error("Unable to finish launching the game", e);
+            }
+        }, launchExecutor);
     }
 
     /// Loads everything needed to create the requested game, without touching any player's state.
@@ -148,24 +195,24 @@ class ServiceGameRequestHandler {
     private @Nullable ServiceGame prepareServiceGame(ServiceGameRequest request, Set<Integer> playerIds) {
         Collection<ServiceGameRequest.LaunchParameters> launchParameters = request.playerLaunchParameters();
         if (playerIds.size() != launchParameters.size()) {
-            LOG.warn("Duplicate players found in launch parameters: {}", launchParameters);
+            LOG.warn("Rejected launch, duplicate players found in launch parameters: {}", launchParameters);
             return null;
         }
 
         if (!playerIds.contains(request.hostId())) {
-            LOG.warn("Host {} is not one of the launched players {}", request.hostId(), playerIds);
+            LOG.warn("Rejected launch, host {} is not one of the launched players {}", request.hostId(), playerIds);
             return null;
         }
 
         Leaderboard leaderboard = gameObjectRepository.loadLeaderboard(request.leaderboardId());
         if (leaderboard == null) {
-            LOG.warn("Unable to find leaderboard {}", request.leaderboardId());
+            LOG.warn("Rejected launch, unable to find leaderboard {}", request.leaderboardId());
             return null;
         }
 
         FeaturedMod featuredMod = gameObjectRepository.loadFeaturedMod(request.featuredModId());
         if (featuredMod == null) {
-            LOG.warn("Unable to find featured mod {}", request.featuredModId());
+            LOG.warn("Rejected launch, unable to find featured mod {}", request.featuredModId());
             return null;
         }
 
@@ -175,7 +222,8 @@ class ServiceGameRequestHandler {
                                                       .collect(Collectors.toMap(GamePlayer::id,
                                                                                 Function.identity()));
         if (!playerMap.keySet().equals(playerIds)) {
-            LOG.warn("Loaded players do not match requested players: Found {}, Wanted {}", playerMap.keySet(),
+            LOG.warn("Rejected launch, loaded players do not match requested players: Found {}, Wanted {}",
+                     playerMap.keySet(),
                      playerIds);
             return null;
         }

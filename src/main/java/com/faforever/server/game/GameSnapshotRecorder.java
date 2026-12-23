@@ -5,7 +5,6 @@ import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GameSnapshotEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
-import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.runtime.ShutdownEvent;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -42,7 +41,7 @@ class GameSnapshotRecorder {
     private final JsonMapper jsonMapper;
     private final ExecutorService writerExecutor;
     private final InstantSource instantSource;
-    private final MeterRegistry meterRegistry;
+    private final GameMetrics gameMetrics;
 
     /// A game has an entry exactly while its write task is queued or running.
     private final Map<Integer, PendingWrite> pendingWrites = new ConcurrentHashMap<>();
@@ -52,7 +51,7 @@ class GameSnapshotRecorder {
 
     GameSnapshotRecorder(GameSnapshotRepository gameSnapshotRepository, JsonMapper jsonMapper,
                          @GameSnapshotExecutor ExecutorService writerExecutor, InstantSource instantSource,
-                         MeterRegistry meterRegistry,
+                         GameMetrics gameMetrics,
                          @ConfigProperty(name = "faf.game-snapshot.max-snapshot-write-attempts") int writeAttempts,
                          @ConfigProperty(
                                  name = "faf.game-snapshot.snapshot-write-retry-backoff") Duration retryBackoff) {
@@ -60,7 +59,7 @@ class GameSnapshotRecorder {
         this.jsonMapper = jsonMapper;
         this.writerExecutor = writerExecutor;
         this.instantSource = instantSource;
-        this.meterRegistry = meterRegistry;
+        this.gameMetrics = gameMetrics;
         this.writeAttempts = writeAttempts;
         this.retryBackoff = retryBackoff;
     }
@@ -140,8 +139,7 @@ class GameSnapshotRecorder {
         } catch (RuntimeException e) {
             LOG.warn("Unable to {} game snapshot", type, e);
         } finally {
-            meterRegistry.counter("faf.game.snapshot.write", "type", type, "result", success ? "success" : "failure")
-                         .increment();
+            gameMetrics.recordSnapshotWrite(type, success);
         }
         return success;
     }

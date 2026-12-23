@@ -11,11 +11,11 @@ import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.event.GamePlayerEvent;
+import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.InboundGameMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
-import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.enterprise.context.ApplicationScoped;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Channel;
@@ -35,28 +35,31 @@ public class GameMessageHandler {
     private final GameRegistry gameRegistry;
     private final GameMessageHandlerRepository gameMessageHandlerRepository;
     private final GameObjectRepository gameObjectRepository;
-    private final MeterRegistry meterRegistry;
+    private final GameMetrics gameMetrics;
 
     GameMessageHandler(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> outboundEmitter,
                        PlayerGameStateRegistry playerGameStatesRegistry, GameRegistry gameRegistry,
                        GameMessageHandlerRepository gameMessageHandlerRepository,
-                       GameObjectRepository gameObjectRepository, MeterRegistry meterRegistry) {
+                       GameObjectRepository gameObjectRepository, GameMetrics gameMetrics) {
         this.outboundEmitter = outboundEmitter;
         this.playerGameStatesRegistry = playerGameStatesRegistry;
         this.gameRegistry = gameRegistry;
         this.gameMessageHandlerRepository = gameMessageHandlerRepository;
         this.gameObjectRepository = gameObjectRepository;
-        this.meterRegistry = meterRegistry;
+        this.gameMetrics = gameMetrics;
     }
 
     @Incoming("game-inbound")
+    @MDCPopulated
     void handleRequest(InboundGameMessage<GameMessage.Client> request) {
         boolean success = false;
         try {
             success = processRequest(request);
+        } catch (RuntimeException e) {
+            LOG.warn("Unable to process {} request", request.message().command(), e);
+            throw e;
         } finally {
-            meterRegistry.counter("faf.games.action", "type", actionType(request.message()), "result",
-                                  success ? "success" : "failure").increment();
+            gameMetrics.recordGameAction(actionType(request.message()), success);
         }
     }
 
@@ -146,10 +149,12 @@ public class GameMessageHandler {
             return hostFailed(sessionId, requestId, "player_not_ready");
         }
 
+        LOG.info("Player {} hosted game {}", playerId, gameHandler.getGameId());
         return true;
     }
 
     private boolean hostFailed(long sessionId, String requestId, String reason) {
+        LOG.info("Rejected hosting a game: {}", reason);
         outboundEmitter.send(
                 OutboundGameMessage.forSession(sessionId, new GameMessage.GameHostFailed(requestId, reason)));
         return false;
@@ -190,6 +195,7 @@ public class GameMessageHandler {
             return joinFailed(sessionId, requestId, "player_not_ready", gameId);
         }
 
+        LOG.info("Player {} joined game {}", playerId, gameId);
         return true;
     }
 
@@ -202,6 +208,7 @@ public class GameMessageHandler {
     }
 
     private boolean joinFailed(long sessionId, String requestId, String reason, int gameId) {
+        LOG.info("Rejected joining game {}: {}", gameId, reason);
         outboundEmitter.send(
                 OutboundGameMessage.forSession(sessionId, new GameMessage.GameJoinFailed(requestId, reason, gameId)));
         return false;
@@ -213,17 +220,14 @@ public class GameMessageHandler {
         int gameId = restoreMessage.gameId();
         GameHandler gameHandler = gameRegistry.get(gameId);
         if (gameHandler == null) {
-            LOG.warn("Trying to restore connection to game that no longer exists");
             return restoreFailed(sessionId, requestId, "game_not_found", gameId);
         }
 
         if (!playerGameStatesRegistry.tryRestore(playerId, gameId)) {
-            LOG.warn("Trying to reconnect player to game while they are not in the proper state: game id {}", gameId);
             return restoreFailed(sessionId, requestId, "player_not_ready", gameId);
         }
 
         if (!gameHandler.updatePlayerSession(playerId, sessionId)) {
-            LOG.warn("Trying to reconnect player to game they are not a part of: game id {}", gameId);
             playerGameStatesRegistry.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));
             return restoreFailed(sessionId, requestId, "not_in_game", gameId);
         }
@@ -232,6 +236,7 @@ public class GameMessageHandler {
     }
 
     private boolean restoreFailed(long sessionId, String requestId, String reason, int gameId) {
+        LOG.info("Rejected restoring the connection to game {}: {}", gameId, reason);
         outboundEmitter.send(OutboundGameMessage.forSession(sessionId,
                                                             new GameMessage.GameRestoreFailed(requestId, reason,
                                                                                               gameId)));

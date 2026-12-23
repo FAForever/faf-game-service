@@ -14,9 +14,6 @@ import com.faforever.server.player.event.PlayerEvent;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.aop.MeterTag;
-import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Tags;
 import io.quarkus.scheduler.Scheduled;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.PostConstruct;
@@ -55,11 +52,11 @@ class PlayerRegistry {
 
     private final PlayerTrackerRepository playerTrackerRepository;
 
-    private final Map<Integer, Player> playerIdMap;
+    private final Map<Integer, Player> playerIdMap = new ConcurrentHashMap<>();
     @Getter(AccessLevel.PACKAGE)
-    private final Map<Long, SessionDetails> sessionMap;
+    private final Map<Long, SessionDetails> sessionMap = new ConcurrentHashMap<>();
     @Getter(AccessLevel.PACKAGE)
-    private final Map<Integer, GameInfoWithFilter> dirtyGames;
+    private final Map<Integer, GameInfoWithFilter> dirtyGames = new ConcurrentHashMap<>();
 
     private Instant lastRatingUpdateTime = Instant.now();
 
@@ -67,29 +64,15 @@ class PlayerRegistry {
                    @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
                    @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
                    InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository,
-                   MeterRegistry meterRegistry) {
+                   PlayerMetrics playerMetrics) {
         this.playerEvent = playerEvent;
         this.outboundEmitter = outboundEmitter;
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
         this.instantSource = instantSource;
         this.playerTrackerRepository = playerTrackerRepository;
-        this.dirtyGames = meterRegistry.gaugeMapSize("faf.games", Tags.of("state", "dirty"), new ConcurrentHashMap<>());
-        this.playerIdMap = meterRegistry.gaugeMapSize("faf.players", Tags.of("state", "online"),
-                                                      new ConcurrentHashMap<>());
-        this.sessionMap = meterRegistry.gaugeMapSize("faf.sessions", Tags.of("state", "online"),
-                                                     new ConcurrentHashMap<>());
-        Gauge.builder("faf.sessions", () -> sessionMap.values()
-                                                      .stream()
-                                                      .map(SessionDetails::getExpirationTime)
-                                                      .filter(instant -> instant.isAfter(instantSource.instant()))
-                                                      .count()).tag("state", "expired").register(meterRegistry);
-        Gauge.builder("faf.games", () -> dirtyGames.values()
-                                                   .stream()
-                                                   .map(GameInfoWithFilter::filter)
-                                                   .filter(gameFilter -> !Set.of(PlayerGameFilter.VISIBLE_TO_NONE,
-                                                                                 PlayerGameFilter.VISIBLE_TO_ALL)
-                                                                             .contains(gameFilter))
-                                                   .count()).tag("state", "selective-dirty").register(meterRegistry);
+        playerMetrics.registerOnlinePlayers(playerIdMap);
+        playerMetrics.registerSessions(sessionMap);
+        playerMetrics.registerDirtyGames(dirtyGames);
     }
 
     @PostConstruct
@@ -289,7 +272,7 @@ class PlayerRegistry {
                        new GameInfoWithFilter(gameUpdateEvent.gameInfo(), gameUpdateEvent.playerGameFilter()));
     }
 
-    private record GameInfoWithFilter(
+    record GameInfoWithFilter(
             GameInfo gameInfo,
             PlayerGameFilter filter
     ) {}

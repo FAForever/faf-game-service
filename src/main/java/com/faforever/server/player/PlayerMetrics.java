@@ -9,8 +9,7 @@ import java.time.InstantSource;
 import java.util.Map;
 import java.util.Set;
 
-/// The meters of the online players and sessions. The gauges read the [PlayerRegistry]'s maps; the registry only
-/// holds them weakly, so the caller must keep a reference to each map it registers.
+/// The meter registry only holds the registered maps weakly, so the caller must keep a reference to each.
 @ApplicationScoped
 class PlayerMetrics {
 
@@ -41,7 +40,6 @@ class PlayerMetrics {
              .register(meterRegistry);
     }
 
-    /// Registers the games whose listing changed since the last batch was sent to the players.
     void registerDirtyGames(Map<Integer, PlayerRegistry.GameInfoWithFilter> dirtyGames) {
         meterRegistry.gaugeMapSize("faf.games", Tags.of("state", "dirty"), dirtyGames);
         Gauge.builder("faf.games", dirtyGames, gameMap -> gameMap.values()

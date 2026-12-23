@@ -169,7 +169,6 @@ class ServiceGameRequestHandler {
                       .addMetadata(createOutgoingMetadata(message, "game.launch.accepted"));
     }
 
-    /// Starts the player like [PlayerGameStateRegistry#start], counting a failure to start them as not started.
     private boolean tryStart(GameHandler gameHandler, PlayerLaunchDetails.Automatic details, StartId startId) {
         try {
             return playerGameStates.start(gameHandler, details, startId);
@@ -179,8 +178,7 @@ class ServiceGameRequestHandler {
         }
     }
 
-    /// Runs `action` on the launch executor with the request id in the MDC. The returned stage completes normally even
-    /// if `action` fails, so the incoming request is still acknowledged.
+    /// The returned stage completes normally even if `action` fails, so the incoming request is still acknowledged.
     private CompletableFuture<Void> runForLaunch(ServiceGameRequest request, Runnable action) {
         return CompletableFuture.runAsync(() -> {
             try (MDCScope _ = MDCScope.of(MDCInterceptor.REQUEST_ID, request.requestId())) {

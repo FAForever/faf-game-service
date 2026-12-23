@@ -89,7 +89,7 @@ public class PlayerGameStateRegistry {
         int gameId = gameHandler.getGameId();
         if (!transition(playerId, new Playing(gameId), startingFor(startId))) {
             LOG.warn("Player {} not able to launch for request {} from state {}, not launching into game {}", playerId,
-                     startId, Objects.toString(states.get(playerId), "free"), gameId);
+                     startId, Objects.toString(states.get(playerId), "idle"), gameId);
             return false;
         }
 
@@ -171,11 +171,10 @@ public class PlayerGameStateRegistry {
                           "playing states of non existent games");
     }
 
-    /// The current state of each player, `free` for a player without one, for logging.
     Map<Integer, String> describeStates(Collection<Integer> playerIds) {
         return playerIds.stream()
                         .collect(Collectors.toMap(Function.identity(),
-                                                  playerId -> Objects.toString(states.get(playerId), "free")));
+                                                  playerId -> Objects.toString(states.get(playerId), "idle")));
     }
 
     Map<Integer, PlayerGameState> getStates() {

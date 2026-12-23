@@ -11,7 +11,6 @@ import java.util.concurrent.Executors;
 @ApplicationScoped
 class GameLaunchExecutorProducer {
 
-    /// A virtual thread per task, for the work [ServiceGameRequestHandler] does once a launch response is delivered.
     @Produces
     @Dependent
     @GameLaunchExecutor

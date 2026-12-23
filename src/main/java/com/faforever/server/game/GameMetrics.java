@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/// The meters of the games and the players' game states.
 @ApplicationScoped
 class GameMetrics {
 
@@ -48,18 +47,15 @@ class GameMetrics {
         this.activeGamesGauge = MultiGauge.builder("faf.games.active").register(meterRegistry);
     }
 
-    /// Counts a player's host, join or restore request, by its `type`.
     void recordGameAction(String type, boolean success) {
         gameActionCounterProvider.withTags("type", type, "result", result(success)).increment();
     }
 
-    /// Counts a write of a game snapshot, by its `type` (save or delete).
     void recordSnapshotWrite(String type, boolean success) {
         snapshotWriteCounterProvider.withTags("type", type, "result", result(success)).increment();
     }
 
-    /// Sets the active games gauge to the given games, counted by state, featured mod and leaderboard. Combinations
-    /// without a game are dropped.
+    /// Rows of combinations that no longer have a game are removed rather than left at their last value.
     void updateActiveGames(Collection<GameHandler> games) {
         List<MultiGauge.Row<Number>> rows = games.stream()
                                                  .map(GameGaugeTags::of)
@@ -72,8 +68,7 @@ class GameMetrics {
         activeGamesGauge.register(rows, true);
     }
 
-    /// Registers the gauge of the players in a game. The registry only holds `states` weakly, so the caller must keep
-    /// a reference to it.
+    /// The registry only holds `states` weakly, so the caller must keep a reference to it.
     void registerPlayerGameStates(Map<Integer, PlayerGameState> states) {
         meterRegistry.gauge("faf.player.game", states,
                             stateMap -> stateMap.values()

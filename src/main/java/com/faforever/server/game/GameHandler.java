@@ -21,6 +21,8 @@ import com.faforever.server.game.event.GameSnapshotEvent;
 import com.faforever.server.game.event.GameTeamkillEvent;
 import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
+import com.faforever.server.interceptor.cdi.MDCInterceptor.MDCScope;
+import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.GameOption;
@@ -45,7 +47,6 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.MDC;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -152,16 +153,17 @@ class GameHandler {
         return gameInfo;
     }
 
+    @MDCPopulated
     StartResult startPlayer(PlayerLaunchDetails playerLaunchDetails) {
         return withLock(() -> {
+            GamePlayer player = playerLaunchDetails.player();
             if (state == GameHandlerState.LIVE || state == GameHandlerState.ENDED) {
-                LOG.warn("Trying to start player while game is already started");
+                LOG.warn("Not starting player {} in game that is already {}", player.id(), state);
                 return StartResult.REJECTED;
             }
 
-            GamePlayer player = playerLaunchDetails.player();
             if (playerConnections.containsKey(player.id())) {
-                LOG.warn("Player is already part of game");
+                LOG.warn("Player {} is already part of game", player.id());
                 return StartResult.ALREADY_IN_GAME;
             }
 
@@ -175,9 +177,10 @@ class GameHandler {
                 lobbyEmitter.send(OutboundGameMessage.forSession(playerConnection.sessionId,
                                                                  launchResponse(playerLaunchDetails)));
                 recordSnapshot();
+                LOG.info("Started player {} with session {} in game", player.id(), playerConnection.sessionId);
                 return StartResult.STARTED;
             } catch (RuntimeException e) {
-                LOG.warn("Unable to send launch message", e);
+                LOG.warn("Unable to send launch message to player {}", player.id(), e);
                 removePlayerConnection(playerConnection, false);
                 return StartResult.REJECTED;
             }
@@ -188,9 +191,11 @@ class GameHandler {
         return withLock(() -> {
             PlayerConnection playerConnection = playerConnections.get(playerId);
             if (playerConnection == null) {
-                LOG.warn("Trying to update session for player that is not connected to the game");
+                LOG.warn("Trying to update session for player {} that is not connected to the game", playerId);
                 return false;
             }
+            LOG.info("Player {} restored their connection to the game with session {}, replacing session {}",
+                     playerId, sessionId, playerConnection.sessionId);
             playerConnection.sessionId = sessionId;
             recordSnapshot();
             setConnectedToServer(playerConnection, true);
@@ -203,7 +208,7 @@ class GameHandler {
         withLock(() -> {
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
             if (playerConnection != null && !playerConnection.connectedToServer) {
-                LOG.info("Refreshed session {} for player {} to the game", playerId, sessionId);
+                LOG.info("Reconnected session {} of player {} to the game", sessionId, playerId);
                 setConnectedToServer(playerConnection, true);
             }
         });
@@ -240,9 +245,11 @@ class GameHandler {
         return withLock(() -> {
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
             if (playerConnection == null) {
-                LOG.debug("Trying to disconnect session for player session that is not connected to the game");
+                LOG.debug("Session {} of player {} is not connected to the game", sessionId, playerId);
                 return false;
             }
+
+            LOG.info("Session {} of player {} disconnected from the game", sessionId, playerId);
 
             setConnectedToServer(playerConnection, false);
             return true;
@@ -253,16 +260,13 @@ class GameHandler {
         try {
             gpgMessageExecutor.execute(() -> withLock(() -> processGPGMessage(message)));
         } catch (RejectedExecutionException e) {
-            MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
-            try {
+            try (MDCScope _ = gameMdcScope()) {
                 if (gpgMessageExecutor.isShutdown()) {
-                    LOG.info("Dropping gpg message queued after game closed");
+                    LOG.info("Dropping gpg message {} queued after game closed", commandName(message));
                 } else {
-                    LOG.warn("Unable to queue gpg message due to full capacity");
+                    LOG.warn("Unable to queue gpg message {} due to full capacity", commandName(message));
                     gameMetrics.gpgMessageDropped();
                 }
-            } finally {
-                MDC.remove(MDCInterceptor.GAME_ID);
             }
         }
     }
@@ -275,7 +279,7 @@ class GameHandler {
         withLock(() -> {
             GameHandlerState stateAtEnd = state;
             if (stateAtEnd == GameHandlerState.ENDED) {
-                LOG.info("Game already closed");
+                LOG.debug("Game already closed");
                 return;
             }
             state = GameHandlerState.ENDED;
@@ -292,11 +296,11 @@ class GameHandler {
 
             switch (stateAtEnd) {
                 case INITIALIZING, LOBBY -> {
-                    LOG.info("Game cancelled before launching, from {}", stateAtEnd);
+                    LOG.info("Game cancelled before launching, from {}, failed players {}", stateAtEnd,
+                             failedPlayerIds);
                     gameEvent.fire(new GameLifecycleEvent.Cancelled(gameId, failedPlayerIds));
                 }
                 case LIVE -> {
-                    LOG.info("Game finished normally");
                     Instant endedAt = instantSource.instant();
                     GameLaunchStats launchStats = gameSettings.computeLaunchStats();
                     Set<GamePlayerStats> gamePlayerStats = launchStats.playerStats();
@@ -326,6 +330,9 @@ class GameHandler {
                     });
                     Map<GamePlayerStats, JsonStatsPayload.ArmyStats> gamePlayerStatsArmyStatsMap = gameResults.computeArmyStats(
                             gamePlayerStatsArmyNameMap);
+                    LOG.info("Game finished after {} with validity {}",
+                             launchedAt == null ? "unknown time" : Duration.between(launchedAt, endedAt),
+                             outcomeStats.validity());
                     gameEvent.fire(new GameLifecycleEvent.Finished(gameId, details, endedAt,
                                                                    new GameFinishStats(outcomeStats,
                                                                                        gamePlayerStatsArmyStatsMap)));
@@ -335,19 +342,18 @@ class GameHandler {
     }
 
     private void processGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
-        MDC.put(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()));
-        MDC.put(MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()));
-        MDC.put(MDCInterceptor.GAME_ID, String.valueOf(gameId));
-        try {
-            gameMetrics.timeGpgMessage(message.message().content().getClass().getSimpleName(),
-                                       () -> handleGPGMessage(message));
+        String command = commandName(message);
+        try (MDCScope _ = MDCScope.of(Map.of(MDCInterceptor.SESSION_ID, String.valueOf(message.sessionId()),
+                                             MDCInterceptor.PLAYER_ID, String.valueOf(message.playerId()),
+                                             MDCInterceptor.COMMAND, command))) {
+            gameMetrics.timeGpgMessage(command, () -> handleGPGMessage(message));
         } catch (RuntimeException e) {
-            LOG.warn("Unable to process gpg message", e);
-        } finally {
-            MDC.remove(MDCInterceptor.SESSION_ID);
-            MDC.remove(MDCInterceptor.PLAYER_ID);
-            MDC.remove(MDCInterceptor.GAME_ID);
+            LOG.warn("Unable to process gpg message {}", command, e);
         }
+    }
+
+    private static String commandName(InboundGPGMessage<GPGMessage.Client> message) {
+        return message.message().content().getClass().getSimpleName();
     }
 
     private void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
@@ -454,7 +460,7 @@ class GameHandler {
             return;
         }
 
-        LOG.info("Launching game");
+        LOG.info("Launching game with players {}", playerConnections.keySet());
         launchedAt = instantSource.instant();
         state = GameHandlerState.LIVE;
         playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
@@ -587,9 +593,11 @@ class GameHandler {
         playerConnection.stopTimeout();
         int playerId = playerConnection.player.id();
         if (!playerConnections.remove(playerId, playerConnection)) {
-            LOG.warn("Tried removing player connection that was no longer associated with player id");
+            LOG.warn("Tried removing connection of player {} that was no longer associated with the game", playerId);
             return;
         }
+        LOG.info("Player {} left the game at stage {}{}", playerId, playerConnection.stage,
+                 playerAbandoned ? ", abandoning it" : "");
 
         // Only joined players are connected to each other, so only they have a peer connection to drop
         if (playerConnection.stage == PlayerConnectionStage.JOINED) {
@@ -646,8 +654,11 @@ class GameHandler {
         }
 
         if (allDisconnectedFuture.isDone()) {
+            LOG.info("No required player is connected to the server, closing the game in {} unless one reconnects",
+                     DISCONNECT_GRACE_PERIOD);
             allDisconnectedFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
                 if (state != GameHandlerState.ENDED && noneConnectedToServer(requiredConnections())) {
+                    LOG.info("Closing game, no required player reconnected within {}", DISCONNECT_GRACE_PERIOD);
                     closeGame(isServiceControlledBeforeLaunch() ? Set.of(details.host().id()) : Set.of());
                 }
             }), DISCONNECT_GRACE_PERIOD.toMillis(), TimeUnit.MILLISECONDS);
@@ -676,6 +687,7 @@ class GameHandler {
     private Future<?> scheduleTimeout(PlayerConnection playerConnection) {
         return scheduledExecutorService.schedule(() -> withLock(() -> {
             if (playerConnection.stage == PlayerConnectionStage.LAUNCHING && state != GameHandlerState.ENDED) {
+                LOG.info("Player {} did not reach the lobby within {}", playerConnection.player.id(), PLAYER_TIMEOUT);
                 removePlayerConnection(playerConnection, true);
             }
         }), PLAYER_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
@@ -749,13 +761,19 @@ class GameHandler {
         });
     }
 
+    /// Runs `supplier` with the game lock held and the game id in the MDC, so everything logged while the game's
+    /// state is read or changed, including by the CDI observers of the events it fires, names the game.
     private <T extends @Nullable Object> T withLock(Supplier<T> supplier) {
         gameLock.lock();
-        try {
+        try (MDCScope _ = gameMdcScope()) {
             return supplier.get();
         } finally {
             gameLock.unlock();
         }
+    }
+
+    private MDCScope gameMdcScope() {
+        return MDCScope.of(MDCInterceptor.GAME_ID, String.valueOf(gameId));
     }
 
     public void initializeServiceRequestSettings(Map<String, String> gameOptions,

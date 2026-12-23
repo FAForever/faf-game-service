@@ -13,7 +13,6 @@ import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GameSnapshotEvent;
 import com.faforever.server.jackson.JacksonCustomizer;
 import com.faforever.server.testutil.ManualInstantSource;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.jackson.runtime.JsonMapperProducer;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.test.InjectMock;
@@ -75,8 +74,8 @@ class GameSnapshotRecorderTest {
     QueuedExecutorService writer;
     @Inject
     ManualInstantSource instantSource;
-    @Inject
-    TestMeterRegistry meterRegistry;
+    @InjectMock
+    GameMetrics gameMetrics;
 
     @InjectMock
     GameSnapshotRepository repository;
@@ -105,6 +104,7 @@ class GameSnapshotRecorderTest {
         writer.runAll();
 
         GameSnapshotEntity entity = savedEntities(1).getFirst();
+        verify(gameMetrics).recordSnapshotWrite("save", true);
         assertThat(entity.getGameId(), is(GAME_ID));
         assertThat(entity.getFormatVersion(), is(GameSnapshotRecorder.FORMAT_VERSION));
         assertThat(entity.getRecordedAt(), is(instantSource.instant()));
@@ -191,6 +191,8 @@ class GameSnapshotRecorderTest {
         writer.runAll();
 
         savedEntities(2);
+        verify(gameMetrics).recordSnapshotWrite("save", false);
+        verify(gameMetrics).recordSnapshotWrite("save", true);
     }
 
     @Test
@@ -201,6 +203,8 @@ class GameSnapshotRecorderTest {
         writer.runAll();
 
         verify(repository, times(2)).deleteByGameId(GAME_ID);
+        verify(gameMetrics).recordSnapshotWrite("delete", false);
+        verify(gameMetrics).recordSnapshotWrite("delete", true);
     }
 
     @Test
@@ -382,8 +386,6 @@ class GameSnapshotRecorderTest {
         }
     }
 
-    @Singleton
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
 
     static class Producers {
 

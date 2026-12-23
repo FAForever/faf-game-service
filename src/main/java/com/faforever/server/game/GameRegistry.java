@@ -1,15 +1,11 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameDetails;
-import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.MultiGauge;
-import io.micrometer.core.instrument.Tags;
 import io.quarkus.scheduler.Scheduled;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.annotation.PostConstruct;
@@ -39,7 +35,7 @@ class GameRegistry {
 
     private final GameRegistryRepository gameRegistryRepository;
     private final Instance<GameHandler> gameHandlerInstance;
-    private final MultiGauge gameMultiGauge;
+    private final GameMetrics gameMetrics;
 
     private final Map<Integer, GameHandler> games = new ConcurrentHashMap<>();
     private final AtomicInteger gameCounter = new AtomicInteger();
@@ -58,11 +54,11 @@ class GameRegistry {
 
     GameRegistry(@Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
                  GameRegistryRepository gameRegistryRepository, Instance<GameHandler> gameHandlerInstance,
-                 MeterRegistry meterRegistry) {
+                 GameMetrics gameMetrics) {
         this.outboundEmitter = outboundEmitter;
         this.gameRegistryRepository = gameRegistryRepository;
         this.gameHandlerInstance = gameHandlerInstance;
-        this.gameMultiGauge = MultiGauge.builder("faf.games.active").register(meterRegistry);
+        this.gameMetrics = gameMetrics;
     }
 
     @PostConstruct
@@ -74,6 +70,9 @@ class GameRegistry {
         GameSetup gameSetup = new GameSetup(gameCounter.incrementAndGet(), title, mapName, gameDetails);
         GameHandler gameHandler = ScopedValue.where(GAME_SETUP, gameSetup).call(gameHandlerInstance::get);
         games.put(gameSetup.gameId(), gameHandler);
+        LOG.info("Created {} game {} '{}' on map {} with featured mod {} hosted by player {}",
+                 gameDetails.gameType(), gameSetup.gameId(), title, mapName, gameDetails.featuredMod().technicalName(),
+                 gameDetails.host().id());
         return gameHandler;
     }
 
@@ -105,7 +104,7 @@ class GameRegistry {
     void onGameClosed(@Observes @Priority(Interceptor.Priority.PLATFORM_BEFORE) GameLifecycleEvent.Closed event) {
         GameHandler removed = games.remove(event.gameId());
         if (removed == null) {
-            LOG.warn("Game handler not associated with game id in game registry");
+            LOG.warn("Closed game {} is not in the game registry", event.gameId());
             return;
         }
         gameHandlerInstance.destroy(removed);
@@ -128,32 +127,6 @@ class GameRegistry {
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     @RunOnVirtualThread
     void updateGameMultiGauge() {
-        List<MultiGauge.Row<Number>> rows = games.values()
-                                                 .stream()
-                                                 .map(GameGaugeTags::of)
-                                                 .collect(Collectors.groupingBy(tags -> tags, Collectors.counting()))
-                                                 .entrySet()
-                                                 .stream()
-                                                 .map(entry -> MultiGauge.Row.of(entry.getKey().toTags(),
-                                                                                 entry.getValue()))
-                                                 .toList();
-        gameMultiGauge.register(rows, true);
-    }
-
-    private record GameGaugeTags(
-            GameHandlerState state,
-            String featuredMod,
-            String leaderboard
-    ) {
-
-        static GameGaugeTags of(GameHandler gameHandler) {
-            GameDetails details = gameHandler.getDetails();
-            return new GameGaugeTags(gameHandler.getState(), details.featuredMod().technicalName(),
-                                     details.leaderboard().technicalName());
-        }
-
-        Tags toTags() {
-            return Tags.of("featuredMod", featuredMod, "state", state.name(), "leaderboard", leaderboard);
-        }
+        gameMetrics.updateActiveGames(List.copyOf(games.values()));
     }
 }

@@ -17,13 +17,10 @@ import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.service.InboundGameMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
-import jakarta.inject.Singleton;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +46,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @QuarkusComponentTest
@@ -74,9 +72,8 @@ class GameMessageHandlerTest {
 
     @Inject
     GameMessageHandler gameMessageHandler;
-    @Inject
-    TestMeterRegistry meterRegistry;
-
+    @InjectMock
+    GameMetrics gameMetrics;
     @InjectMock
     PlayerGameStateRegistry playerGameStates;
     @InjectMock
@@ -486,18 +483,13 @@ class GameMessageHandlerTest {
     @Nested
     class Metrics {
 
-        private double actionCount(String type, String result) {
-            Counter counter = meterRegistry.find("faf.games.action").tags("type", type, "result", result).counter();
-            return counter == null ? 0 : counter.count();
-        }
-
         private void receive(long sessionId, GamePlayer player, GameMessage.Client message) {
             gameMessageHandler.handleRequest(new InboundGameMessage<>(sessionId, player.id(), message));
         }
 
-        private void assertRecorded(String type, String result, String otherResult) {
-            assertEquals(1, actionCount(type, result));
-            assertEquals(0, actionCount(type, otherResult));
+        private void assertRecorded(String type, boolean success) {
+            verify(gameMetrics).recordGameAction(type, success);
+            verifyNoMoreInteractions(gameMetrics);
         }
 
         @Test
@@ -506,14 +498,14 @@ class GameMessageHandlerTest {
 
             receive(HOST_SESSION_ID, HOST, hostRequest());
 
-            assertRecorded("host", "success", "failure");
+            assertRecorded("host", true);
         }
 
         @Test
         void testFailedHostRecorded() {
             receive(HOST_SESSION_ID, HOST, hostRequest(" ", MAP_NAME, null, GameVisibility.PUBLIC));
 
-            assertRecorded("host", "failure", "success");
+            assertRecorded("host", false);
         }
 
         @Test
@@ -522,14 +514,14 @@ class GameMessageHandlerTest {
 
             receive(PLAYER_SESSION_ID, PLAYER, joinRequest());
 
-            assertRecorded("join", "success", "failure");
+            assertRecorded("join", true);
         }
 
         @Test
         void testFailedJoinRecorded() {
             receive(PLAYER_SESSION_ID, PLAYER, joinRequest());
 
-            assertRecorded("join", "failure", "success");
+            assertRecorded("join", false);
         }
 
         @Test
@@ -538,14 +530,14 @@ class GameMessageHandlerTest {
 
             receive(PLAYER_SESSION_ID, PLAYER, restoreRequest());
 
-            assertRecorded("restore", "success", "failure");
+            assertRecorded("restore", true);
         }
 
         @Test
         void testFailedRestoreRecorded() {
             receive(PLAYER_SESSION_ID, PLAYER, restoreRequest());
 
-            assertRecorded("restore", "failure", "success");
+            assertRecorded("restore", false);
         }
 
         @Test
@@ -555,10 +547,7 @@ class GameMessageHandlerTest {
 
             assertThrows(IllegalStateException.class, () -> receive(PLAYER_SESSION_ID, PLAYER, request));
 
-            assertRecorded("join", "failure", "success");
+            assertRecorded("join", false);
         }
     }
-
-    @Singleton
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
 }

@@ -13,11 +13,9 @@ import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.dto.PlayerLeaderboardRating;
 import com.faforever.server.player.event.PlayerEvent;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.arc.ClientProxy;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
-import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Event;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
@@ -71,6 +69,9 @@ class PlayerRegistryTest {
 
     @Inject
     PlayerRegistry playerRegistry;
+
+    @InjectMock
+    PlayerMetrics playerMetrics;
 
     @InjectMock
     private PlayerTrackerRepository playerTrackerRepository;
@@ -411,9 +412,6 @@ class PlayerRegistryTest {
             verifyNoMoreInteractions(outboundEmitter);
         }
     }
-
-    @ApplicationScoped
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
 
     static class InstantProducer {
         @Produces

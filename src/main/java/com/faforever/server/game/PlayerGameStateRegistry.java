@@ -8,7 +8,6 @@ import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
-import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.scheduler.Scheduled;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
@@ -18,10 +17,13 @@ import org.jspecify.annotations.Nullable;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 @Slf4j
 @ApplicationScoped
@@ -33,12 +35,11 @@ public class PlayerGameStateRegistry {
     private final Map<Integer, PlayerGameState> states = new ConcurrentHashMap<>();
 
     PlayerGameStateRegistry(InstantSource instantSource, GameRegistry gameRegistry,
-                            GameObjectRepository gameObjectRepository, MeterRegistry meterRegistry) {
+                            GameObjectRepository gameObjectRepository, GameMetrics gameMetrics) {
         this.instantSource = instantSource;
         this.gameRegistry = gameRegistry;
         this.gameObjectRepository = gameObjectRepository;
-        meterRegistry.gauge("faf.player.game", states,
-                            stateMap -> stateMap.values().stream().filter(state -> state instanceof Playing).count());
+        gameMetrics.registerPlayerGameStates(states);
     }
 
     @Nullable GameHandler getGame(int playerId) {
@@ -87,8 +88,8 @@ public class PlayerGameStateRegistry {
         int playerId = playerLaunchDetails.player().id();
         int gameId = gameHandler.getGameId();
         if (!transition(playerId, new Playing(gameId), startingFor(startId))) {
-            LOG.warn("Player {} not able to launch for request {}, not launching into game {}", playerId, startId,
-                     gameId);
+            LOG.warn("Player {} not able to launch for request {} from state {}, not launching into game {}", playerId,
+                     startId, Objects.toString(states.get(playerId), "free"), gameId);
             return false;
         }
 
@@ -143,7 +144,7 @@ public class PlayerGameStateRegistry {
 
         GameHandler gameHandler = gameRegistry.get(playingState.gameId());
         if (gameHandler == null) {
-            LOG.warn("Game no longer exists");
+            LOG.warn("Game {} of disconnected player {} no longer exists", playingState.gameId(), event.playerId());
             return;
         }
 
@@ -168,6 +169,13 @@ public class PlayerGameStateRegistry {
     private void removePlayingNonExistentGames() {
         removeAllMatching(state -> state instanceof Playing(int gameId) && !gameRegistry.contains(gameId),
                           "playing states of non existent games");
+    }
+
+    /// The current state of each player, `free` for a player without one, for logging.
+    Map<Integer, String> describeStates(Collection<Integer> playerIds) {
+        return playerIds.stream()
+                        .collect(Collectors.toMap(Function.identity(),
+                                                  playerId -> Objects.toString(states.get(playerId), "free")));
     }
 
     Map<Integer, PlayerGameState> getStates() {

@@ -10,7 +10,6 @@ import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import com.faforever.server.testutil.ManualInstantSource;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.enterprise.inject.Produces;
@@ -18,6 +17,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.time.Duration;
@@ -54,8 +54,8 @@ class PlayerGameStateRegistryTest {
     PlayerGameStateRegistry registry;
     @Inject
     ManualInstantSource instantSource;
-    @Inject
-    TestMeterRegistry meterRegistry;
+    @InjectMock
+    GameMetrics gameMetrics;
 
     @InjectMock
     GameRegistry gameRegistry;
@@ -880,15 +880,15 @@ class PlayerGameStateRegistryTest {
     }
 
     @Test
-    void testPlayingGaugeCountsOnlyPlayingPlayers() {
+    void testPlayerGameStatesGaugeReadsLiveStates() {
         play(GAME_ID);
+        ArgumentCaptor<Map<Integer, PlayerGameState>> states = ArgumentCaptor.captor();
+        verify(gameMetrics).registerPlayerGameStates(states.capture());
+
         registry.tryLock(OTHER_PLAYER_ID, MATCHMAKER, LOCK_DURATION);
 
-        assertEquals(1, meterRegistry.get("faf.player.game").gauge().value());
+        assertEquals(registry.getStates(), states.getValue());
     }
-
-    @Singleton
-    static class TestMeterRegistry extends SimpleMeterRegistry {}
 
     static class InstantSourceProducer {
         @Produces

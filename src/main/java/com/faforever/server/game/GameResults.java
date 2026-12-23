@@ -190,7 +190,7 @@ class GameResults {
                                                      .map(this::computeTeamResult)
                                                      .collect(Collectors.toSet());
         boolean tooShort = duration != null && isTooShort(duration, gamePlayerStats);
-        return new GameOutcomeStats.NonCoop(computeOutcomeValidity(launchValidity, tooShort, teamResults),
+        return new GameOutcomeStats.NonCoop(computeOutcomeValidity(launchValidity, tooShort),
                                             teamResults);
     }
 
@@ -226,34 +226,21 @@ class GameResults {
         }).collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
-    private GameValidity computeOutcomeValidity(GameValidity launchValidity, boolean tooShort,
-                                                Set<TeamResult> teamResults) {
+    private GameValidity computeOutcomeValidity(GameValidity launchValidity, boolean tooShort) {
         if (launchValidity != GameValidity.VALID) {
             return launchValidity;
         }
 
-        Map<TeamResult.Outcome, Set<TeamResult>> teamsByOutcome = teamResults.stream()
-                                                                             .collect(Collectors.groupingBy(
-                                                                                     TeamResult::outcome,
-                                                                                     Collectors.toSet()));
-
         if (desyncs > MAX_DESYNCS) {
             LOG.warn("Too many desyncs: {}", desyncs);
             return GameValidity.TOO_MANY_DESYNCS;
-        } else if (tooShort) {
+        }
+
+        if (tooShort) {
             LOG.info("Game too short");
             return GameValidity.TOO_SHORT;
-        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.UNKNOWN) &&
-                   teamsByOutcome.getOrDefault(TeamResult.Outcome.VICTORY, Set.of()).size() != 1) {
-            LOG.warn("Unknown result for team");
-            return GameValidity.UNKNOWN_RESULT;
-        } else if (teamsByOutcome.getOrDefault(TeamResult.Outcome.VICTORY, Set.of()).size() > 1) {
-            LOG.warn("More than one team declares victory");
-            return GameValidity.UNKNOWN_RESULT;
-        } else if (teamsByOutcome.containsKey(TeamResult.Outcome.DRAW) && teamsByOutcome.size() > 1) {
-            LOG.warn("Not all teams declare draw");
-            return GameValidity.UNKNOWN_RESULT;
         }
+
         return GameValidity.VALID;
     }
 
@@ -264,10 +251,6 @@ class GameResults {
 
         if (desyncs > MAX_DESYNCS) {
             return GameValidity.TOO_MANY_DESYNCS;
-        }
-
-        if (reportedOperationResults.isEmpty()) {
-            return GameValidity.UNKNOWN_RESULT;
         }
 
         return GameValidity.COOP_NOT_RANKED;

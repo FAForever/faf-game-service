@@ -130,10 +130,10 @@ class GameStatsPublisherRepositoryTest {
 
     @Test
     void testMissingOperationResultIsNotSaved() {
-        repository.saveFinishStats(GAME_ID, END, coopFinish(GameValidity.UNKNOWN_RESULT, null));
+        repository.saveFinishStats(GAME_ID, END, coopFinish(GameValidity.COOP_NOT_RANKED, null));
 
         verify(repository, never()).saveCoopLeaderboard(any());
-        verify(repository).updateGameEndStats(GAME_ID, END, GameValidity.UNKNOWN_RESULT);
+        verify(repository).updateGameEndStats(GAME_ID, END, GameValidity.COOP_NOT_RANKED);
     }
 
     static final List<GameValidity> INVALID_COOP_VALIDITIES = List.of(GameValidity.TOO_MANY_DESYNCS,

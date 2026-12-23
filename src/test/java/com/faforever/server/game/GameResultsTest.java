@@ -26,6 +26,7 @@ import java.util.Set;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 
 class GameResultsTest {
 
@@ -43,7 +44,7 @@ class GameResultsTest {
     static final ResultDetails.Outcome MUTUAL_DRAW = ResultDetails.Outcome.Known.MUTUAL_DRAW;
     static final ResultDetails.Outcome UNKNOWN = new ResultDetails.Outcome.Unknown("unknown");
 
-    static final TeamResult.ArmyResult UNKNOWN_RESULT = new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN, 0);
+    static final TeamResult.ArmyResult UNKNOWN_ARMY_RESULT = new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN, 0);
 
     static final SlotHolder.Player HOLDER_1 = new SlotHolder.Player(PLAYER_1);
     static final SlotHolder.Player HOLDER_2 = new SlotHolder.Player(PLAYER_2);
@@ -200,7 +201,7 @@ class GameResultsTest {
                              armyResult(TeamResult.Outcome.VICTORY, 20)),
             new ArmyVoteCase("Score is used when outcome is unknown", List.of(result(VICTORY, 5), result(DEFEAT, 5)),
                              armyResult(TeamResult.Outcome.UNKNOWN, 5)),
-            new ArmyVoteCase("No votes is unknown", List.of(), UNKNOWN_RESULT));
+            new ArmyVoteCase("No votes is unknown", List.of(), UNKNOWN_ARMY_RESULT));
 
     @ParameterizedTest
     @FieldSource("ARMY_VOTES")
@@ -238,8 +239,8 @@ class GameResultsTest {
     @Test
     void noReportsAreUnknown() {
         assertThat(computeTeamResults(ONE_VS_ONE),
-                   is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_RESULT)),
-                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_RESULT)))));
+                   is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_ARMY_RESULT)),
+                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_ARMY_RESULT)))));
     }
 
     @Test
@@ -247,7 +248,7 @@ class GameResultsTest {
         List<GamePlayerStats> team = List.of(stats(HOLDER_1, TEAM_1, 1), stats(HOLDER_2, TEAM_1, 2));
 
         assertThat(computeTeamResults(team),
-                   is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_RESULT, HOLDER_2, UNKNOWN_RESULT)))));
+                   is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_ARMY_RESULT, HOLDER_2, UNKNOWN_ARMY_RESULT)))));
     }
 
     @Test
@@ -256,7 +257,8 @@ class GameResultsTest {
         report(PLAYER_1, 1, DEFEAT, 3);
 
         assertThat(computeTeamResults(team), is(Set.of(
-                new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.DEFEAT, 3), HOLDER_2, UNKNOWN_RESULT)))));
+                new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.DEFEAT, 3), HOLDER_2,
+                                      UNKNOWN_ARMY_RESULT)))));
     }
 
     @Test
@@ -298,7 +300,7 @@ class GameResultsTest {
         assertThat(computeTeamResults(ffa),
                    is(Set.of(new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.VICTORY, 10))),
                              new TeamResult(Map.of(HOLDER_2, armyResult(TeamResult.Outcome.DEFEAT, 5))),
-                             new TeamResult(Map.of(HOLDER_3, UNKNOWN_RESULT)))));
+                             new TeamResult(Map.of(HOLDER_3, UNKNOWN_ARMY_RESULT)))));
     }
 
     @Test
@@ -333,7 +335,7 @@ class GameResultsTest {
 
         assertThat(computeTeamResults(ONE_VS_ONE),
                    is(Set.of(new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.VICTORY, 10))),
-                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_RESULT)))));
+                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_ARMY_RESULT)))));
     }
 
     @Test
@@ -344,7 +346,7 @@ class GameResultsTest {
 
         assertThat(computeTeamResults(ONE_VS_ONE),
                    is(Set.of(new TeamResult(Map.of(HOLDER_1, armyResult(TeamResult.Outcome.UNKNOWN, 10))),
-                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_RESULT)))));
+                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_ARMY_RESULT)))));
     }
 
     record Report(
@@ -374,28 +376,31 @@ class GameResultsTest {
                            List.of(new Report(PLAYER_1, 1, DRAW), new Report(PLAYER_1, 2, DRAW),
                                    new Report(PLAYER_2, 1, DRAW), new Report(PLAYER_2, 2, DRAW)),
                            GameValidity.VALID),
-            new FinishCase("No results is unknown result", List.of(), GameValidity.UNKNOWN_RESULT),
-            new FinishCase("Unreported army with victory is valid", List.of(new Report(PLAYER_1, 1, VICTORY)),
+            new FinishCase("No results keeps launch validity", List.of(), GameValidity.VALID),
+            new FinishCase("Unreported army with victory keeps launch validity",
+                           List.of(new Report(PLAYER_1, 1, VICTORY)),
                            GameValidity.VALID),
-            new FinishCase("Unreported army with only defeat is unknown result",
+            new FinishCase("Unreported army with only defeat keeps launch validity",
                            List.of(new Report(PLAYER_1, 1, DEFEAT)),
-                           GameValidity.UNKNOWN_RESULT),
-            new FinishCase("Unreported army with only draw is unknown result", List.of(new Report(PLAYER_1, 1, DRAW)),
-                           GameValidity.UNKNOWN_RESULT),
-            new FinishCase("Both teams declaring victory is unknown result",
+                           GameValidity.VALID),
+            new FinishCase("Unreported army with only draw keeps launch validity",
+                           List.of(new Report(PLAYER_1, 1, DRAW)),
+                           GameValidity.VALID),
+            new FinishCase("Both teams declaring victory keeps launch validity",
                            List.of(new Report(PLAYER_1, 1, VICTORY), new Report(PLAYER_2, 2, VICTORY)),
-                           GameValidity.UNKNOWN_RESULT),
-            new FinishCase("Draw by one team only is unknown result",
+                           GameValidity.VALID),
+            new FinishCase("Draw by one team only keeps launch validity",
                            List.of(new Report(PLAYER_1, 1, DRAW), new Report(PLAYER_2, 2, DEFEAT)),
-                           GameValidity.UNKNOWN_RESULT),
-            new FinishCase("Conflicting reports is unknown result",
+                           GameValidity.VALID),
+            new FinishCase("Conflicting reports keep launch validity",
                            List.of(new Report(PLAYER_1, 1, VICTORY), new Report(PLAYER_2, 1, DEFEAT),
                                    new Report(PLAYER_1, 2, DEFEAT), new Report(PLAYER_2, 2, DEFEAT)),
-                           GameValidity.UNKNOWN_RESULT));
+                           GameValidity.VALID));
 
+    /// The reported results never change the validity: the rating service decides whether they are usable.
     @ParameterizedTest
     @FieldSource("FINISH_CASES")
-    void finishedGameValidityFromResults(FinishCase finishCase) {
+    void reportedResultsDoNotAffectValidity(FinishCase finishCase) {
         finishCase.reports().forEach(report -> report(report.reporter(), report.army(), report.outcome(), 0));
 
         assertThat(computeOutcomeStats(0).validity(), is(finishCase.expected()));
@@ -427,7 +432,7 @@ class GameResultsTest {
     }
 
     @Test
-    void tooManyDesyncsTakesPrecedenceOverUnknownResult() {
+    void tooManyDesyncsWithoutResults() {
         assertThat(computeOutcomeStats(GameResults.MAX_DESYNCS + 1).validity(),
                    is(GameValidity.TOO_MANY_DESYNCS));
     }
@@ -518,7 +523,7 @@ class GameResultsTest {
     }
 
     @Test
-    void tooShortTakesPrecedenceOverUnknownResult() {
+    void tooShortWithoutResults() {
         assertThat(validityAfter(Duration.ZERO), is(GameValidity.TOO_SHORT));
     }
 
@@ -536,8 +541,8 @@ class GameResultsTest {
         report(PLAYER_1, 5, VICTORY, 10);
 
         assertThat(computeTeamResults(ONE_VS_ONE),
-                   is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_RESULT)),
-                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_RESULT)))));
+                   is(Set.of(new TeamResult(Map.of(HOLDER_1, UNKNOWN_ARMY_RESULT)),
+                             new TeamResult(Map.of(HOLDER_2, UNKNOWN_ARMY_RESULT)))));
     }
 
     static final List<GameValidity> INVALID_LAUNCH_VALIDITIES = List.of(GameValidity.UNEVEN_TEAMS_NOT_RANKED,
@@ -605,9 +610,9 @@ class GameResultsTest {
     }
 
     @Test
-    void operationWithoutReportIsUnknownResult() {
+    void operationWithoutReportIsCoopNotRankedWithoutResult() {
         assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED),
-                   is(new GameOutcomeStats.Coop(GameValidity.UNKNOWN_RESULT, COOP_MAP, 2, null)));
+                   is(new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2, null)));
     }
 
     @Test
@@ -817,8 +822,8 @@ class GameResultsTest {
         restored.restore(gameResults.snapshot());
 
         assertThat(restored.computeArmyStats(ARMY_NAMES), is(Map.of()));
-        assertThat(restored.computeOutcomeStatsCoop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2).validity(),
-                   is(GameValidity.UNKNOWN_RESULT));
+        assertThat(restored.computeOutcomeStatsCoop(GameValidity.COOP_NOT_RANKED, COOP_MAP, 2).operationResult(),
+                   is(nullValue()));
     }
 
     @Test

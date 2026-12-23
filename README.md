@@ -335,7 +335,7 @@ handles, among others:
 - **Launch**: The game, its players and their teams, factions, colors and start spots are written to the database, and
   the plays of its sim mods are counted.
 - **Validity**: Each game gets a `GameValidity` from its settings at launch (e.g. `CHEATS_ENABLED`, `HAS_AI_PLAYERS`,
-  `UNEVEN_TEAMS_NOT_RANKED`, `BAD_MAP`) and from its outcome (`TOO_MANY_DESYNCS`, `TOO_SHORT`, `UNKNOWN_RESULT`).
+  `UNEVEN_TEAMS_NOT_RANKED`, `BAD_MAP`) and from its outcome (`TOO_MANY_DESYNCS`, `TOO_SHORT`).
   Service launched games use their own validity rules. Coop games are never ranked.
 - **Finish**: The end time, validity and each player's score and outcome are written. A non-coop game's results are
   then announced on `game-results-create`; a coop game's completed operation is added to the coop leaderboard.

@@ -1826,20 +1826,20 @@ class GameHandlerTest {
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
 
-            assertEquals(new GameOutcomeStats.NonCoop(GameValidity.UNKNOWN_RESULT, Set.of(new TeamResult(
+            assertEquals(new GameOutcomeStats.NonCoop(GameValidity.VALID, Set.of(new TeamResult(
                                  Map.of(HOST_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN, 0))), new TeamResult(
                                  Map.of(PLAYER_HOLDER, new TeamResult.ArmyResult(TeamResult.Outcome.UNKNOWN, 0))))),
                          finishStats().outcomeStats());
         }
 
         @Test
-        void testCloseLiveGameWithoutResultsFinishesWithUnknownResult() {
+        void testCloseLiveGameWithoutResultsFinishesValid() {
             startLiveGame();
             scheduledExecutorService.advance(Duration.ofMinutes(20));
 
             gameHandler.closeGame();
 
-            assertEquals(GameValidity.UNKNOWN_RESULT, finishStats().outcomeStats().validity());
+            assertEquals(GameValidity.VALID, finishStats().outcomeStats().validity());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
         }
 
@@ -2043,23 +2043,24 @@ class GameHandlerTest {
         }
 
         @Test
-        void testWithoutOperationCompleteFinishesWithUnknownResult() {
+        void testWithoutOperationCompleteFinishesWithoutResult() {
             startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
 
             endGame();
 
             assertEquals(
-                    new GameOutcomeStats.Coop(GameValidity.UNKNOWN_RESULT, MAP_FOLDER_NAME, PLAYER_STATS.size(), null),
+                    new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, MAP_FOLDER_NAME, PLAYER_STATS.size(), null),
                     finishStats().outcomeStats());
         }
 
         @Test
-        void testClosedLiveGameFinishesWithUnknownResult() {
+        void testClosedLiveGameFinishesWithoutResult() {
             startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
 
             gameHandler.closeGame();
 
-            assertEquals(GameValidity.UNKNOWN_RESULT, finishStats().outcomeStats().validity());
+            assertEquals(new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, MAP_FOLDER_NAME, PLAYER_STATS.size(),
+                                                   null), finishStats().outcomeStats());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
         }
 

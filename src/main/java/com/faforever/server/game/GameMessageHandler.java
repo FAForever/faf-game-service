@@ -227,12 +227,14 @@ public class GameMessageHandler {
             return restoreFailed(sessionId, requestId, "player_not_ready", gameId);
         }
 
-        if (!gameHandler.updatePlayerSession(playerId, sessionId)) {
-            playerGameStatesRegistry.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));
-            return restoreFailed(sessionId, requestId, "not_in_game", gameId);
-        }
-
-        return true;
+        return switch (gameHandler.updatePlayerSession(playerId, sessionId)) {
+            case RESTORED -> true;
+            case NOT_IN_GAME -> {
+                playerGameStatesRegistry.onPlayerLeftGame(new GamePlayerEvent.Left(gameId, playerId));
+                yield restoreFailed(sessionId, requestId, "not_in_game", gameId);
+            }
+            case ENDED -> restoreFailed(sessionId, requestId, "player_ended", gameId);
+        };
     }
 
     private boolean restoreFailed(long sessionId, String requestId, String reason, int gameId) {

@@ -194,12 +194,16 @@ class GameHandler {
         });
     }
 
-    boolean updatePlayerSession(int playerId, long sessionId) {
+    RestoreResult updatePlayerSession(int playerId, long sessionId) {
         return withLock(() -> {
             PlayerConnection playerConnection = playerConnections.get(playerId);
             if (playerConnection == null) {
                 LOG.warn("Trying to update session for player {} that is not connected to the game", playerId);
-                return false;
+                return RestoreResult.NOT_IN_GAME;
+            }
+            if (playerConnection.stage == PlayerConnectionStage.ENDED) {
+                LOG.info("Not restoring the connection of player {} whose game has ended", playerId);
+                return RestoreResult.ENDED;
             }
             LOG.info("Player {} restored their connection to the game with session {}, replacing session {}",
                      playerId, sessionId, playerConnection.sessionId);
@@ -207,7 +211,7 @@ class GameHandler {
             recordSnapshot();
             setConnectedToServer(playerConnection, true);
             replayUnrecognizedSessionMessages(playerConnection, sessionId);
-            return true;
+            return RestoreResult.RESTORED;
         });
     }
 
@@ -258,6 +262,12 @@ class GameHandler {
             }
 
             LOG.info("Session {} of player {} disconnected from the game", sessionId, playerId);
+
+            // Ended players can't restore their session, so nothing would bring them back
+            if (playerConnection.stage == PlayerConnectionStage.ENDED) {
+                removePlayerConnection(playerConnection, false);
+                return true;
+            }
 
             setConnectedToServer(playerConnection, false);
             return true;
@@ -457,10 +467,7 @@ class GameHandler {
             case GPGMessage.GameState.Value.Known.IDLE -> {}
             case GPGMessage.GameState.Value.Known.LOBBY -> onPlayerReachedLobby(playerConnection);
             case GPGMessage.GameState.Value.Known.LAUNCHING -> onPlayerLaunching(playerConnection);
-            case GPGMessage.GameState.Value.Known.ENDED -> {
-                LOG.info("Player game closed");
-                removePlayerConnection(playerConnection, true);
-            }
+            case GPGMessage.GameState.Value.Known.ENDED -> onPlayerEnded(playerConnection);
             case GPGMessage.GameState.Value.Unknown(String unknownState) ->
                     LOG.warn("Unknown game state received {}", unknownState);
         }
@@ -486,6 +493,28 @@ class GameHandler {
         checkAllGone();
 
         gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, gameSettings.computeLaunchStats()));
+    }
+
+    /// Before launch there is no simulation to end, so the player's `GameEnded` never comes and they leave the game
+    /// straight away. After launch the player stays in the game until they send `GameEnded`, but no longer keeps it
+    /// open.
+    private void onPlayerEnded(PlayerConnection playerConnection) {
+        if (isBeforeLaunch()) {
+            LOG.info("Player game closed before launch");
+            removePlayerConnection(playerConnection, true);
+            return;
+        }
+
+        if (playerConnection.stage == PlayerConnectionStage.ENDED) {
+            LOG.debug("Player game already ended");
+            return;
+        }
+
+        LOG.info("Player game ended at stage {}", playerConnection.stage);
+        playerConnection.stage = PlayerConnectionStage.ENDED;
+        playerConnection.stopTimeout();
+        recordSnapshot();
+        checkAllGone();
     }
 
     private void handleDesync(int playerId) {
@@ -692,11 +721,15 @@ class GameHandler {
         return details.gameType() instanceof GameType.ServiceControlled && isBeforeLaunch();
     }
 
+    /// The players who keep the game open: the host before launch, and every player whose game hasn't ended after.
     private List<PlayerConnection> requiredConnections() {
         if (isBeforeLaunch()) {
             return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
         }
-        return List.copyOf(playerConnections.values());
+        return playerConnections.values()
+                                .stream()
+                                .filter(connection -> connection.stage != PlayerConnectionStage.ENDED)
+                                .toList();
     }
 
     private static boolean noneConnectedToServer(Collection<PlayerConnection> connections) {
@@ -840,6 +873,10 @@ class GameHandler {
 
     enum StartResult {
         STARTED, ALREADY_IN_GAME, REJECTED
+    }
+
+    enum RestoreResult {
+        RESTORED, NOT_IN_GAME, ENDED
     }
 
     private static final class PlayerConnection {

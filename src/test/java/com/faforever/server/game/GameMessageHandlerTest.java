@@ -149,7 +149,8 @@ class GameMessageHandlerTest {
     private void stubRestoreSucceeds() {
         when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
         when(playerGameStates.tryRestore(PLAYER.id(), GAME_ID)).thenReturn(true);
-        when(gameHandler.updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID)).thenReturn(true);
+        when(gameHandler.updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID)).thenReturn(
+                GameHandler.RestoreResult.RESTORED);
     }
 
     private void verifyHostFailed(String reason) {
@@ -471,12 +472,24 @@ class GameMessageHandlerTest {
 
         @Test
         void testPlayerNotInGameRemovesPlaying() {
-            when(gameHandler.updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID)).thenReturn(false);
+            when(gameHandler.updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID)).thenReturn(
+                    GameHandler.RestoreResult.NOT_IN_GAME);
 
             assertFalse(player(restoreRequest()));
 
             verifyRestoreFailed("not_in_game");
             verify(playerGameStates).onPlayerLeftGame(new GamePlayerEvent.Left(GAME_ID, PLAYER.id()));
+        }
+
+        @Test
+        void testEndedPlayerRejectedAndKeepsPlaying() {
+            when(gameHandler.updatePlayerSession(PLAYER.id(), PLAYER_SESSION_ID)).thenReturn(
+                    GameHandler.RestoreResult.ENDED);
+
+            assertFalse(player(restoreRequest()));
+
+            verifyRestoreFailed("player_ended");
+            verify(playerGameStates, never()).onPlayerLeftGame(any());
         }
     }
 

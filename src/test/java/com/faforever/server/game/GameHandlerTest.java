@@ -890,7 +890,8 @@ class GameHandlerTest {
             hostLobby();
             joinLobby(PLAYER);
 
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             send(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate"));
 
             verify(gpgEmitter).send(
@@ -918,7 +919,8 @@ class GameHandlerTest {
             sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "second"));
             verify(gpgEmitter, never()).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "first")));
 
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
             InOrder inOrder = inOrder(gpgEmitter);
             inOrder.verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "first")));
@@ -931,7 +933,8 @@ class GameHandlerTest {
             joinLobby(PLAYER);
 
             sendFromSession(OTHER_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate"));
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
             verify(gpgEmitter, never()).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate")));
         }
@@ -943,8 +946,10 @@ class GameHandlerTest {
             joinLobby(PLAYER);
 
             sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate"));
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
             verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate")));
         }
@@ -958,7 +963,8 @@ class GameHandlerTest {
             for (int i = 0; i <= MAX_BUFFERED_MESSAGES; i++) {
                 sendFromSession(NEW_SESSION_ID, PLAYER, new GPGMessage.IceMsg(HOST.id(), "candidate" + i));
             }
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
             for (int i = 0; i < MAX_BUFFERED_MESSAGES; i++) {
                 verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.IceMsg(PLAYER.id(), "candidate" + i)));
@@ -971,7 +977,8 @@ class GameHandlerTest {
         void testUpdateSessionForPlayerNotInGame() {
             hostLobby();
 
-            assertFalse(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.NOT_IN_GAME,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
         }
 
         @Test
@@ -1146,7 +1153,8 @@ class GameHandlerTest {
             joinLobby(PLAYER);
             gameHandler.closeGame();
 
-            assertFalse(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.NOT_IN_GAME,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             assertFalse(gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id()));
         }
 
@@ -1434,7 +1442,8 @@ class GameHandlerTest {
             joinLobby(PLAYER);
             disconnect(HOST);
 
-            assertTrue(gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
             assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
@@ -1518,7 +1527,8 @@ class GameHandlerTest {
             disconnect(HOST);
             disconnect(PLAYER);
 
-            assertTrue(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD.multipliedBy(2));
 
             assertEquals(GameHandlerState.LIVE, gameHandler.getState());
@@ -1753,7 +1763,8 @@ class GameHandlerTest {
             send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.LOBBY));
 
-            assertFalse(gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.NOT_IN_GAME,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
             assertFalse(gameHandler.removePlayerSession(PLAYER_SESSION_ID, PLAYER.id()));
         }
 
@@ -1780,10 +1791,97 @@ class GameHandlerTest {
             startLiveGame();
 
             send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
             verify(gameSettings, never()).removePlayer(PLAYER.id());
             assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testEndedPlayerStaysInLiveGameUntilGameEnded() {
+            startLiveGame();
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertTrue(recordedEvents.ofType(GamePlayerEvent.Left.class).isEmpty());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+
+            send(PLAYER, new GPGMessage.GameEnded());
+
+            assertEquals(List.of(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())),
+                         recordedEvents.ofType(GamePlayerEvent.Left.class));
+        }
+
+        @Test
+        void testEndedPlayerDoesNotDisconnectPeers() {
+            startLiveGame();
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            verifyNoDisconnectFromPeer();
+        }
+
+        @Test
+        void testGameClosesWhenRemainingPlayersEnded() {
+            startLiveGame();
+
+            send(HOST, new GPGMessage.GameEnded());
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(1, recordedEvents.ofType(GameLifecycleEvent.Finished.class).size());
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+        }
+
+        @Test
+        void testGameClosesWhenAllPlayersEnded() {
+            startLiveGame();
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(1, recordedEvents.ofType(GameLifecycleEvent.Finished.class).size());
+        }
+
+        @Test
+        void testEndedPlayerDoesNotKeepDisconnectedGameOpen() {
+            startLiveGame();
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            disconnect(HOST);
+            scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+        }
+
+        @Test
+        void testEndedPlayerRemovedWhenSessionDisconnects() {
+            startLiveGame();
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            disconnect(PLAYER);
+
+            assertEquals(List.of(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())),
+                         recordedEvents.ofType(GamePlayerEvent.Left.class));
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testEndedPlayerCannotRestore() {
+            startLiveGame();
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(GameHandler.RestoreResult.ENDED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+
+            send(PLAYER, new GPGMessage.GameEnded());
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
 
         @Test
@@ -2491,7 +2589,8 @@ class GameHandlerTest {
         void testRestoredSessionIsRecorded() {
             hostLobby();
 
-            assertTrue(gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
 
             assertEquals(NEW_SESSION_ID, recorded(HOST).sessionId());
         }
@@ -2595,10 +2694,31 @@ class GameHandlerTest {
         void testRestoredSessionKeepsRestoredGameOpen() {
             restore(lobbySnapshot());
 
-            assertTrue(gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(HOST.id(), NEW_SESSION_ID));
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
 
             assertFalse(closed());
+        }
+
+        @Test
+        void testEndedPlayerIsRecorded() {
+            startLiveGame();
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(new GameSnapshot.Player(PLAYER, PLAYER_SESSION_ID, PlayerConnectionStage.ENDED),
+                         recorded(PLAYER));
+        }
+
+        @Test
+        void testRestoredGameOfEndedPlayersCloses() {
+            restore(snapshot(GameHandlerState.LIVE,
+                             List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID, PlayerConnectionStage.ENDED),
+                                     new GameSnapshot.Player(PLAYER, PLAYER_SESSION_ID, PlayerConnectionStage.ENDED)),
+                             NO_RESULTS));
+
+            assertTrue(closed());
         }
 
         @Test

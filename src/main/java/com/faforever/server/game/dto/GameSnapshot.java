@@ -24,11 +24,13 @@ public record GameSnapshot(
         Details details,
         List<Player> players,
         Settings settings,
-        Results results
+        Results results,
+        List<PeerConnections> peerConnections
 ) {
 
     public GameSnapshot {
         players = List.copyOf(players);
+        peerConnections = List.copyOf(peerConnections);
     }
 
     public record Details(
@@ -164,6 +166,16 @@ public record GameSnapshot(
             int playerId,
             GameOperationResult operationResult
     ) {}
+
+    public record PeerConnections(
+            int playerId,
+            Set<Integer> establishedPeerIds
+    ) {
+
+        public PeerConnections {
+            establishedPeerIds = Set.copyOf(establishedPeerIds);
+        }
+    }
 
     public record Option(
             String key,

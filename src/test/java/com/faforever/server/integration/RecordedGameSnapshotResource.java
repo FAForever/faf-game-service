@@ -59,7 +59,8 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
                                                "reported_results": [],
                                                "reported_stats": [],
                                                "rating_enforced": false
-                                             }
+                                             },
+                                             "peer_connections": []
                                            }
                                            """.formatted(GAME_ID, TITLE);
 

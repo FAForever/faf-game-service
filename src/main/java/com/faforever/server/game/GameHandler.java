@@ -70,6 +70,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 @Slf4j
@@ -91,14 +92,17 @@ class GameHandler {
 
     private final GameSettings gameSettings;
     private final GameResults gameResults = new GameResults();
+    private final PeerConnections peerConnections = new PeerConnections();
 
     private final InstantSource instantSource;
     private final int maxUnrecognizedSessionMessages;
+    private final Duration serviceGameLaunchTimeout;
 
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
     private final Set<GameTeamkillEvent> recordedTeamkills = new HashSet<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
+    private Future<?> launchTimeoutFuture = CompletableFuture.completedFuture(null);
 
     @Getter
     private final int gameId;
@@ -120,7 +124,8 @@ class GameHandler {
                 Event<GameSnapshotEvent> snapshotEvent,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettings gameSettings, GameMetrics gameMetrics, InstantSource instantSource,
-                @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize) {
+                @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize,
+                @ConfigProperty(name = "faf.service-game.launch-timeout") Duration serviceGameLaunchTimeout) {
         this.lobbyEmitter = lobbyEmitter;
         this.gpgEmitter = gpgEmitter;
         this.gpgMessageExecutor = gpgMessageExecutor;
@@ -131,10 +136,12 @@ class GameHandler {
         this.instantSource = instantSource;
         this.scheduledExecutorService = scheduledExecutorService;
         this.maxUnrecognizedSessionMessages = maxMessageQueueSize == 0 ? Integer.MAX_VALUE : maxMessageQueueSize;
+        this.serviceGameLaunchTimeout = serviceGameLaunchTimeout;
         this.gameId = gameSetup.gameId();
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
         this.gameInfo = createGameInfo();
+        scheduleLaunchTimeout();
     }
 
     boolean isJoinable() {
@@ -221,6 +228,7 @@ class GameHandler {
             launchedAt = snapshot.launchedAt();
             gameSettings.restore(snapshot.settings());
             gameResults.restore(snapshot.results());
+            peerConnections.restore(snapshot.peerConnections());
             snapshot.players().forEach(restoredPlayer -> {
                 PlayerConnection playerConnection = new PlayerConnection(restoredPlayer.player(),
                                                                          restoredPlayer.sessionId(),
@@ -289,6 +297,7 @@ class GameHandler {
 
             releaseAllPlayers();
             allDisconnectedFuture.cancel(false);
+            launchTimeoutFuture.cancel(false);
 
             publishUpdate();
 
@@ -410,8 +419,16 @@ class GameHandler {
             case GPGMessage.TeamkillReport teamkillReport -> LOG.info("Teamkill reported: {}", teamkillReport);
             case GPGMessage.Chat _ -> {}
             case GPGMessage.Beat _ -> {}
-            case GPGMessage.DisconnectedPeer _ -> {}
-            case GPGMessage.EstablishedPeer _ -> {}
+            case GPGMessage.DisconnectedPeer disconnectedPeer -> {
+                if (peerConnections.handleDisconnectedPeer(playerId, disconnectedPeer)) {
+                    recordSnapshot();
+                }
+            }
+            case GPGMessage.EstablishedPeer establishedPeer -> {
+                if (peerConnections.handleEstablishedPeer(playerId, establishedPeer)) {
+                    recordSnapshot();
+                }
+            }
             case GPGMessage.ProcessNatPacket _ -> {}
             case GPGMessage.XMLStats _ -> {}
             case GPGMessage.Unknown unknown -> LOG.info("Received unknown GPG message: {}", unknown);
@@ -463,6 +480,7 @@ class GameHandler {
         LOG.info("Launching game with players {}", playerConnections.keySet());
         launchedAt = instantSource.instant();
         state = GameHandlerState.LIVE;
+        launchTimeoutFuture.cancel(false);
         playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
         publishUpdate();
         checkAllGone();
@@ -606,6 +624,7 @@ class GameHandler {
                              .filter(peer -> peer.stage == PlayerConnectionStage.JOINED)
                              .forEach(peer -> sendGpg(peer, new GPGMessage.DisconnectFromPeer(playerId)));
         }
+        peerConnections.removePlayer(playerId);
         gameEvent.fire(new GamePlayerEvent.Left(gameId, playerId));
 
         if (state == GameHandlerState.LOBBY) {
@@ -693,6 +712,34 @@ class GameHandler {
         }), PLAYER_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
     }
 
+    private void scheduleLaunchTimeout() {
+        if (!(details.gameType() instanceof GameType.ServiceControlled)) {
+            return;
+        }
+
+        launchTimeoutFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
+            if (isServiceControlledBeforeLaunch()) {
+                Set<Integer> failedPlayerIds = notFullyConnectedPlayers();
+                LOG.info("Cancelling service controlled game, it did not launch within {}, players not fully " +
+                         "connected {}", serviceGameLaunchTimeout, failedPlayerIds);
+                closeGame(failedPlayerIds);
+            }
+        }), serviceGameLaunchTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private Set<Integer> notFullyConnectedPlayers() {
+        Set<Integer> joinedPlayerIds = playerConnections.values()
+                                                        .stream()
+                                                        .filter(connection -> connection.stage ==
+                                                                              PlayerConnectionStage.JOINED)
+                                                        .map(connection -> connection.player.id())
+                                                        .collect(Collectors.toSet());
+        Set<Integer> failedPlayerIds = new HashSet<>(playerConnections.keySet());
+        failedPlayerIds.removeAll(joinedPlayerIds);
+        failedPlayerIds.addAll(peerConnections.notFullyConnected(joinedPlayerIds));
+        return failedPlayerIds;
+    }
+
     private @Nullable PlayerConnection connectionFor(int playerId, long sessionId) {
         PlayerConnection playerConnection = playerConnections.get(playerId);
         return playerConnection != null && playerConnection.sessionId == sessionId ? playerConnection : null;
@@ -751,7 +798,7 @@ class GameHandler {
                                                              .toList();
         snapshotEvent.fire(new GameSnapshotEvent(
                 new GameSnapshot(gameId, state, hostedAt, launchedAt, GameSnapshot.Details.of(details), players,
-                                 gameSettings.snapshot(), gameResults.snapshot())));
+                                 gameSettings.snapshot(), gameResults.snapshot(), peerConnections.snapshot())));
     }
 
     private void withLock(Runnable action) {

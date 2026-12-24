@@ -68,7 +68,7 @@ class GameSnapshotRestorerTest {
     private static GameSnapshot snapshot(int gameId) {
         return new GameSnapshot(gameId, SNAPSHOT.state(), SNAPSHOT.hostedAt(), SNAPSHOT.launchedAt(),
                                 SNAPSHOT.details(), List.of(), SNAPSHOT.settings(),
-                                SNAPSHOT.results());
+                                SNAPSHOT.results(), SNAPSHOT.peerConnections());
     }
 
     @Test

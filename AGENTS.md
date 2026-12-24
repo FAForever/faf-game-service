@@ -48,8 +48,11 @@ All code is in `src/main/java/com/faforever/server/`:
     - `GameHandler` is one game's state machine. Its state is guarded by the game lock (`withLock`), and its GPGNet
       messages are processed in order on its own single virtual thread executor (`@GpgMessageExecutor`, produced by
       `GpgMessageExecutorProducer`, queue bounded by `faf.max-message-queue-size`).
-    - `GameSettings` (lobby options and slots), `GameResults` (reported results, desyncs, validity) and `GameListings`
-      (the `game_info` a game is listed as, and who sees it) hold the per-game logic `GameHandler` delegates to.
+    - `GameSettings` (lobby options and slots), `GameResults` (reported results, desyncs, validity), `PeerConnections`
+      (the peer connections each player reports with `EstablishedPeer`/`DisconnectedPeer`) and `GameListings` (the
+      `game_info` a game is listed as, and who sees it) hold the per-game logic `GameHandler` delegates to.
+    - A service controlled game that hasn't launched within `faf.service-game.launch-timeout` of being created or
+      restored is cancelled, failing the players who never joined or aren't connected to every joined player.
     - `PlayerGameStateRegistry` owns every transition of a player's `PlayerGameState` (`Locked`, `Starting`, `Playing`;
       no entry means free).
     - `GameMessageHandler` handles client `game` commands (host, join, restore session), `GPGMessageHandler` delivers

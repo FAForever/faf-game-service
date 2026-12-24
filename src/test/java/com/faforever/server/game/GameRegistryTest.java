@@ -144,7 +144,7 @@ class GameRegistryTest {
         GameSnapshot snapshot = GameSnapshotSerializationTest.SNAPSHOT;
         return new GameSnapshot(gameId, snapshot.state(), snapshot.hostedAt(), snapshot.launchedAt(),
                                 snapshot.details(), snapshot.players(),
-                                snapshot.settings(), snapshot.results());
+                                snapshot.settings(), snapshot.results(), snapshot.peerConnections());
     }
 
     @Test

@@ -27,7 +27,7 @@ Use the Gradle wrapper (`./gradlew` on POSIX, `.\gradlew.bat` on Windows).
 |:----------------------------------------|:---------------------------------------------------------------------------------------|
 | Compile (runs Error Prone and NullAway) | `./gradlew compileJava compileTestJava`                                                |
 | Run all tests                           | `./gradlew test`                                                                       |
-| Run one test class                      | `./gradlew test --tests 'com.faforever.server.game.GameHandlerTest'`                   |
+| Run one test class                      | `./gradlew test --tests 'com.faforever.server.game.GameRegistryTest'`                  |
 | Skip the integration tests (no Docker)  | `./gradlew test -PskipIntegrationTests`                                                |
 | Full build                              | `./gradlew build`                                                                      |
 | Dev mode                                | `./gradlew quarkusDev` (needs MariaDB, PostgreSQL and RabbitMQ, see `application.yml`) |
@@ -43,14 +43,20 @@ All code is in `src/main/java/com/faforever/server/`:
 
 - `game/`: the core of the service.
     - `GameRegistry` owns the active `GameHandler`s, assigns game ids, sends game listings to new sessions and keeps the
-      `faf.games` gauge. Each `GameHandler` is `@Dependent` and created per game with its `GameSetup` (bound through a
-      `ScopedValue` while `GameRegistry.create` runs).
-    - `GameHandler` is one game's state machine. Its state is guarded by the game lock (`withLock`), and its GPGNet
-      messages are processed in order on its own single virtual thread executor (`@GpgMessageExecutor`, produced by
-      `GpgMessageExecutorProducer`, queue bounded by `faf.max-message-queue-size`).
-    - `GameSettings` (lobby options and slots), `GameResults` (reported results, desyncs, validity), `PeerConnections`
-      (the peer connections each player reports with `EstablishedPeer`/`DisconnectedPeer`) and `GameListings` (the
-      `game_info` a game is listed as, and who sees it) hold the per-game logic `GameHandler` delegates to.
+      `faf.games` gauge. It creates and destroys the handlers through `GameHandlerFactory`.
+    - `instance/`: one game instance. Only `GameHandler`, its public methods and `GameHandlerFactory` are visible to the
+      rest of `game`; everything else here is package-private, so keep per-game logic in this package and widen
+      `GameHandler`'s public API only for what callers outside it need.
+        - `GameHandler` is one game's state machine. Its state is guarded by the game lock (`withLock`), and its GPGNet
+          messages are processed in order on its own single virtual thread executor (`@GpgMessageExecutor`, produced by
+          `GpgMessageExecutorProducer`, queue bounded by `faf.max-message-queue-size`).
+        - Each `GameHandler` is `@Dependent` and created per game by `GameHandlerFactory` with its `GameSetup` (bound
+          through a `ScopedValue` while `GameHandlerFactory.create` runs).
+        - `GameSettings` (lobby options and slots), `GameResults` (reported results, desyncs, validity),
+          `PeerConnections` (the peer connections each player reports with `EstablishedPeer`/`DisconnectedPeer`) and
+          `GameListings` (the `game_info` a game is listed as, and who sees it) hold the per-game logic `GameHandler`
+          delegates to. `GameHandlerMetrics` records the per-game metrics (game duration and end state, GPGNet message
+          timing and drops).
     - A service controlled game that hasn't launched within `faf.service-game.launch-timeout` of being created or
       restored is cancelled, failing the players who never joined or aren't connected to every joined player.
     - `PlayerGameStateRegistry` owns every transition of a player's `PlayerGameState` (`Locked`, `Starting`, `Playing`;
@@ -60,7 +66,8 @@ All code is in `src/main/java/com/faforever/server/`:
       from other services.
     - `GameStatsPublisher` writes launched and finished games to the database and announces them to other services,
       and records teamkills (`GameTeamkillEvent`) and sim mod plays;
-      `GameMetrics` records game metrics. `GameAchievementPublisher` turns a finished game's reported army stats
+      `GameMetrics` records the metrics across games. `GameAchievementPublisher` turns a finished game's reported army
+      stats
       (`JsonStatsPayload`) into achievement and event updates for the FAF API (ported from the Python server's
       `GameStatsService`; ids in `dto/Achievement` and `dto/PlayerAchievementEvent`), for valid games only.
     - `GameSnapshotRecorder` writes each open game's latest `GameSnapshot` to the game snapshot database on a virtual
@@ -71,8 +78,8 @@ All code is in `src/main/java/com/faforever/server/`:
       the recorder observes it; the recorder deletes a game's snapshot when its `GameLifecycleEvent.Closed` event fires.
       On startup, once SmallRye has wired the channels (games inject emitters, which can't connect earlier) but while
       the consumers in `GameSnapshotRestorer.PAUSED_CHANNELS` are still paused, `GameSnapshotRestorer` restores the
-      recorded games (`GameRegistry.restore`, `GameHandler.restore`) with every player disconnected until their session
-      is reported again, then resumes those consumers; games older than `faf.game-snapshot.max-age` (set in
+      recorded games (`GameRegistry.restore`, `GameHandlerFactory.restore`) with every player disconnected until their
+      session is reported again, then resumes those consumers; games older than `faf.game-snapshot.max-age` (set in
       milliseconds by `reference.faf.game-snapshot-max-age-ms`, which is also the inbound queues' message TTL) are
       restored and then closed. `GameSnapshotStartupIntegrationTest` starts the application with a recorded game.
     - `*Repository` interfaces are the Jakarta Data repositories, `dto/` the game model, `event/` the CDI events
@@ -106,8 +113,8 @@ All code is in `src/main/java/com/faforever/server/`:
 
 Tests are in `src/test/java/com/faforever/server/`, in the same package as the class under test. `testutil/` has
 `ManualInstantSource`, `CallerThreadExecutorService` and `ManualScheduledExecutorService` for deterministic time and
-threading. Keep a test-only bean that replaces a real one (such as `GameRegistryTest.MockGameHandlers`, which produces
-mocked `GameHandler`s) as a static nested class of the test that uses it, so the integration tests don't pick it up.
+threading. Keep a test-only bean that replaces a real one (such as `GameSettingsTest.GameSetupProducer`, which produces
+the `GameSetup`) as a static nested class of the test that uses it, so the integration tests don't pick it up.
 
 ## Code conventions
 

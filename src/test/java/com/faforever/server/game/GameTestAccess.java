@@ -3,6 +3,7 @@ package com.faforever.server.game;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.event.GamePlayerEvent;
 import com.faforever.server.game.event.GameUpdateEvent;
+import com.faforever.server.game.instance.GameHandler;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 

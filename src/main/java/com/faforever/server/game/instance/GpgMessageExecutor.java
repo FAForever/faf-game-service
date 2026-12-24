@@ -1,4 +1,4 @@
-package com.faforever.server.game;
+package com.faforever.server.game.instance;
 
 import jakarta.inject.Qualifier;
 

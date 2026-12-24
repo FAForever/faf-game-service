@@ -11,6 +11,7 @@ import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.event.GamePlayerEvent;
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.interceptor.cdi.MDCPopulated;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameType;
@@ -176,19 +177,17 @@ public class GameMessageHandler {
             return joinFailed(sessionId, requestId, "host_left_game", gameId);
         }
 
-        if (!gameHandler.isJoinable()) {
-            return joinFailed(sessionId, requestId, "game_not_ready", gameId);
-        }
-
-        if (!gameHandler.passwordMatches(joinMessage.password())) {
-            return joinFailed(sessionId, requestId, "bad_password", gameId);
-        }
-
-        if (!gameHandler.isVisibleToPlayer(playerId,
-                                           leaderboard -> gameMessageHandlerRepository.loadPlayerRating(playerId,
-                                                                                                        leaderboard.id())
-                                                                                      .orElse(null))) {
-            return joinFailed(sessionId, requestId, "not_eligible", gameId);
+        GameHandler.JoinCheck joinCheck = gameHandler.checkJoin(
+                playerId, joinMessage.password(),
+                leaderboard -> gameMessageHandlerRepository.loadPlayerRating(playerId, leaderboard.id()).orElse(null));
+        String rejection = switch (joinCheck) {
+            case JOINABLE -> null;
+            case NOT_JOINABLE -> "game_not_ready";
+            case WRONG_PASSWORD -> "bad_password";
+            case NOT_ELIGIBLE -> "not_eligible";
+        };
+        if (rejection != null) {
+            return joinFailed(sessionId, requestId, rejection, gameId);
         }
 
         if (!playerGameStatesRegistry.start(gameHandler, new PlayerLaunchDetails.Manual(sessionId, player), null)) {

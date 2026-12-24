@@ -11,12 +11,14 @@ import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.event.GamePlayerEvent;
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameAccess;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.service.InboundGameMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.player.dto.LeaderboardRating;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
 import io.quarkus.test.component.SkipInject;
@@ -32,7 +34,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -140,10 +144,12 @@ class GameMessageHandlerTest {
 
     private void stubJoinSucceeds() {
         when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
-        when(gameHandler.isJoinable()).thenReturn(true);
-        when(gameHandler.passwordMatches(PASSWORD)).thenReturn(true);
-        when(gameHandler.isVisibleToPlayer(eq(PLAYER.id()), any())).thenReturn(true);
+        stubJoinCheck(GameHandler.JoinCheck.JOINABLE);
         when(playerGameStates.start(gameHandler, PLAYER_LAUNCH_DETAILS, null)).thenReturn(true);
+    }
+
+    private void stubJoinCheck(GameHandler.JoinCheck joinCheck) {
+        when(gameHandler.checkJoin(eq(PLAYER.id()), eq(PASSWORD), any())).thenReturn(joinCheck);
     }
 
     private void stubRestoreSucceeds() {
@@ -388,6 +394,21 @@ class GameMessageHandlerTest {
         }
 
         @Test
+        void testJoinCheckedWithPlayerRating() {
+            LeaderboardRating rating = new LeaderboardRating(GLOBAL.id(), 1500, 50);
+            when(gameMessageHandlerRepository.loadPlayerRating(PLAYER.id(), GLOBAL.id())).thenReturn(
+                    Optional.of(rating));
+            when(gameHandler.checkJoin(eq(PLAYER.id()), eq(PASSWORD), any())).thenAnswer(invocation -> {
+                Function<Leaderboard, LeaderboardRating> ratingFunction = invocation.getArgument(2);
+                return rating.equals(ratingFunction.apply(GLOBAL)) ?
+                       GameHandler.JoinCheck.JOINABLE :
+                       GameHandler.JoinCheck.NOT_ELIGIBLE;
+            });
+
+            assertTrue(player(joinRequest()));
+        }
+
+        @Test
         void testUnknownPlayerRejected() {
             when(gameObjectRepository.loadPlayer(PLAYER.id())).thenReturn(null);
 
@@ -403,21 +424,21 @@ class GameMessageHandlerTest {
 
         @Test
         void testNotJoinableRejected() {
-            when(gameHandler.isJoinable()).thenReturn(false);
+            stubJoinCheck(GameHandler.JoinCheck.NOT_JOINABLE);
 
             assertRejectedBeforeLaunching("game_not_ready");
         }
 
         @Test
         void testBadPasswordRejected() {
-            when(gameHandler.passwordMatches(PASSWORD)).thenReturn(false);
+            stubJoinCheck(GameHandler.JoinCheck.WRONG_PASSWORD);
 
             assertRejectedBeforeLaunching("bad_password");
         }
 
         @Test
         void testNotVisibleRejected() {
-            when(gameHandler.isVisibleToPlayer(eq(PLAYER.id()), any())).thenReturn(false);
+            stubJoinCheck(GameHandler.JoinCheck.NOT_ELIGIBLE);
 
             assertRejectedBeforeLaunching("not_eligible");
         }

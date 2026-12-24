@@ -1,4 +1,4 @@
-package com.faforever.server.game;
+package com.faforever.server.game.instance;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.GameDetails;
@@ -41,6 +41,7 @@ import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.instrument.LongTaskTimer;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.event.Event;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -75,7 +76,7 @@ import java.util.stream.Stream;
 
 @Slf4j
 @Dependent
-class GameHandler {
+public class GameHandler {
 
     private static final Duration PLAYER_TIMEOUT = Duration.ofMinutes(2);
     private static final Duration DISCONNECT_GRACE_PERIOD = Duration.ofMinutes(5);
@@ -88,7 +89,7 @@ class GameHandler {
     private final Event<GameEvent> gameEvent;
     private final Event<GameSnapshotEvent> snapshotEvent;
 
-    private final GameMetrics gameMetrics;
+    private final GameHandlerMetrics gameMetrics;
 
     private final GameSettings gameSettings;
     private final GameResults gameResults = new GameResults();
@@ -115,6 +116,7 @@ class GameHandler {
     @Getter
     private volatile GameHandlerState state = GameHandlerState.INITIALIZING;
     private volatile PlayerGameFilter playerGameFilter = PlayerGameFilter.VISIBLE_TO_NONE;
+    @Getter(AccessLevel.PACKAGE)
     private volatile GameInfo gameInfo;
 
     GameHandler(GameSetup gameSetup,
@@ -123,7 +125,7 @@ class GameHandler {
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
                 Event<GameSnapshotEvent> snapshotEvent,
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
-                GameSettings gameSettings, GameMetrics gameMetrics, InstantSource instantSource,
+                GameSettings gameSettings, GameHandlerMetrics gameMetrics, InstantSource instantSource,
                 @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize,
                 @ConfigProperty(name = "faf.service-game.launch-timeout") Duration serviceGameLaunchTimeout) {
         this.lobbyEmitter = lobbyEmitter;
@@ -144,6 +146,28 @@ class GameHandler {
         scheduleLaunchTimeout();
     }
 
+    /// Checks whether the player may join the game, in the order of the [JoinCheck] values. `ratingFunction` is only
+    /// called when the game's visibility depends on the player's rating.
+    public JoinCheck checkJoin(int playerId, @Nullable String password,
+                               Function<Leaderboard, @Nullable LeaderboardRating> ratingFunction) {
+        if (!isJoinable()) {
+            return JoinCheck.NOT_JOINABLE;
+        }
+        if (!passwordMatches(password)) {
+            return JoinCheck.WRONG_PASSWORD;
+        }
+        if (!isVisibleToPlayer(playerId, ratingFunction)) {
+            return JoinCheck.NOT_ELIGIBLE;
+        }
+        return JoinCheck.JOINABLE;
+    }
+
+    /// Returns the game's listing if the player can see it, otherwise `null`.
+    public @Nullable GameInfo getGameInfoVisibleTo(int playerId,
+                                                   Function<Leaderboard, @Nullable LeaderboardRating> ratingFunction) {
+        return isVisibleToPlayer(playerId, ratingFunction) ? gameInfo : null;
+    }
+
     boolean isJoinable() {
         return state == GameHandlerState.LOBBY && details.gameType() instanceof GameType.PlayerControlled;
     }
@@ -156,12 +180,8 @@ class GameHandler {
         return playerGameFilter.isVisible(playerId, ratingFunction);
     }
 
-    GameInfo getGameInfo() {
-        return gameInfo;
-    }
-
     @MDCPopulated
-    StartResult startPlayer(PlayerLaunchDetails playerLaunchDetails) {
+    public StartResult startPlayer(PlayerLaunchDetails playerLaunchDetails) {
         return withLock(() -> {
             GamePlayer player = playerLaunchDetails.player();
             if (state == GameHandlerState.LIVE || state == GameHandlerState.ENDED) {
@@ -194,7 +214,7 @@ class GameHandler {
         });
     }
 
-    RestoreResult updatePlayerSession(int playerId, long sessionId) {
+    public RestoreResult updatePlayerSession(int playerId, long sessionId) {
         return withLock(() -> {
             PlayerConnection playerConnection = playerConnections.get(playerId);
             if (playerConnection == null) {
@@ -215,7 +235,7 @@ class GameHandler {
         });
     }
 
-    void refreshPlayerSession(int playerId, long sessionId) {
+    public void refreshPlayerSession(int playerId, long sessionId) {
         withLock(() -> {
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
             if (playerConnection != null && !playerConnection.connectedToServer) {
@@ -253,7 +273,7 @@ class GameHandler {
         });
     }
 
-    boolean removePlayerSession(long sessionId, int playerId) {
+    public boolean removePlayerSession(long sessionId, int playerId) {
         return withLock(() -> {
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
             if (playerConnection == null) {
@@ -274,7 +294,7 @@ class GameHandler {
         });
     }
 
-    void accept(InboundGPGMessage<GPGMessage.Client> message) {
+    public void accept(InboundGPGMessage<GPGMessage.Client> message) {
         try {
             gpgMessageExecutor.execute(() -> withLock(() -> processGPGMessage(message)));
         } catch (RejectedExecutionException e) {
@@ -289,7 +309,7 @@ class GameHandler {
         }
     }
 
-    void closeGame() {
+    public void closeGame() {
         closeGame(Set.of());
     }
 
@@ -856,8 +876,8 @@ class GameHandler {
         return MDCScope.of(MDCInterceptor.GAME_ID, String.valueOf(gameId));
     }
 
-    public void initializeServiceRequestSettings(Map<String, String> gameOptions,
-                                                 Collection<ServiceGameRequest.LaunchParameters> launchParameters) {
+    void initializeServiceRequestSettings(Map<String, String> gameOptions,
+                                          Collection<ServiceGameRequest.LaunchParameters> launchParameters) {
         int numSlots = launchParameters.stream()
                                        .mapToInt(ServiceGameRequest.LaunchParameters::mapPosition)
                                        .max()
@@ -871,11 +891,15 @@ class GameHandler {
         });
     }
 
-    enum StartResult {
+    public enum StartResult {
         STARTED, ALREADY_IN_GAME, REJECTED
     }
 
-    enum RestoreResult {
+    public enum JoinCheck {
+        JOINABLE, NOT_JOINABLE, WRONG_PASSWORD, NOT_ELIGIBLE
+    }
+
+    public enum RestoreResult {
         RESTORED, NOT_IN_GAME, ENDED
     }
 

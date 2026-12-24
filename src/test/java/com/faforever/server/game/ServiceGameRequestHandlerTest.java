@@ -8,6 +8,7 @@ import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.message.client.dto.Faction;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.service.PlayerLockRequest;
@@ -27,7 +28,6 @@ import org.eclipse.microprofile.reactive.messaging.Metadata;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
 import org.mockito.Mockito;
 
 import java.time.Duration;
@@ -41,7 +41,6 @@ import java.util.concurrent.ExecutorService;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -172,7 +171,7 @@ class ServiceGameRequestHandlerTest {
             when(gameObjectRepository.loadPlayer(HOST.id())).thenReturn(HOST);
             when(gameObjectRepository.loadPlayer(PLAYER.id())).thenReturn(PLAYER);
             when(playerGameStates.tryPrepareStart(anyInt(), any(), any())).thenReturn(true);
-            when(gameRegistry.create(any(), any(), any())).thenReturn(gameHandler);
+            when(gameRegistry.createServiceGame(any(), any())).thenReturn(gameHandler);
             when(gameHandler.getGameId()).thenReturn(GAME_ID);
             when(playerGameStates.start(any(), any(), any())).thenReturn(true);
         }
@@ -211,7 +210,7 @@ class ServiceGameRequestHandlerTest {
             assertEquals(new ServiceGameResponse(SERVICE_REQUEST_ID, new ServiceGameResponse.State.Rejected()),
                          response.getPayload());
             assertEquals("game.launch.rejected", routingKey(response));
-            verify(gameRegistry, never()).create(any(), any(), any());
+            verify(gameRegistry, never()).createServiceGame(any(), any());
             for (GamePlayer player : players) {
                 verify(playerGameStates).releaseLock(player.id(), MATCHMAKER);
                 verify(playerGameStates).cancelStart(player.id(), SERVICE_LAUNCH_ID);
@@ -226,34 +225,16 @@ class ServiceGameRequestHandlerTest {
 
         @Test
         void testLaunchAccepted() {
-            Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
+            ServiceGameRequest request = serviceGameRequest(HOST, PLAYER);
+
+            Message<ServiceGameResponse> response = launch(request);
 
             assertEquals(new ServiceGameResponse(SERVICE_REQUEST_ID, new ServiceGameResponse.State.Accepted(GAME_ID)),
                          response.getPayload());
             assertEquals("game.launch.accepted", routingKey(response));
             verify(playerGameStates).tryPrepareStart(HOST.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
             verify(playerGameStates).tryPrepareStart(PLAYER.id(), MATCHMAKER, SERVICE_LAUNCH_ID);
-            verify(gameRegistry).create(TITLE, MAP_NAME, serviceGameDetails());
-        }
-
-        @Test
-        void testLaunchInitializesSettingsFromRequest() {
-            ServiceGameRequest request = serviceGameRequest(HOST, PLAYER);
-
-            launch(request);
-
-            verify(gameHandler).initializeServiceRequestSettings(GAME_OPTIONS, request.playerLaunchParameters());
-        }
-
-        @Test
-        void testSettingsInitializedBeforePlayersLaunch() {
-            Message<ServiceGameResponse> response = launch(serviceGameRequest(HOST, PLAYER));
-
-            response.ack().toCompletableFuture().join();
-
-            InOrder inOrder = inOrder(gameHandler, playerGameStates);
-            inOrder.verify(gameHandler).initializeServiceRequestSettings(any(), any());
-            inOrder.verify(playerGameStates).start(gameHandler, automaticLaunchDetails(HOST, 0), SERVICE_LAUNCH_ID);
+            verify(gameRegistry).createServiceGame(request, serviceGameDetails());
         }
 
         @Test

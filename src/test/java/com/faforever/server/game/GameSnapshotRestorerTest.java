@@ -1,6 +1,7 @@
 package com.faforever.server.game;
 
 import com.faforever.server.game.dto.GameSnapshot;
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.testutil.ManualInstantSource;
 import io.quarkus.runtime.StartupEvent;
 import io.quarkus.test.InjectMock;

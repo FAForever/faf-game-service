@@ -6,6 +6,7 @@ import com.faforever.server.game.PlayerGameState.StartId;
 import com.faforever.server.game.PlayerGameState.Starting;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.event.GamePlayerEvent;
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.quarkus.scheduler.Scheduled;

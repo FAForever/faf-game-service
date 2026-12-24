@@ -1,5 +1,6 @@
 package com.faforever.server.game;
 
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.service.InboundGPGMessage;
 import io.quarkus.test.InjectMock;

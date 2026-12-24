@@ -1,4 +1,4 @@
-package com.faforever.server.game;
+package com.faforever.server.game.instance;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
@@ -85,6 +85,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
@@ -171,7 +172,7 @@ class GameHandlerTest {
     @InjectMock
     GameSettings gameSettings;
     @InjectMock
-    GameMetrics gameMetrics;
+    GameHandlerMetrics gameMetrics;
     @InjectMock
     Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter;
     @InjectMock
@@ -470,6 +471,77 @@ class GameHandlerTest {
     }
 
     @Nested
+    class JoinChecks {
+
+        private GameHandler.JoinCheck checkJoin(@Nullable String password) {
+            return gameHandler.checkJoin(PLAYER.id(), password, _ -> null);
+        }
+
+        @Test
+        void testHostedLobbyJoinable() {
+            hostLobby();
+
+            assertEquals(GameHandler.JoinCheck.JOINABLE, checkJoin(null));
+        }
+
+        @Test
+        void testGameNotHostedYetNotJoinable() {
+            initialize();
+
+            assertEquals(GameHandler.JoinCheck.NOT_JOINABLE, checkJoin(null));
+        }
+
+        @Test
+        void testWrongPasswordRejected() {
+            hostLobby(gameDetails(new Visibility.Public(Set.of()), PASSWORD));
+
+            assertEquals(GameHandler.JoinCheck.WRONG_PASSWORD, checkJoin("wrong"));
+            assertEquals(GameHandler.JoinCheck.JOINABLE, checkJoin(PASSWORD));
+        }
+
+        @Test
+        void testHiddenGameNotEligible() {
+            hostLobby(gameDetails(new Visibility.Private(Set.of()), null));
+
+            assertEquals(GameHandler.JoinCheck.NOT_ELIGIBLE, checkJoin(null));
+        }
+
+        @Test
+        void testNotJoinableCheckedBeforePassword() {
+            initialize(gameDetails(new Visibility.Public(Set.of()), PASSWORD));
+
+            assertEquals(GameHandler.JoinCheck.NOT_JOINABLE, checkJoin("wrong"));
+        }
+
+        @Test
+        void testPasswordCheckedBeforeRating() {
+            hostLobby(gameDetails(new Visibility.Public(Set.of()), PASSWORD));
+
+            assertEquals(GameHandler.JoinCheck.WRONG_PASSWORD, gameHandler.checkJoin(PLAYER.id(), "wrong", _ -> {
+                throw new AssertionError("Rating should not be looked up");
+            }));
+        }
+    }
+
+    @Nested
+    class GameInfoVisibleTo {
+
+        @Test
+        void testVisibleGameListed() {
+            hostLobby();
+
+            assertEquals(gameHandler.getGameInfo(), gameHandler.getGameInfoVisibleTo(PLAYER.id(), _ -> null));
+        }
+
+        @Test
+        void testHiddenGameNotListed() {
+            hostLobby(gameDetails(new Visibility.Private(Set.of()), null));
+
+            assertNull(gameHandler.getGameInfoVisibleTo(PLAYER.id(), _ -> null));
+        }
+    }
+
+    @Nested
     class Launch {
 
         @Test
@@ -643,7 +715,7 @@ class GameHandlerTest {
         }
 
         @ParameterizedTest
-        @FieldSource("com.faforever.server.game.GameHandlerTest#COOP_OPTIONS")
+        @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
         void testCoopGameOptionPassedToSettings(@SkipInject GameOption option) {
             hostLobby(coopGameDetails());
 
@@ -653,7 +725,7 @@ class GameHandlerTest {
         }
 
         @ParameterizedTest
-        @FieldSource("com.faforever.server.game.GameHandlerTest#COOP_OPTIONS")
+        @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
         void testCoopGameOptionFromPlayerIgnored(@SkipInject GameOption option) {
             hostLobby(coopGameDetails());
             joinLobby(PLAYER);
@@ -2167,7 +2239,7 @@ class GameHandlerTest {
         }
 
         @ParameterizedTest
-        @FieldSource("com.faforever.server.game.GameHandlerTest#IGNORED_TEAMKILLS")
+        @FieldSource("com.faforever.server.game.instance.GameHandlerTest#IGNORED_TEAMKILLS")
         void testTeamkillNotBetweenPlayersOfTheGameIsIgnored(@SkipInject GPGMessage.TeamkillHappened teamkill) {
             startLiveGame();
 
@@ -2481,7 +2553,7 @@ class GameHandlerTest {
         }
 
         @ParameterizedTest
-        @FieldSource("com.faforever.server.game.GameHandlerTest#COOP_OPTIONS")
+        @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
         void testCoopGameOptionIsRecorded(@SkipInject GameOption option) {
             hostLobby(coopGameDetails());
             int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();

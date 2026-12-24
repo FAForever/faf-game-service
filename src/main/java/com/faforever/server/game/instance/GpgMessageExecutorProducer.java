@@ -1,4 +1,4 @@
-package com.faforever.server.game;
+package com.faforever.server.game.instance;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;

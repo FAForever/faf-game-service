@@ -3,6 +3,7 @@ package com.faforever.server.game;
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
+import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
@@ -11,29 +12,26 @@ import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.event.GameLifecycleEvent;
+import com.faforever.server.game.instance.GameHandler;
+import com.faforever.server.game.instance.GameHandlerFactory;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameStatus;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.quarkus.test.InjectMock;
 import io.quarkus.test.component.QuarkusComponentTest;
-import jakarta.enterprise.context.Dependent;
-import jakarta.enterprise.inject.Disposes;
-import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
-import jakarta.inject.Singleton;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -50,6 +48,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,8 +68,8 @@ class GameRegistryTest {
 
     @Inject
     GameRegistry gameRegistry;
-    @Inject
-    MockGameHandlers gameHandlers;
+    @InjectMock
+    GameHandlerFactory gameHandlerFactory;
     @InjectMock
     GameMetrics gameMetrics;
 
@@ -77,9 +78,34 @@ class GameRegistryTest {
     @InjectMock
     Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter;
 
+    private final List<GameHandler> createdGameHandlers = new ArrayList<>();
+
+    /// Each created or restored handler is a mock reporting the game id and details it was created with.
     @BeforeEach
     void setUp() {
         when(gameRegistryRepository.findMaxGameId()).thenReturn(Optional.of(MAX_GAME_ID));
+        when(gameHandlerFactory.create(anyInt(), any(), any(), any())).thenAnswer(
+                invocation -> mockGameHandler(invocation.getArgument(0), invocation.getArgument(3)));
+        when(gameHandlerFactory.createServiceGame(anyInt(), any(), any())).thenAnswer(
+                invocation -> mockGameHandler(invocation.getArgument(0), invocation.getArgument(2)));
+        when(gameHandlerFactory.restore(any())).thenAnswer(invocation -> mockRestoredGameHandler(
+                invocation.getArgument(0)));
+    }
+
+    private GameHandler mockRestoredGameHandler(GameSnapshot snapshot) {
+        return mockGameHandler(snapshot.gameId(), snapshot.details().toGameDetails());
+    }
+
+    private GameHandler mockGameHandler(int gameId, GameDetails details) {
+        GameHandler gameHandler = mock(GameHandler.class);
+        when(gameHandler.getGameId()).thenReturn(gameId);
+        when(gameHandler.getDetails()).thenReturn(details);
+        createdGameHandlers.add(gameHandler);
+        return gameHandler;
+    }
+
+    private GameHandler lastCreated() {
+        return createdGameHandlers.getLast();
     }
 
     private static GameDetails gameDetails(Leaderboard leaderboard) {
@@ -96,8 +122,7 @@ class GameRegistryTest {
     /// Creates a game that reports `gameInfo` and is visible to a player only when `visible`.
     private GameHandler createListed(GameInfo gameInfo, boolean visible) {
         GameHandler gameHandler = create();
-        when(gameHandler.getGameInfo()).thenReturn(gameInfo);
-        when(gameHandler.isVisibleToPlayer(anyInt(), any())).thenReturn(visible);
+        when(gameHandler.getGameInfoVisibleTo(anyInt(), any())).thenReturn(visible ? gameInfo : null);
         return gameHandler;
     }
 
@@ -122,7 +147,7 @@ class GameRegistryTest {
     void testCreate() {
         GameHandler gameHandler = create();
 
-        assertSame(gameHandlers.getLastCreated(), gameHandler);
+        assertSame(lastCreated(), gameHandler);
         assertEquals(MAX_GAME_ID + 1, gameHandler.getGameId());
         assertEquals(gameDetails(GLOBAL), gameHandler.getDetails());
         assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 1));
@@ -140,6 +165,20 @@ class GameRegistryTest {
         assertSame(second, gameRegistry.get(MAX_GAME_ID + 2));
     }
 
+    @Test
+    void testCreateServiceGame() {
+        ServiceGameRequest request = new ServiceGameRequest("request", TITLE, MAP_NAME,
+                                                            new GameType.ServiceControlled("matchmaker"), Map.of(),
+                                                            GLOBAL.id(), FAF_MOD.id(), HOST.id(), List.of());
+        create();
+
+        GameHandler gameHandler = gameRegistry.createServiceGame(request, gameDetails(GLOBAL));
+
+        verify(gameHandlerFactory).createServiceGame(MAX_GAME_ID + 2, request, gameDetails(GLOBAL));
+        assertSame(lastCreated(), gameHandler);
+        assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 2));
+    }
+
     private static GameSnapshot snapshot(int gameId) {
         GameSnapshot snapshot = GameSnapshotSerializationTest.SNAPSHOT;
         return new GameSnapshot(gameId, snapshot.state(), snapshot.hostedAt(), snapshot.launchedAt(),
@@ -153,11 +192,46 @@ class GameRegistryTest {
 
         GameHandler gameHandler = gameRegistry.restore(snapshot);
 
-        assertSame(gameHandlers.getLastCreated(), gameHandler);
+        assertSame(lastCreated(), gameHandler);
         assertEquals(MAX_GAME_ID + 5, gameHandler.getGameId());
         assertEquals(snapshot.details().toGameDetails(), gameHandler.getDetails());
         assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 5));
-        verify(gameHandler).restore(snapshot);
+        verify(gameHandlerFactory).restore(snapshot);
+        verify(gameHandlerFactory, never()).destroy(any());
+    }
+
+    /// The game closes while restoring, before the registry holds it, so its closed event finds nothing to remove.
+    @Test
+    void testGameClosedWhileRestoringIsRemoved() {
+        doAnswer(invocation -> {
+            GameHandler gameHandler = mockRestoredGameHandler(invocation.getArgument(0));
+            when(gameHandler.getState()).thenReturn(GameHandlerState.ENDED);
+            close(gameHandler.getGameId());
+            return gameHandler;
+        }).when(gameHandlerFactory).restore(any());
+
+        GameHandler gameHandler = gameRegistry.restore(snapshot(MAX_GAME_ID + 5));
+
+        verify(gameHandlerFactory).destroy(gameHandler);
+        assertFalse(gameRegistry.contains(MAX_GAME_ID + 5));
+    }
+
+    /// The game closes once the registry holds it, so its closed event already removed and destroyed it.
+    @Test
+    void testGameClosedAfterRegisteringIsDestroyedOnce() {
+        doAnswer(invocation -> {
+            GameHandler gameHandler = mockRestoredGameHandler(invocation.getArgument(0));
+            when(gameHandler.getState()).thenAnswer(_ -> {
+                close(gameHandler.getGameId());
+                return GameHandlerState.ENDED;
+            });
+            return gameHandler;
+        }).when(gameHandlerFactory).restore(any());
+
+        GameHandler gameHandler = gameRegistry.restore(snapshot(MAX_GAME_ID + 5));
+
+        verify(gameHandlerFactory).destroy(gameHandler);
+        assertFalse(gameRegistry.contains(MAX_GAME_ID + 5));
     }
 
     @Test
@@ -185,13 +259,6 @@ class GameRegistryTest {
     }
 
     @Test
-    void testGameSetupOnlyAvailableWhileCreatingGame() {
-        IllegalStateException exception = assertThrows(IllegalStateException.class, GameRegistry::gameSetup);
-
-        assertEquals("GameSetup can only be injected while a game is being created", exception.getMessage());
-    }
-
-    @Test
     void testGetUnknownGame() {
         assertNull(gameRegistry.get(MAX_GAME_ID + 1));
         assertFalse(gameRegistry.contains(MAX_GAME_ID + 1));
@@ -203,7 +270,7 @@ class GameRegistryTest {
 
         close(MAX_GAME_ID + 1);
 
-        assertTrue(gameHandlers.wasDestroyed(gameHandler));
+        verify(gameHandlerFactory).destroy(gameHandler);
         assertNull(gameRegistry.get(MAX_GAME_ID + 1));
         assertFalse(gameRegistry.contains(MAX_GAME_ID + 1));
     }
@@ -216,7 +283,7 @@ class GameRegistryTest {
                                                                   new GameFinishStats(new GameOutcomeStats.NonCoop(
                                                                           GameValidity.VALID, Set.of()), Map.of())));
 
-        assertTrue(gameHandlers.wasDestroyed(gameHandler));
+        verify(gameHandlerFactory).destroy(gameHandler);
         assertNull(gameRegistry.get(MAX_GAME_ID + 1));
     }
 
@@ -227,7 +294,7 @@ class GameRegistryTest {
         close(MAX_GAME_ID + 1);
         close(MAX_GAME_ID + 1);
 
-        assertEquals(1, gameHandlers.getDestroyedCount(gameHandler));
+        verify(gameHandlerFactory).destroy(gameHandler);
     }
 
     @Test
@@ -236,7 +303,7 @@ class GameRegistryTest {
 
         close(MAX_GAME_ID + 2);
 
-        assertFalse(gameHandlers.wasDestroyed(gameHandler));
+        verify(gameHandlerFactory, never()).destroy(any());
         assertSame(gameHandler, gameRegistry.get(MAX_GAME_ID + 1));
     }
 
@@ -271,8 +338,10 @@ class GameRegistryTest {
     void testNewSessionChecksVisibilityWithInitialRatings() {
         LeaderboardRating rating = new LeaderboardRating(GLOBAL.id(), 1500, 50);
         GameHandler gameHandler = createListed(gameInfo(MAX_GAME_ID + 1), true);
-        when(gameHandler.isVisibleToPlayer(eq(PLAYER_ID), any())).thenAnswer(invocation -> rating.equals(
-                invocation.<Function<Leaderboard, LeaderboardRating>>getArgument(1).apply(GLOBAL)));
+        when(gameHandler.getGameInfoVisibleTo(eq(PLAYER_ID), any())).thenAnswer(invocation -> {
+            Function<Leaderboard, LeaderboardRating> ratingFunction = invocation.getArgument(1);
+            return rating.equals(ratingFunction.apply(GLOBAL)) ? gameInfo(MAX_GAME_ID + 1) : null;
+        });
 
         gameRegistry.onPlayerNewSession(
                 new PlayerSessionLifecycleEvent.New(PLAYER_ID, SESSION_ID, Map.of(GLOBAL.id(), rating)));
@@ -309,40 +378,5 @@ class GameRegistryTest {
         gameRegistry.updateGameMultiGauge();
 
         verify(gameMetrics).updateActiveGames(List.of());
-    }
-
-    /// Produces mocked [GameHandler]s, recording which handlers were created and destroyed. Each handler reports the
-    /// game id and details of the [GameSetup] it was created with.
-    @Singleton
-    static class MockGameHandlers {
-
-        private final List<GameHandler> created = Collections.synchronizedList(new ArrayList<>());
-        private final List<GameHandler> destroyed = Collections.synchronizedList(new ArrayList<>());
-
-        GameHandler getLastCreated() {
-            return created.getLast();
-        }
-
-        boolean wasDestroyed(GameHandler gameHandler) {
-            return destroyed.contains(gameHandler);
-        }
-
-        int getDestroyedCount(GameHandler gameHandler) {
-            return Collections.frequency(destroyed, gameHandler);
-        }
-
-        @Produces
-        @Dependent
-        GameHandler gameHandler(GameSetup gameSetup) {
-            GameHandler gameHandler = Mockito.mock(GameHandler.class);
-            when(gameHandler.getGameId()).thenReturn(gameSetup.gameId());
-            when(gameHandler.getDetails()).thenReturn(gameSetup.details());
-            created.add(gameHandler);
-            return gameHandler;
-        }
-
-        void dispose(@Disposes GameHandler gameHandler) {
-            destroyed.add(gameHandler);
-        }
     }
 }

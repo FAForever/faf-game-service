@@ -1,4 +1,4 @@
-package com.faforever.server.game;
+package com.faforever.server.game.instance;
 
 import com.faforever.server.domain.DataStores;
 import com.faforever.server.domain.MapVersionEntity;

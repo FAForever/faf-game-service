@@ -8,6 +8,7 @@ import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.PlayerLaunchDetails;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.instance.GameHandler;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.interceptor.cdi.MDCInterceptor.MDCScope;
 import com.faforever.server.interceptor.cdi.MDCPopulated;
@@ -137,9 +138,7 @@ class ServiceGameRequestHandler {
                           .addMetadata(createOutgoingMetadata(message, "game.launch.rejected"));
         }
 
-        GameHandler gameHandler = gameRegistry.create(request.gameTitle(), request.mapName(),
-                                                      serviceGame.gameDetails());
-        gameHandler.initializeServiceRequestSettings(request.gameOptions(), request.playerLaunchParameters());
+        GameHandler gameHandler = gameRegistry.createServiceGame(request, serviceGame.gameDetails());
         LOG.info("Accepted launch as game {}", gameHandler.getGameId());
 
         Runnable abortLaunch = () -> {

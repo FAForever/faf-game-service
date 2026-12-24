@@ -9,8 +9,8 @@ import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.GameVisibility;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.message.service.PlayerSessionState;
+import com.faforever.server.message.service.RatingUpdate;
 import com.faforever.server.player.dto.LeaderboardRating;
-import com.faforever.server.player.dto.PlayerLeaderboardRating;
 import com.faforever.server.player.event.PlayerEvent;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.quarkus.arc.ClientProxy;
@@ -44,8 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -57,6 +56,7 @@ import static org.mockito.Mockito.when;
 class PlayerRegistryTest {
 
     private static final int PLAYER_ID = 1;
+    private static final int GAME_ID = 10;
     private static final long SESSION_ID = 0;
     private static final String PLAYER_NAME = "test";
     private static final Leaderboard LEADERBOARD = new Leaderboard(1, "leaderboard");
@@ -74,7 +74,7 @@ class PlayerRegistryTest {
     PlayerMetrics playerMetrics;
 
     @InjectMock
-    private PlayerTrackerRepository playerTrackerRepository;
+    private PlayerRegistryRepository playerRegistryRepository;
     @InjectMock
     private Event<PlayerEvent> playerEventSignal;
     @InjectMock
@@ -104,7 +104,7 @@ class PlayerRegistryTest {
         @Test
         void testRegisterSession() {
             Player player = new Player(PLAYER_ID, PLAYER_NAME);
-            when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
+            when(playerRegistryRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
 
             Duration secondsToExpiry = Duration.ofSeconds(1);
             playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
@@ -126,7 +126,7 @@ class PlayerRegistryTest {
         @Test
         void testRegisterExistingSession() {
             Player player = new Player(PLAYER_ID, PLAYER_NAME);
-            when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
+            when(playerRegistryRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
 
             playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
                                                                             new PlayerSessionState.State.Existing(
@@ -154,6 +154,15 @@ class PlayerRegistryTest {
         }
 
         @Test
+        void testRatingUpdateOfOfflinePlayerIsIgnored() {
+            playerRegistry.handleRatingUpdate(
+                    new RatingUpdate(GAME_ID, PLAYER_ID, LEADERBOARD.technicalName(), 100, 10));
+
+            assertTrue(playerRegistry.getPlayerIdMap().isEmpty());
+            verify(playerRegistryRepository, never()).loadLeaderboard(anyString());
+        }
+
+        @Test
         void testSendDirtyGamesSelectiveGameNoPlayers() {
             playerRegistry.onGameUpdate(new GameUpdateEvent(createGameInfo(1), (_, _) -> true));
 
@@ -171,8 +180,8 @@ class PlayerRegistryTest {
 
         @BeforeEach
         void setup() {
-            when(playerTrackerRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
-            when(playerTrackerRepository.loadPlayerRatings(PLAYER_ID)).thenReturn(
+            when(playerRegistryRepository.loadPlayer(PLAYER_ID)).thenReturn(Optional.of(player));
+            when(playerRegistryRepository.loadPlayerRatings(PLAYER_ID)).thenReturn(
                     List.of(LEADERBOARD_RATING));
 
             playerRegistry.handlePlayerSessionStatus(new PlayerSessionState(PLAYER_ID, SESSION_ID, IP_ADDRESS,
@@ -182,7 +191,7 @@ class PlayerRegistryTest {
 
         @Test
         void testDoubleRegistrationThrowsWhenDifferentPlayers() {
-            when(playerTrackerRepository.loadPlayer(2)).thenReturn(
+            when(playerRegistryRepository.loadPlayer(2)).thenReturn(
                     Optional.of(new Player(PLAYER_ID + 2, "other")));
             assertThrows(IllegalStateException.class, () -> playerRegistry.handlePlayerSessionStatus(
                     new PlayerSessionState(2, SESSION_ID, IP_ADDRESS,
@@ -258,24 +267,44 @@ class PlayerRegistryTest {
         }
 
         @Test
-        void testUpdateLeaderboards() {
-            double deviation = 10d;
+        void testRatingUpdateReplacesRating() {
             double mean = 100d;
+            double deviation = 10d;
+            when(playerRegistryRepository.loadLeaderboard(LEADERBOARD.technicalName())).thenReturn(LEADERBOARD);
 
-            when(playerTrackerRepository.loadUpdatedLeaderboardRatings(anyCollection(), any())).thenReturn(
-                    List.of(new PlayerLeaderboardRating(PLAYER_ID, new LeaderboardRating(LEADERBOARD.id(), mean,
-                                                                                         deviation))));
-
-            playerRegistry.updatePlayerLeaderboardRatings();
+            playerRegistry.handleRatingUpdate(
+                    new RatingUpdate(GAME_ID, PLAYER_ID, LEADERBOARD.technicalName(), mean, deviation));
 
             assertEquals(new LeaderboardRating(LEADERBOARD.id(), mean, deviation), player.getRating(LEADERBOARD));
         }
 
         @Test
-        void testUpdateLeaderboardsNoUpdates() {
-            playerRegistry.updatePlayerLeaderboardRatings();
+        void testRatingUpdateOnNewLeaderboardAddsRating() {
+            Leaderboard otherLeaderboard = new Leaderboard(2, "other");
+            when(playerRegistryRepository.loadLeaderboard(otherLeaderboard.technicalName())).thenReturn(
+                    otherLeaderboard);
+
+            playerRegistry.handleRatingUpdate(
+                    new RatingUpdate(GAME_ID, PLAYER_ID, otherLeaderboard.technicalName(), 100, 10));
+
+            assertEquals(new LeaderboardRating(otherLeaderboard.id(), 100, 10), player.getRating(otherLeaderboard));
+            assertEquals(LEADERBOARD_RATING, player.getRating(LEADERBOARD));
+        }
+
+        @Test
+        void testRatingUpdateForUnknownLeaderboardIsIgnored() {
+            playerRegistry.handleRatingUpdate(new RatingUpdate(GAME_ID, PLAYER_ID, "unknown", 100, 10));
+
+            assertEquals(Map.of(LEADERBOARD.id(), LEADERBOARD_RATING), player.getLeaderboardRatings());
+        }
+
+        @Test
+        void testRatingUpdateOfOtherPlayerIsIgnored() {
+            playerRegistry.handleRatingUpdate(
+                    new RatingUpdate(GAME_ID, PLAYER_ID + 1, LEADERBOARD.technicalName(), 100, 10));
 
             assertEquals(LEADERBOARD_RATING, player.getRating(LEADERBOARD));
+            verify(playerRegistryRepository, never()).loadLeaderboard(anyString());
         }
 
         @Test

@@ -7,6 +7,7 @@ import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.InboundGameMessage;
 import com.faforever.server.message.service.PlayerLockRequest;
 import com.faforever.server.message.service.PlayerSessionState;
+import com.faforever.server.message.service.RatingUpdate;
 import com.faforever.server.message.service.ServiceGameRequest;
 import jakarta.annotation.Priority;
 import jakarta.interceptor.AroundInvoke;
@@ -65,6 +66,10 @@ public class MDCInterceptor {
             }
             case PlayerLockRequest(String requestId, int playerId, _, _) -> {
                 context.put(REQUEST_ID, requestId);
+                context.put(PLAYER_ID, String.valueOf(playerId));
+            }
+            case RatingUpdate(int gameId, int playerId, _, _, _) -> {
+                context.put(GAME_ID, String.valueOf(gameId));
                 context.put(PLAYER_ID, String.valueOf(playerId));
             }
             case ServiceGameRequest request -> context.put(REQUEST_ID, request.requestId());

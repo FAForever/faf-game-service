@@ -1,5 +1,6 @@
 package com.faforever.server.player;
 
+import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.event.GameUpdateEvent;
 import com.faforever.server.interceptor.cdi.MDCInterceptor;
 import com.faforever.server.interceptor.cdi.MDCPopulated;
@@ -7,15 +8,16 @@ import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.message.service.PlayerSessionState;
+import com.faforever.server.message.service.RatingUpdate;
 import com.faforever.server.micrometer.PlayerSessionStateResolver;
 import com.faforever.server.player.dto.LeaderboardRating;
-import com.faforever.server.player.dto.PlayerLeaderboardRating;
 import com.faforever.server.player.event.PlayerEvent;
 import com.faforever.server.player.event.PlayerSessionLifecycleEvent;
 import io.micrometer.core.annotation.Timed;
 import io.micrometer.core.aop.MeterTag;
 import io.quarkus.scheduler.Scheduled;
 import io.smallrye.common.annotation.RunOnVirtualThread;
+import io.smallrye.reactive.messaging.annotations.Blocking;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Event;
@@ -35,6 +37,7 @@ import java.time.Instant;
 import java.time.InstantSource;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,26 +53,25 @@ class PlayerRegistry {
 
     private final InstantSource instantSource;
 
-    private final PlayerTrackerRepository playerTrackerRepository;
+    private final PlayerRegistryRepository playerRegistryRepository;
 
+    @Getter(AccessLevel.PACKAGE)
     private final Map<Integer, Player> playerIdMap = new ConcurrentHashMap<>();
     @Getter(AccessLevel.PACKAGE)
     private final Map<Long, SessionDetails> sessionMap = new ConcurrentHashMap<>();
     @Getter(AccessLevel.PACKAGE)
     private final Map<Integer, GameInfoWithFilter> dirtyGames = new ConcurrentHashMap<>();
 
-    private Instant lastRatingUpdateTime = Instant.now();
-
     PlayerRegistry(Event<PlayerEvent> playerEvent,
                    @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.GameInfoList>> outboundEmitter,
                    @Channel("player-session-request") Emitter<Map<String, String>> playerConnectionsRequestEmitter,
-                   InstantSource instantSource, PlayerTrackerRepository playerTrackerRepository,
+                   InstantSource instantSource, PlayerRegistryRepository playerRegistryRepository,
                    PlayerMetrics playerMetrics) {
         this.playerEvent = playerEvent;
         this.outboundEmitter = outboundEmitter;
         this.playerConnectionsRequestEmitter = playerConnectionsRequestEmitter;
         this.instantSource = instantSource;
-        this.playerTrackerRepository = playerTrackerRepository;
+        this.playerRegistryRepository = playerRegistryRepository;
         playerMetrics.registerOnlinePlayers(playerIdMap);
         playerMetrics.registerSessions(sessionMap);
         playerMetrics.registerDirtyGames(dirtyGames);
@@ -126,11 +128,11 @@ class PlayerRegistry {
     }
 
     private Player initializePlayer(int playerId) {
-        Player player = playerTrackerRepository.loadPlayer(playerId)
-                                               .orElseThrow(() -> new IllegalStateException(
+        Player player = playerRegistryRepository.loadPlayer(playerId)
+                                                .orElseThrow(() -> new IllegalStateException(
                                                        "No user with id %d".formatted(playerId)));
 
-        Collection<LeaderboardRating> leaderboardRatings = playerTrackerRepository.loadPlayerRatings(playerId);
+        Collection<LeaderboardRating> leaderboardRatings = playerRegistryRepository.loadPlayerRatings(playerId);
 
         player.updateLeaderboardRatings(leaderboardRatings);
         return player;
@@ -186,42 +188,29 @@ class PlayerRegistry {
         });
     }
 
-    @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
-               concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    // Blocking rather than on a virtual thread: the messages are handled one at a time in arrival order, so a player's
+    // later rating isn't overwritten by an earlier one.
+    @Incoming("rating-updates")
     @Timed(value = "faf.player.leaderboard.update", histogram = true)
-    @RunOnVirtualThread
-    void updatePlayerLeaderboardRatings() {
-        Instant currentRatingUpdateTime = lastRatingUpdateTime;
-        lastRatingUpdateTime = instantSource.instant();
-        Set<Integer> playerIds = Set.copyOf(playerIdMap.keySet());
-        if (playerIds.isEmpty()) {
-            LOG.debug("No players connected");
+    @MDCPopulated
+    @Blocking
+    void handleRatingUpdate(RatingUpdate ratingUpdate) {
+        if (!playerIdMap.containsKey(ratingUpdate.playerId())) {
             return;
         }
 
-        Map<Integer, Set<LeaderboardRating>> playerIdRatingMap = playerTrackerRepository.loadUpdatedLeaderboardRatings(
-                                                                                                playerIds, currentRatingUpdateTime)
-                                                                                        .stream()
-                                                                                        .collect(Collectors.groupingBy(
-                                                                                                PlayerLeaderboardRating::playerId,
-                                                                                                Collectors.mapping(
-                                                                                                        PlayerLeaderboardRating::leaderboardRating,
-                                                                                                        Collectors.toSet())));
-
-        if (playerIdRatingMap.isEmpty()) {
-            LOG.debug("No updated ratings found");
+        Leaderboard leaderboard = playerRegistryRepository.loadLeaderboard(ratingUpdate.leaderboardTechnicalName());
+        if (leaderboard == null) {
+            LOG.warn("Ignoring rating update for unknown leaderboard {}", ratingUpdate.leaderboardTechnicalName());
             return;
         }
 
-        LOG.info("Updating ratings for {} players", playerIdRatingMap.size());
-
-        playerIdRatingMap.forEach((playerId, newLeaderboardRatings) -> {
-            Player player = playerIdMap.get(playerId);
-            if (player == null) {
-                return;
-            }
-
-            player.updateLeaderboardRatings(newLeaderboardRatings);
+        LOG.debug("Updating {} rating after game id {}", leaderboard.technicalName(), ratingUpdate.gameId());
+        LeaderboardRating rating = new LeaderboardRating(leaderboard.id(), ratingUpdate.newRatingMean(),
+                                                         ratingUpdate.newRatingDeviation());
+        playerIdMap.computeIfPresent(ratingUpdate.playerId(), (_, player) -> {
+            player.updateLeaderboardRatings(List.of(rating));
+            return player;
         });
     }
 

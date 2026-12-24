@@ -77,8 +77,8 @@ All code is in `src/main/java/com/faforever/server/`:
       restored and then closed. `GameSnapshotStartupIntegrationTest` starts the application with a recorded game.
     - `*Repository` interfaces are the Jakarta Data repositories, `dto/` the game model, `event/` the CDI events
       (`GameLifecycleEvent`, `GamePlayerEvent`, `GameUpdateEvent`).
-- `player/`: `PlayerRegistry` (online players and sessions from session state events, session expiry, scheduled
-  leaderboard rating sync, and batched game listing updates), the `Player` model, DTOs and
+- `player/`: `PlayerRegistry` (online players and sessions from session state events, session expiry, leaderboard
+  ratings from faf-rating-service's rating updates, and batched game listing updates), the `Player` model, DTOs and
   `PlayerSessionLifecycleEvent`.
 - `message/client/`: messages exchanged with clients: `GameMessage` (lobby commands, as JSON objects) and `GPGMessage`
   (GPGNet, as `[command, args]` arrays), with `GameOption` and `dto/`. These are sealed hierarchies split into `Client`
@@ -169,7 +169,7 @@ mocked `GameHandler`s) as a static nested class of the test that uses it, so the
   config. When time matters, produce a `ManualInstantSource` and advance it; when threading matters, produce a
   `CallerThreadExecutorService` or `ManualScheduledExecutorService` so tasks run deterministically.
 - The scheduler is disabled in the `%test` profile. Call the scheduled methods (for example
-  `PlayerRegistry.removeExpiredSessions`, `updatePlayerLeaderboardRatings`, `sendDirtyGames`,
+  `PlayerRegistry.removeExpiredSessions`, `sendDirtyGames`,
   `PlayerGameStateRegistry.cleanUpExpiredStates`, `GameRegistry.updateGameMultiGauge`) directly when a test needs them.
 - The wire formats are pinned by tests; keep them passing and add a case for a new or changed message:
     - `MessageSerializationTest` pins the client wire format (`GameMessage`, `GPGMessage`, game and slot options),

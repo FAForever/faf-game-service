@@ -169,8 +169,9 @@ longer exist. The number of playing players is exposed as `faf.player.game`.
     - `gone`: Removes the session and marks the player disconnected from their game.
 - **Session Expiration**: A scheduled task runs every minute (`removeExpiredSessions`) to remove sessions that exceeded
   their time-to-live.
-- **Rating Synchronization**: A scheduled task runs every minute (`updatePlayerLeaderboardRatings`) to load the
-  leaderboard ratings that changed for online players, which decide the games they can see.
+- **Rating Updates**: Listens on `rating-updates` (`faf-lobby` exchange, routing key `success.rating.update`) for the
+  ratings faf-rating-service saved after a rated game, and replaces the online player's rating on that leaderboard.
+  The ratings decide the games a player can see.
 
 The online players and sessions are exposed as `faf.players` and `faf.sessions` gauges.
 
@@ -239,6 +240,7 @@ until the recorded games are restored.
 | `game-launch-request`  | `faf-lobby`      | `game.launch.request.shared`              | `game.launch.request`   | Requests from services to launch a game for a set of players.              |
 | `player-session-state` | `faf-lobby`      | `game.session.state.${instance-id}`       | `player.session.update` | Session lifecycle events (`new`, `existing`, `gone`).                      |
 | `player-lock-request`  | `faf-lobby`      | `game.player.lock.request.${instance-id}` | `player.lock.request`   | Requests from services to acquire or release a player lock.                |
+| `rating-updates`       | `faf-lobby`      | `game.rating.updates.${instance-id}`      | `success.rating.update` | Ratings saved by faf-rating-service after a rated game (`RatingUpdate`).   |
 | `lobby-schema-request` | `faf-lobby`      | `game.schema.request.${instance-id}`      | `schema.request`        | Requests to resend the JSON message schemas to the `reply-to` queue.       |
 
 ### Outbound Channels

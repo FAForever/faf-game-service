@@ -29,7 +29,8 @@ import java.util.List;
 class GameSnapshotRestorer {
 
     static final List<String> PAUSED_CHANNELS = List.of("game-inbound", "gpg-inbound", "player-session-state",
-                                                        "game-launch-request", "player-lock-request");
+                                                        "game-launch-request", "player-lock-request",
+                                                        "rating-updates");
 
     private final GameSnapshotRecorder snapshotRecorder;
     private final GameRegistry gameRegistry;

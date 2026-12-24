@@ -1,5 +1,6 @@
 package com.faforever.server.integration;
 
+import com.faforever.server.player.dto.LeaderboardRating;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import org.json.JSONException;
@@ -155,6 +156,29 @@ class ServiceContractIntegrationTest extends IntegrationTestBase {
                                 {"@type": "failure", "game_id": %d, "failed_player_ids": []}
                                 """.formatted(gameId), lobbyBody("game.launch.failure", gameId),
                                 JSONCompareMode.NON_EXTENSIBLE);
+    }
+
+    @Test
+    void ratingUpdateFromRatingServiceIsAccepted() {
+        connect(HOST_ID);
+
+        rabbit.publishToLobby("success.rating.update", """
+                                                       {
+                                                           "game_id": 1,
+                                                           "player_id": %d,
+                                                           "rating_type": "global",
+                                                           "new_rating_mean": 1600.0,
+                                                           "new_rating_deviation": 90.0,
+                                                           "old_rating_mean": 1500.0,
+                                                           "old_rating_deviation": 100.0,
+                                                           "outcome": "VICTORY"
+                                                       }
+                                                       """.formatted(HOST_ID));
+
+        eventually().until(() -> {
+            LeaderboardRating rating = playerRegistry.rating(HOST_ID, 1);
+            return rating != null && rating.mean() == 1600;
+        });
     }
 
     @Test

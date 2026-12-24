@@ -1,5 +1,6 @@
 package com.faforever.server.integration;
 
+import com.faforever.server.player.dto.LeaderboardRating;
 import io.quarkus.test.common.WithTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
@@ -15,6 +16,9 @@ import static org.hamcrest.Matchers.is;
 @QuarkusTest
 @WithTestResource(FafDbMigrationResource.class)
 class PlayerRegistryIntegrationTest extends IntegrationTestBase {
+
+    // Inserted by the faf-db migrations
+    private static final int GLOBAL_LEADERBOARD_ID = 1;
 
     @Test
     void newSessionIsSentTheGamesItCanSee() throws InterruptedException {
@@ -63,6 +67,19 @@ class PlayerRegistryIntegrationTest extends IntegrationTestBase {
         assertThat(targets, is(Set.of(playerTarget(HOST_ID), playerTarget(JOINER_ID))));
         rabbit.clientMessages().assertNoMessage(received -> listsGame(json(received).path("message"), gameId),
                                                 Duration.ofSeconds(1));
+    }
+
+    @Test
+    void ratingUpdateChangesThePlayersRating() {
+        connect(HOST_ID);
+
+        rabbit.publishToLobby("success.rating.update", """
+                                                       {"game_id": 1, "player_id": %d, "rating_type": "global",
+                                                        "new_rating_mean": 1600.0, "new_rating_deviation": 90.0}
+                                                       """.formatted(HOST_ID));
+
+        eventually().until(() -> new LeaderboardRating(GLOBAL_LEADERBOARD_ID, 1600, 90).equals(
+                playerRegistry.rating(HOST_ID, GLOBAL_LEADERBOARD_ID)));
     }
 
     private JsonNode playerTarget(int playerId) {

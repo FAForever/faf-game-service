@@ -45,6 +45,8 @@ quarkus:
         maximum-size: 16
       "player":
         maximum-size: 1024
+      "leaderboard-by-technical-name":
+        maximum-size: 8
   test:
     profile: test,devservices
 
@@ -86,6 +88,8 @@ reference:
       game-results-create: success.gameResults.create
       achievement-update: request.achievement.update
       event-update: request.event.update
+      # Published by faf-rating-service
+      rating-update: success.rating.update
 
 smallrye:
   messaging:
@@ -242,6 +246,19 @@ mp:
         pausable:
           ~: true
           initially-paused: true
+      rating-updates:
+        connector: smallrye-rabbitmq
+        exchange:
+          name: ${reference.faf.lobby-exchange}
+          durable: true
+        queue:
+          name: game.rating.updates.${reference.faf.instance-id}
+          exclusive: true
+          auto-delete: true
+        routing-keys: ${reference.faf.routing-key.rating-update}
+        pausable:
+          ~: true
+          initially-paused: true
 
 # Not set for devservices: Dev Services only start when these are unset
 "%prod,tiltservices":
@@ -334,6 +351,8 @@ mp:
 
 "%dev":
   quarkus:
+    management:
+      port: 0
     live-reload:
       instrumentation: true
     log:

@@ -257,6 +257,26 @@ class ServiceMessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
+    // ---- RatingUpdate (inbound) ----
+
+    @Test
+    void deserializeRatingUpdateIgnoringUnmappedFields() {
+        RatingUpdate update = jsonMapper.readValue("""
+                                                   {
+                                                     "game_id": 7,
+                                                     "player_id": 42,
+                                                     "rating_type": "ladder_1v1",
+                                                     "new_rating_mean": 1600.5,
+                                                     "new_rating_deviation": 90.25,
+                                                     "old_rating_mean": 1500.0,
+                                                     "old_rating_deviation": 100.0,
+                                                     "outcome": "VICTORY"
+                                                   }
+                                                   """, RatingUpdate.class);
+
+        assertThat(update, equalTo(new RatingUpdate(7, 42, "ladder_1v1", 1600.5, 90.25)));
+    }
+
     // ---- PlayerSessionState (inbound) ----
 
     @Test

@@ -57,6 +57,10 @@ faf:
     # A game launched by a service that hasn't launched this long after it was created (or restored) is cancelled,
     # failing the players who aren't connected to every other player
     launch-timeout: ${SERVICE_GAME_LAUNCH_TIMEOUT:5m}
+  coop:
+    # A co-op game whose players have all ended waits this long for an OperationComplete (which the game sends a few
+    # seconds after GameEnded, and only for a successful operation) before it finishes without an operation result
+    operation-complete-timeout: ${COOP_OPERATION_COMPLETE_TIMEOUT:30s}
   game-snapshot:
     # A game whose last change is older than this when the service starts is closed rather than resumed
     max-age: ${reference.faf.game-snapshot-max-age-ms}ms

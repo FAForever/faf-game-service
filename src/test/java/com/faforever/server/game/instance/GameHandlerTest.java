@@ -101,6 +101,8 @@ import static org.mockito.Mockito.when;
 @NullMarked
 @QuarkusComponentTest
 @TestConfigProperty(key = "faf.service-game.launch-timeout", value = GameHandlerTest.LAUNCH_TIMEOUT_SETTING)
+@TestConfigProperty(key = "faf.coop.operation-complete-timeout",
+                    value = GameHandlerTest.OPERATION_COMPLETE_TIMEOUT_SETTING)
 class GameHandlerTest {
 
     /// Longer than the disconnect grace period, so the tests of a service game's other timeouts aren't cut short.
@@ -108,6 +110,8 @@ class GameHandlerTest {
     private static final Duration LAUNCH_TIMEOUT = Duration.ofMinutes(10);
     static final String SHORT_LAUNCH_TIMEOUT_SETTING = "1m";
     private static final Duration SHORT_LAUNCH_TIMEOUT = Duration.ofMinutes(1);
+    static final String OPERATION_COMPLETE_TIMEOUT_SETTING = "30s";
+    private static final Duration OPERATION_COMPLETE_TIMEOUT = Duration.ofSeconds(30);
 
     private static final int MAX_BUFFERED_MESSAGES = 2;
     private static final int GAME_ID = 101;
@@ -2334,11 +2338,16 @@ class GameHandlerTest {
         }
 
         @Test
-        void testWithoutOperationCompleteFinishesWithoutResult() {
+        void testWithoutOperationCompleteFinishesWithoutResultAfterTimeout() {
             startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
-
             endGame();
 
+            scheduledExecutorService.advance(OPERATION_COMPLETE_TIMEOUT.minusSeconds(1));
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Finished.class).isEmpty());
+
+            scheduledExecutorService.advance(Duration.ofSeconds(1));
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
             assertEquals(
                     new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, MAP_FOLDER_NAME, PLAYER_STATS.size(), null),
                     finishStats().outcomeStats());
@@ -2396,8 +2405,79 @@ class GameHandlerTest {
 
             send(HOST, jsonStats(hostStats));
             endGame();
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
 
             assertEquals(Map.of(HOST_PLAYER_STATS, hostStats), finishStats().armyStats());
+        }
+
+        @Test
+        void testOperationCompleteAfterGameEndedFinishesWithOperationResult() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            endGame();
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Finished.class).isEmpty());
+
+            send(PLAYER, new GPGMessage.OperationComplete(true, true, COMPLETION_TIME));
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(new GameOperationResult(true, true, COMPLETION_TIME),
+                         ((GameOutcomeStats.Coop) finishStats().outcomeStats()).operationResult());
+        }
+
+        @Test
+        void testEndedPlayersStayInGameUntilOperationComplete() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+
+            endGame();
+
+            assertTrue(recordedEvents.ofType(GamePlayerEvent.Left.class).isEmpty());
+            verifyNoDisconnectFromPeer();
+
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+
+            assertEquals(Set.of(new GamePlayerEvent.Left(GAME_ID, HOST.id()),
+                                new GamePlayerEvent.Left(GAME_ID, PLAYER.id())),
+                         Set.copyOf(recordedEvents.ofType(GamePlayerEvent.Left.class)));
+        }
+
+        @Test
+        void testOperationCompleteWhilePlayersRemainDoesNotFinishGame() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            send(HOST, new GPGMessage.GameEnded());
+
+            send(HOST, new GPGMessage.OperationComplete(true, false, COMPLETION_TIME));
+
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+            send(PLAYER, new GPGMessage.GameEnded());
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+        }
+
+        @Test
+        void testTimeoutOnlyStartsOnceAllPlayersEnded() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            send(HOST, new GPGMessage.GameEnded());
+
+            scheduledExecutorService.advance(OPERATION_COMPLETE_TIMEOUT.multipliedBy(2));
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+
+            send(PLAYER, new GPGMessage.GameEnded());
+            scheduledExecutorService.advance(OPERATION_COMPLETE_TIMEOUT);
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+        }
+
+        @Test
+        void testGameFinishesWithoutWaitingOnceNoPlayerIsLeft() {
+            startLiveCoopGame(GameValidity.COOP_NOT_RANKED);
+            endGame();
+
+            disconnect(HOST);
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+
+            disconnect(PLAYER);
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(
+                    new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, MAP_FOLDER_NAME, PLAYER_STATS.size(), null),
+                    finishStats().outcomeStats());
         }
     }
 
@@ -2878,6 +2958,22 @@ class GameHandlerTest {
 
             assertEquals(new GameOutcomeStats.Coop(GameValidity.COOP_NOT_RANKED, MAP_FOLDER_NAME, PLAYER_STATS.size(),
                                                    operationResult), finishStats().outcomeStats());
+        }
+
+        @Test
+        void testRestoredEndedCoopGameAwaitsOperationComplete() {
+            GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LIVE, HOSTED_AT, LAUNCHED_AT,
+                                                     GameSnapshot.Details.of(coopGameDetails()),
+                                                     List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID,
+                                                                                     PlayerConnectionStage.ENDED)),
+                                                     SETTINGS_SNAPSHOT, NO_RESULTS, List.of());
+            initialize(coopGameDetails());
+            gameHandler.restore(snapshot);
+            assertFalse(closed());
+
+            scheduledExecutorService.advance(OPERATION_COMPLETE_TIMEOUT);
+
+            assertTrue(closed());
         }
 
         @Test

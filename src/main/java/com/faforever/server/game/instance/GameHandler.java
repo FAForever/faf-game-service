@@ -98,12 +98,14 @@ public class GameHandler {
     private final InstantSource instantSource;
     private final int maxUnrecognizedSessionMessages;
     private final Duration serviceGameLaunchTimeout;
+    private final Duration operationCompleteTimeout;
 
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
     private final Set<GameTeamkillEvent> recordedTeamkills = new HashSet<>();
     private final Lock gameLock = new ReentrantLock();
     private Future<?> allDisconnectedFuture = CompletableFuture.completedFuture(null);
     private Future<?> launchTimeoutFuture = CompletableFuture.completedFuture(null);
+    private Future<?> operationCompleteTimeoutFuture = CompletableFuture.completedFuture(null);
 
     @Getter
     private final int gameId;
@@ -127,7 +129,8 @@ public class GameHandler {
                 @SuppressWarnings("CdiInjectionPointsInspection") ScheduledExecutorService scheduledExecutorService,
                 GameSettings gameSettings, GameHandlerMetrics gameMetrics, InstantSource instantSource,
                 @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize,
-                @ConfigProperty(name = "faf.service-game.launch-timeout") Duration serviceGameLaunchTimeout) {
+                @ConfigProperty(name = "faf.service-game.launch-timeout") Duration serviceGameLaunchTimeout,
+                @ConfigProperty(name = "faf.coop.operation-complete-timeout") Duration operationCompleteTimeout) {
         this.lobbyEmitter = lobbyEmitter;
         this.gpgEmitter = gpgEmitter;
         this.gpgMessageExecutor = gpgMessageExecutor;
@@ -139,6 +142,7 @@ public class GameHandler {
         this.scheduledExecutorService = scheduledExecutorService;
         this.maxUnrecognizedSessionMessages = maxMessageQueueSize == 0 ? Integer.MAX_VALUE : maxMessageQueueSize;
         this.serviceGameLaunchTimeout = serviceGameLaunchTimeout;
+        this.operationCompleteTimeout = operationCompleteTimeout;
         this.gameId = gameSetup.gameId();
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
@@ -328,6 +332,7 @@ public class GameHandler {
             releaseAllPlayers();
             allDisconnectedFuture.cancel(false);
             launchTimeoutFuture.cancel(false);
+            operationCompleteTimeoutFuture.cancel(false);
 
             publishUpdate();
 
@@ -425,6 +430,9 @@ public class GameHandler {
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
             case GPGMessage.Desync _ -> handleDesync(playerId);
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
+            // The game sends a co-op operation's `OperationComplete` a few seconds after `GameEnded`, so the player
+            // stays in the game to have it reach the game
+            case GPGMessage.GameEnded _ when isAwaitingOperationComplete() -> onPlayerEnded(playerConnection);
             case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection, true);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
             case GPGMessage.GameResult gameResult -> {
@@ -443,6 +451,7 @@ public class GameHandler {
             case GPGMessage.OperationComplete operationComplete -> {
                 gameResults.handleOperationComplete(playerId, operationComplete);
                 recordSnapshot();
+                checkAllGone();
             }
             case GPGMessage.Rehost _ -> LOG.info("Game rehost requested");
             case GPGMessage.TeamkillHappened teamkillHappened -> handleTeamkill(teamkillHappened);
@@ -516,8 +525,8 @@ public class GameHandler {
     }
 
     /// Before launch there is no simulation to end, so the player's `GameEnded` never comes and they leave the game
-    /// straight away. After launch the player stays in the game until they send `GameEnded`, but no longer keeps it
-    /// open.
+    /// straight away. After launch the player stays in the game until they send `GameEnded` (or, while a co-op game
+    /// awaits its `OperationComplete`, until the game closes), but no longer keeps it open.
     private void onPlayerEnded(PlayerConnection playerConnection) {
         if (isBeforeLaunch()) {
             LOG.info("Player game closed before launch");
@@ -712,7 +721,11 @@ public class GameHandler {
 
         List<PlayerConnection> requiredConnections = requiredConnections();
         if (requiredConnections.isEmpty()) {
-            closeGame();
+            if (isAwaitingOperationComplete()) {
+                scheduleOperationCompleteTimeout();
+            } else {
+                closeGame();
+            }
             return;
         }
 
@@ -735,6 +748,13 @@ public class GameHandler {
 
     private boolean isBeforeLaunch() {
         return state == GameHandlerState.INITIALIZING || state == GameHandlerState.LOBBY;
+    }
+
+    /// The game only sends `OperationComplete` when the operation succeeded, so a failed one is only known to be over
+    /// once the timeout has elapsed. Once no player is left in the game, none can send it.
+    private boolean isAwaitingOperationComplete() {
+        return details.gameType() == GameType.PlayerControlled.COOP && state == GameHandlerState.LIVE &&
+               !gameResults.hasOperationResult() && !playerConnections.isEmpty();
     }
 
     private boolean isServiceControlledBeforeLaunch() {
@@ -778,6 +798,24 @@ public class GameHandler {
                 closeGame(failedPlayerIds);
             }
         }), serviceGameLaunchTimeout.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    /// Once every player has ended, no player is left to keep the game open, so it closes when the timeout elapses
+    /// unless an `OperationComplete` closes it first.
+    private void scheduleOperationCompleteTimeout() {
+        if (!operationCompleteTimeoutFuture.isDone()) {
+            return;
+        }
+
+        LOG.info("All players ended, waiting up to {} for the operation result before finishing the game",
+                 operationCompleteTimeout);
+        operationCompleteTimeoutFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
+            if (state != GameHandlerState.ENDED) {
+                LOG.info("No operation result reported within {}, finishing the game without one",
+                         operationCompleteTimeout);
+                closeGame();
+            }
+        }), operationCompleteTimeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private Set<Integer> notFullyConnectedPlayers() {

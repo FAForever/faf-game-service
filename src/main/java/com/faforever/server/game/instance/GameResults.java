@@ -117,6 +117,10 @@ class GameResults {
         }
     }
 
+    boolean hasOperationResult() {
+        return !reportedOperationResults.isEmpty();
+    }
+
     GameSnapshot.Results snapshot() {
         List<GameSnapshot.ReportedResult> reportedResults = reportedArmyResults.entrySet()
                                                                                .stream()

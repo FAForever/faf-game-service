@@ -59,6 +59,9 @@ All code is in `src/main/java/com/faforever/server/`:
           timing and drops).
     - A service controlled game that hasn't launched within `faf.service-game.launch-timeout` of being created or
       restored is cancelled, failing the players who never joined or aren't connected to every joined player.
+    - The game sends a co-op operation's `OperationComplete` a few seconds after `GameEnded`, so until one arrives a
+      live co-op game keeps its players after `GameEnded` (as ended) and, once all have ended, waits up to
+      `faf.coop.operation-complete-timeout` for it before finishing, unless no player is left in the game to send it.
     - `PlayerGameStateRegistry` owns every transition of a player's `PlayerGameState` (`Locked`, `Starting`, `Playing`;
       no entry means free).
     - `GameMessageHandler` handles client `game` commands (host, join, restore session), `GPGMessageHandler` delivers

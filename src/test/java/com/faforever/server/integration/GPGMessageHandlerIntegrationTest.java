@@ -204,9 +204,10 @@ class GPGMessageHandlerIntegrationTest extends IntegrationTestBase {
         send(gpg("GameState", "Launching"), hostSessionId, HOST_ID);
         nextLobbyMessage("game.launch.success", forGame(gameId));
 
+        // The game sends OperationComplete a few seconds after GameEnded
+        send(gpg("GameEnded"), hostSessionId, HOST_ID);
+        send(gpg("GameEnded"), joinerSessionId, JOINER_ID);
         send(gpg("OperationComplete", primary ? 1 : 0, secondary ? 1 : 0, "00:42:17"), hostSessionId, HOST_ID);
-        send(gpg("GameState", "Ended"), hostSessionId, HOST_ID);
-        send(gpg("GameState", "Ended"), joinerSessionId, JOINER_ID);
         // Coop games aren't rated, so no results are announced; the end time is saved together with the leaderboard
         eventually().until(() -> testDatabase.exists(GameEntity.class, Restrict.all(
                 _GameEntity.id.equalTo(gameId),

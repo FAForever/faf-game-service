@@ -18,6 +18,7 @@ import org.eclipse.microprofile.reactive.messaging.Incoming;
 class GPGMessageHandler {
 
     private final PlayerGameStateRegistry playerGameStates;
+    private final GameMetrics gameMetrics;
 
     @Incoming("gpg-inbound")
     @Timed(value = "faf.gpg.messages.delegated", histogram = true)
@@ -26,8 +27,9 @@ class GPGMessageHandler {
     void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
         GameHandler gameHandler = playerGameStates.getGame(message.playerId());
         if (gameHandler == null) {
-            LOG.warn("Received gpg message {} from player not in an active game",
-                     message.message().content().getClass().getSimpleName());
+            String command = message.message().content().getClass().getSimpleName();
+            LOG.warn("Received gpg message {} from player not in an active game", command);
+            gameMetrics.gpgMessageNotActive(command);
             return;
         }
 

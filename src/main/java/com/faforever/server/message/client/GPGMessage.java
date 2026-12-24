@@ -41,7 +41,9 @@ public sealed interface GPGMessage {
     @JsonSubTypes({
             @JsonSubTypes.Type(value = HostGame.class),
             @JsonSubTypes.Type(value = IceMsg.class),
-
+            @JsonSubTypes.Type(value = JoinGame.class),
+            @JsonSubTypes.Type(value = ConnectToPeer.class),
+            @JsonSubTypes.Type(value = DisconnectFromPeer.class),
     })
     sealed interface Server extends GPGMessage {}
 

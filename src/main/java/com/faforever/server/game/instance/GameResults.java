@@ -96,7 +96,7 @@ class GameResults {
                                                                                               List.of(armyStats1,
                                                                                                       armyStats2),
                                                                                               STATS_COMPARATOR)));
-        LOG.info("Player {} reported json stats for armies {}", playerId, reportedArmyStats.keySet());
+        LOG.info("Player {} reported json stats for armies {}", playerId, armyStatsByName.keySet());
 
         armyStatsByName.forEach((armyName, armyStats) -> {
             JsonStatsPayload.ArmyStats previousArmyStats = reportedArmyStats.computeIfAbsent(armyName,

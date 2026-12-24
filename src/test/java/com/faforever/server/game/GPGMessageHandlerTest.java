@@ -26,6 +26,8 @@ class GPGMessageHandlerTest {
 
     @InjectMock
     PlayerGameStateRegistry playerGameStates;
+    @InjectMock
+    GameMetrics gameMetrics;
 
     private final GameHandler gameHandler = Mockito.mock(GameHandler.class);
 
@@ -43,5 +45,6 @@ class GPGMessageHandlerTest {
         gpgMessageHandler.handleGPGMessage(MESSAGE);
 
         verifyNoInteractions(gameHandler);
+        verify(gameMetrics).gpgMessageNotActive(MESSAGE.message().content().getClass().getSimpleName());
     }
 }

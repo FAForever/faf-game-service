@@ -21,13 +21,20 @@ class GameMetrics {
     private final MeterRegistry meterRegistry;
     private final Meter.MeterProvider<Counter> gameActionCounterProvider;
     private final Meter.MeterProvider<Counter> snapshotWriteCounterProvider;
+    private final Meter.MeterProvider<Counter> gpgMessageNonActiveCounterProvider;
     private final MultiGauge activeGamesGauge;
 
     GameMetrics(MeterRegistry meterRegistry) {
         this.meterRegistry = meterRegistry;
         this.gameActionCounterProvider = Counter.builder("faf.games.action").withRegistry(meterRegistry);
         this.snapshotWriteCounterProvider = Counter.builder("faf.game.snapshot.write").withRegistry(meterRegistry);
+        this.gpgMessageNonActiveCounterProvider = Counter.builder("faf.gpg.messages.nonactive")
+                                                         .withRegistry(meterRegistry);
         this.activeGamesGauge = MultiGauge.builder("faf.games.active").register(meterRegistry);
+    }
+
+    void gpgMessageNotActive(String command) {
+        gpgMessageNonActiveCounterProvider.withTags("command", command).increment();
     }
 
     void recordGameAction(String type, boolean success) {

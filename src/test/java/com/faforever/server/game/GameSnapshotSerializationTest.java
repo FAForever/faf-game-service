@@ -75,7 +75,8 @@ class GameSnapshotSerializationTest {
                                                                                    List.of(new GameSnapshot.ReportedStats(
                                                                                            "host", 1, armyStats("host",
                                                                                                                 JsonStatsPayload.BrainType.Known.HUMAN))),
-                                                                                   true));
+                                                                                   true),
+                                                          List.of(new GameSnapshot.PeerConnections(1, Set.of(2))));
 
     static JsonStatsPayload.ArmyStats armyStats(String name, JsonStatsPayload.BrainType type) {
         return new JsonStatsPayload.ArmyStats(name, type, Faction.AEON, 915.0,
@@ -179,7 +180,10 @@ class GameSnapshotSerializationTest {
                                      }
                                    ],
                                    "rating_enforced": true
-                                 }
+                                 },
+                                 "peer_connections": [
+                                   {"player_id": 1, "established_peer_ids": [2]}
+                                 ]
                                }
                                """;
 

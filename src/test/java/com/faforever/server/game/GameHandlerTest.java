@@ -99,7 +99,14 @@ import static org.mockito.Mockito.when;
 
 @NullMarked
 @QuarkusComponentTest
+@TestConfigProperty(key = "faf.service-game.launch-timeout", value = GameHandlerTest.LAUNCH_TIMEOUT_SETTING)
 class GameHandlerTest {
+
+    /// Longer than the disconnect grace period, so the tests of a service game's other timeouts aren't cut short.
+    static final String LAUNCH_TIMEOUT_SETTING = "10m";
+    private static final Duration LAUNCH_TIMEOUT = Duration.ofMinutes(10);
+    static final String SHORT_LAUNCH_TIMEOUT_SETTING = "1m";
+    private static final Duration SHORT_LAUNCH_TIMEOUT = Duration.ofMinutes(1);
 
     private static final int MAX_BUFFERED_MESSAGES = 2;
     private static final int GAME_ID = 101;
@@ -350,6 +357,10 @@ class GameHandlerTest {
     private void verifyNoDisconnectFromPeer() {
         verify(gpgEmitter, never()).send(ArgumentMatchers.<OutboundGPGMessage<GPGMessage.Server>>argThat(
                 message -> message.message().content() instanceof GPGMessage.DisconnectFromPeer));
+    }
+
+    private void establishPeer(GamePlayer player, GamePlayer peer) {
+        send(player, new GPGMessage.EstablishedPeer(String.valueOf(peer.id())));
     }
 
     private GameUpdateEvent lastUpdate() {
@@ -1288,6 +1299,116 @@ class GameHandlerTest {
     }
 
     @Nested
+    class LaunchTimeout {
+
+        /// A service game the host, the player and the other player joined.
+        private void serviceLobby() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+            joinLobby(OTHER);
+        }
+
+        @Test
+        void testServiceGameNotLaunchedInTimeFailsPlayersNotFullyConnected() {
+            serviceLobby();
+            establishPeer(HOST, PLAYER);
+            establishPeer(HOST, OTHER);
+            establishPeer(PLAYER, HOST);
+            establishPeer(PLAYER, OTHER);
+            establishPeer(OTHER, HOST);
+
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT);
+
+            assertEquals(GameHandlerState.ENDED, gameHandler.getState());
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(OTHER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testServiceGameStaysOpenUntilLaunchTimeout() {
+            serviceLobby();
+
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT.minusSeconds(1));
+
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+        }
+
+        @Test
+        void testLostPeerConnectionFailsPlayer() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+            establishPeer(HOST, PLAYER);
+            establishPeer(PLAYER, HOST);
+
+            send(PLAYER, new GPGMessage.DisconnectedPeer(String.valueOf(HOST.id())));
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT);
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(PLAYER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testUnconnectedPlayersAreAllFailed() {
+            serviceLobby();
+
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT);
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(HOST.id(), PLAYER.id(),
+                                                                                  OTHER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        /// The joined players can't connect to a player who never joined, so only that player is failed.
+        @Test
+        @TestConfigProperty(key = "faf.service-game.launch-timeout",
+                            value = GameHandlerTest.SHORT_LAUNCH_TIMEOUT_SETTING)
+        void testPlayerNotJoinedIsFailedButJoinedPlayersAreNot() {
+            hostLobby(serviceGameDetails());
+            launch(PLAYER);
+
+            scheduledExecutorService.advance(SHORT_LAUNCH_TIMEOUT);
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(PLAYER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testLaunchedServiceGameIsNotCancelled() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT);
+
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+            assertTrue(recordedEvents.ofType(GameLifecycleEvent.Cancelled.class).isEmpty());
+        }
+
+        @Test
+        void testCustomGameHasNoLaunchTimeout() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT);
+
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+        }
+
+        @Test
+        void testPeerConnectionsOfPlayerWhoLeftAreForgotten() {
+            hostLobby();
+            joinLobby(PLAYER);
+            establishPeer(HOST, PLAYER);
+            establishPeer(PLAYER, HOST);
+
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            assertEquals(List.of(), recordedEvents.ofType(GameSnapshotEvent.class).getLast().snapshot()
+                                                  .peerConnections());
+        }
+    }
+
+    @Nested
     class DisconnectedPlayers {
 
         @Test
@@ -2197,7 +2318,8 @@ class GameHandlerTest {
         private static GameSnapshot snapshot(GameHandlerState state, List<GameSnapshot.Player> players,
                                              GameSnapshot.Results results) {
             return new GameSnapshot(GAME_ID, state, HOSTED_AT, state == GameHandlerState.LIVE ? LAUNCHED_AT : null,
-                                    GameSnapshot.Details.of(gameDetails()), players, SETTINGS_SNAPSHOT, results);
+                                    GameSnapshot.Details.of(gameDetails()), players, SETTINGS_SNAPSHOT, results,
+                                    List.of());
         }
 
         private static GameSnapshot.Player joined(GamePlayer player) {
@@ -2291,6 +2413,42 @@ class GameHandlerTest {
         }
 
         @Test
+        void testPeerConnectionsAreRecorded() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            establishPeer(HOST, PLAYER);
+
+            assertEquals(List.of(new GameSnapshot.PeerConnections(HOST.id(), Set.of(PLAYER.id()))),
+                         lastSaved().peerConnections());
+
+            send(HOST, new GPGMessage.DisconnectedPeer(String.valueOf(PLAYER.id())));
+
+            assertEquals(List.of(), lastSaved().peerConnections());
+        }
+
+        @Test
+        void testRestoredServiceGameGetsFullLaunchTimeoutWithRestoredPeerConnections() {
+            GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LOBBY, HOSTED_AT, null,
+                                                     GameSnapshot.Details.of(serviceGameDetails()),
+                                                     List.of(joined(HOST), joined(PLAYER)), SETTINGS_SNAPSHOT,
+                                                     NO_RESULTS,
+                                                     List.of(new GameSnapshot.PeerConnections(HOST.id(),
+                                                                                              Set.of(PLAYER.id()))));
+            initialize(serviceGameDetails());
+            gameHandler.restore(snapshot);
+            gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
+
+            scheduledExecutorService.advance(LAUNCH_TIMEOUT.minusSeconds(1));
+            assertFalse(closed());
+
+            scheduledExecutorService.advance(Duration.ofSeconds(1));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of(PLAYER.id()))),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
         void testResultsAndDesyncsAreRecorded() {
             startLiveGame();
 
@@ -2377,7 +2535,8 @@ class GameHandlerTest {
             when(gameSettings.snapshot()).thenReturn(coopSettings);
             GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LOBBY, HOSTED_AT, null,
                                                      GameSnapshot.Details.of(coopGameDetails()),
-                                                     List.of(joined(HOST), joined(PLAYER)), coopSettings, NO_RESULTS);
+                                                     List.of(joined(HOST), joined(PLAYER)), coopSettings, NO_RESULTS,
+                                                     List.of());
             initialize(coopGameDetails());
 
             gameHandler.restore(snapshot);
@@ -2517,7 +2676,8 @@ class GameHandlerTest {
                     HOST.id(), operationResult)), List.of(), List.of(), false);
             GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LIVE, HOSTED_AT, LAUNCHED_AT,
                                                      GameSnapshot.Details.of(coopGameDetails()),
-                                                     List.of(joined(HOST), joined(PLAYER)), SETTINGS_SNAPSHOT, results);
+                                                     List.of(joined(HOST), joined(PLAYER)), SETTINGS_SNAPSHOT, results,
+                                                     List.of());
             initialize(coopGameDetails());
             gameHandler.restore(snapshot);
 

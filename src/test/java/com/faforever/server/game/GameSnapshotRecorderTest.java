@@ -83,7 +83,8 @@ class GameSnapshotRecorderTest {
     private static GameSnapshotEvent snapshotIn(GameHandlerState state) {
         return new GameSnapshotEvent(
                 new GameSnapshot(GAME_ID, state, SNAPSHOT.hostedAt(), SNAPSHOT.launchedAt(), SNAPSHOT.details(),
-                                 SNAPSHOT.players(), SNAPSHOT.settings(), SNAPSHOT.results()));
+                                 SNAPSHOT.players(), SNAPSHOT.settings(), SNAPSHOT.results(),
+                                 SNAPSHOT.peerConnections()));
     }
 
     private void closed(int gameId) {

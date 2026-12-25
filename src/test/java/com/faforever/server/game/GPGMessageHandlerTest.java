@@ -45,6 +45,6 @@ class GPGMessageHandlerTest {
         gpgMessageHandler.handleGPGMessage(MESSAGE);
 
         verifyNoInteractions(gameHandler);
-        verify(gameMetrics).gpgMessageNotActive(MESSAGE.message().content().getClass().getSimpleName());
+        verify(gameMetrics).gpgMessageNotActive(MESSAGE.message().content().command());
     }
 }

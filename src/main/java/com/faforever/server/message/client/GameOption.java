@@ -12,6 +12,13 @@ import java.util.Locale;
 @JsonFormat(shape = JsonFormat.Shape.ARRAY)
 public sealed interface GameOption extends GPGMessage.Client.GameSetting {
 
+    String COMMAND = "GameOption";
+
+    @Override
+    default String command() {
+        return COMMAND;
+    }
+
     @JsonCreator
     static GameOption of(KeyValue keyValue) {
         final OptionValue value = keyValue.value();

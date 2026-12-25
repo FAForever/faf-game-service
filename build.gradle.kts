@@ -15,7 +15,6 @@ group = "com.faforever.server"
 
 repositories {
     mavenCentral()
-    mavenLocal()
 }
 
 val mockitoAgent = configurations.create("mockitoAgent")

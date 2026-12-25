@@ -27,7 +27,7 @@ class GPGMessageHandler {
     void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {
         GameHandler gameHandler = playerGameStates.getGame(message.playerId());
         if (gameHandler == null) {
-            String command = message.message().content().getClass().getSimpleName();
+            String command = message.message().content().command();
             LOG.warn("Received gpg message {} from player not in an active game", command);
             gameMetrics.gpgMessageNotActive(command);
             return;

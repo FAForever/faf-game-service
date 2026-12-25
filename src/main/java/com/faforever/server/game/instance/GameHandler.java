@@ -397,7 +397,7 @@ public class GameHandler {
     }
 
     private static String commandName(InboundGPGMessage<GPGMessage.Client> message) {
-        return message.message().content().getClass().getSimpleName();
+        return message.message().content().command();
     }
 
     private void handleGPGMessage(InboundGPGMessage<GPGMessage.Client> message) {

@@ -252,7 +252,8 @@ class GameHandlerTest {
             new GPGMessage.TeamkillHappened(300, 2, "player", 3, "other"));
 
     /// The options of a ranked coop game.
-    static final List<GameOption> COOP_OPTIONS = List.of(new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
+    static final List<? extends GameOption<?>> COOP_OPTIONS = List.of(
+            new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
                                                          new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.FIXED),
                                                          new GameOption.RevealCivilians(GameOption.TrueFalse.FALSE),
                                                          new GameOption.Difficulty(GameOption.Difficulty.Known.HARD),
@@ -720,7 +721,7 @@ class GameHandlerTest {
 
         @ParameterizedTest
         @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
-        void testCoopGameOptionPassedToSettings(@SkipInject GameOption option) {
+        void testCoopGameOptionPassedToSettings(@SkipInject GameOption<?> option) {
             hostLobby(coopGameDetails());
 
             send(HOST, option);
@@ -730,7 +731,7 @@ class GameHandlerTest {
 
         @ParameterizedTest
         @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
-        void testCoopGameOptionFromPlayerIgnored(@SkipInject GameOption option) {
+        void testCoopGameOptionFromPlayerIgnored(@SkipInject GameOption<?> option) {
             hostLobby(coopGameDetails());
             joinLobby(PLAYER);
 
@@ -1878,12 +1879,12 @@ class GameHandlerTest {
         void testEndedPlayerStaysInLiveGameUntilGameEnded() {
             startLiveGame();
 
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertTrue(recordedEvents.ofType(GamePlayerEvent.Left.class).isEmpty());
             assertEquals(GameHandlerState.LIVE, gameHandler.getState());
 
-            send(PLAYER, new GPGMessage.GameEnded());
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
             assertEquals(List.of(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())),
                          recordedEvents.ofType(GamePlayerEvent.Left.class));
@@ -1893,7 +1894,7 @@ class GameHandlerTest {
         void testEndedPlayerDoesNotDisconnectPeers() {
             startLiveGame();
 
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             verifyNoDisconnectFromPeer();
         }
@@ -1939,7 +1940,7 @@ class GameHandlerTest {
         @Test
         void testEndedPlayerRemovedWhenSessionDisconnects() {
             startLiveGame();
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             disconnect(PLAYER);
 
@@ -1951,12 +1952,12 @@ class GameHandlerTest {
         @Test
         void testEndedPlayerCannotRestore() {
             startLiveGame();
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertEquals(GameHandler.RestoreResult.ENDED,
                          gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
-            send(PLAYER, new GPGMessage.GameEnded());
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
 
@@ -2634,7 +2635,7 @@ class GameHandlerTest {
 
         @ParameterizedTest
         @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
-        void testCoopGameOptionIsRecorded(@SkipInject GameOption option) {
+        void testCoopGameOptionIsRecorded(@SkipInject GameOption<?> option) {
             hostLobby(coopGameDetails());
             int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
 
@@ -2857,7 +2858,7 @@ class GameHandlerTest {
         void testEndedPlayerIsRecorded() {
             startLiveGame();
 
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertEquals(new GameSnapshot.Player(PLAYER, PLAYER_SESSION_ID, PlayerConnectionStage.ENDED),
                          recorded(PLAYER));

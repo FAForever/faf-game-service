@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,22 +53,8 @@ class GameSettings {
     @Getter
     private String mapFolderName;
     private int numSlots;
-    private GameOption.AIReplacement.Value aiReplacement = new GameOption.Unknown("");
-    private GameOption.RestrictedCategories.Value restrictionsEnabled = new GameOption.Unknown("");
-    private GameOption.CheatsEnabled.Value cheatsEnabled = new GameOption.Unknown("");
-    private GameOption.Share.Value share = new GameOption.Unknown("");
-    private GameOption.TeamSpawn.Value teamSpawn = new GameOption.Unknown("");
-    private GameOption.Unranked.Value unranked = new GameOption.Unknown("");
-    private GameOption.RevealCivilians.Value revealCivilians = new GameOption.Unknown("");
-    private GameOption.TeamLock.Value teamLock = new GameOption.Unknown("");
-    private GameOption.FogOfWar.Value fogOfWar = new GameOption.Unknown("");
-    private GameOption.GameSpeed.Value gameSpeed = new GameOption.Unknown("");
-    private GameOption.PrebuiltUnits.Value prebuildUnits = new GameOption.Unknown("");
-    private GameOption.Victory.Value victory = new GameOption.Unknown("");
-    private GameOption.NoRushOption.Value noRush = new GameOption.Unknown("");
-    private GameOption.Difficulty.Value difficulty = new GameOption.Unknown("");
-    private GameOption.Expansion.Value expansion = new GameOption.Unknown("");
     private Set<SimMod> simMods = Set.of();
+    private final Map<Class<? extends GameOption<?>>, GameOption<?>> knownOptions = new ConcurrentHashMap<>();
     private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
     private @Nullable GameLaunchStats launchStats;
 
@@ -90,7 +77,7 @@ class GameSettings {
     void processGameSetting(GPGMessage.Client.GameSetting gameSetting) {
         switch (gameSetting) {
             case GPGMessage.Client.SlotSetting slotSetting -> handleSlotSetting(slotSetting);
-            case GameOption gameOption -> handleGameOption(gameOption);
+            case GameOption<?> gameOption -> handleGameOption(gameOption);
             case GPGMessage.ClearSlot(int slot) -> clearSlot(slot);
             case GPGMessage.GameMods.Uids(Collection<String> uids) -> setSimMods(uids);
             case GPGMessage.GameMods.Activated(int count) -> {
@@ -101,22 +88,10 @@ class GameSettings {
         }
     }
 
-    private void handleGameOption(GameOption gameOption) {
+    private void handleGameOption(GameOption<?> gameOption) {
         switch (gameOption) {
-            case GameOption.Unranked(GameOption.Unranked.Value value) -> unranked = value;
-            case GameOption.Share(GameOption.Share.Value value) -> share = value;
-            case GameOption.CheatsEnabled(GameOption.CheatsEnabled.Value value) -> cheatsEnabled = value;
-            case GameOption.RestrictedCategories(GameOption.RestrictedCategories.Value value) ->
-                    restrictionsEnabled = value;
-            case GameOption.AIReplacement(GameOption.AIReplacement.Value value) -> aiReplacement = value;
             case GameOption.ScenarioFile(Path value) -> mapFolderName = value.getName(1).toString();
-            case GameOption.FogOfWar(GameOption.FogOfWar.Value value) -> fogOfWar = value;
-            case GameOption.GameSpeed(GameOption.GameSpeed.Value value) -> gameSpeed = value;
-            case GameOption.NoRushOption(GameOption.NoRushOption.Value value) -> noRush = value;
-            case GameOption.PrebuiltUnits(GameOption.PrebuiltUnits.Value value) -> prebuildUnits = value;
-            case GameOption.TeamLock(GameOption.TeamLock.Value value) -> teamLock = value;
-            case GameOption.Victory(GameOption.Victory.Value value) -> victory = value;
-            case GameOption.Slots(int value) -> {
+            case GameOption.Slots(Integer value) -> {
                 int previousNumSlots = numSlots;
                 numSlots = value;
                 for (int i = numSlots + 1; i <= previousNumSlots; i++) {
@@ -124,15 +99,24 @@ class GameSettings {
                 }
             }
             case GameOption.Title(String value) when isValidTitle(value) -> gameTitle = normalizeTitle(value);
-            case GameOption.Title(String value) -> LOG.warn("Ignoring invalid game title {}", value);
-            case GameOption.RevealCivilians(GameOption.RevealCivilians.Value value) -> revealCivilians = value;
-            case GameOption.TeamSpawn(GameOption.TeamSpawn.Value value) -> teamSpawn = value;
-            case GameOption.Difficulty(GameOption.Difficulty.Value value) -> difficulty = value;
-            case GameOption.Expansion(GameOption.Expansion.Value value) -> expansion = value;
+            case GameOption.Title(String value) -> {
+                LOG.warn("Ignoring invalid game title {}", value);
+                return;
+            }
+            case GameOption<?> _ -> {}
+        }
+        storeOption(gameOption);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void storeOption(GameOption<?> gameOption) {
+        switch (gameOption) {
             case GameOption.Other(String key, OptionValue value) -> {
                 LOG.debug("Received other game option {}: {}", key, value);
-                otherOptions.put(key, value);
+                otherOptions.put(key.toLowerCase(Locale.ROOT), value);
             }
+            case GameOption<?> _ ->
+                    knownOptions.put((Class<? extends GameOption<?>>) gameOption.getClass(), gameOption);
         }
     }
 
@@ -144,12 +128,12 @@ class GameSettings {
         handleSlotOption(slotSetting.option(), slotHolder);
     }
 
-    private void handleSlotOption(SlotOption option, SlotHolder.Occupied slotHolder) {
-        if (option instanceof SlotOption.StartSpot(int startSpot) && startSpot > numSlots) {
+    private void handleSlotOption(SlotOption<?> option, SlotHolder.Occupied slotHolder) {
+        if (option instanceof SlotOption.StartSpot(Integer startSpot) && startSpot > numSlots) {
             // Like a spot removed by decreasing Slots: the holder stays out even if Slots later grows to include it
             LOG.warn("Start spot received outside bounds set by Slots: {} {}", slotHolder, option);
             option = new SlotOption.StartSpot(-1);
-        } else if (option instanceof SlotOption.StartSpot(int startSpot) && startSpot > 0) {
+        } else if (option instanceof SlotOption.StartSpot(Integer startSpot) && startSpot > 0) {
             // The latest holder to take a start spot replaces whoever was on it
             clearSlot(startSpot, slotHolder);
         }
@@ -165,7 +149,7 @@ class GameSettings {
         for (Iterator<Map.Entry<SlotHolder.Occupied, SlotProperties>> iterator = slotHolderProperties.entrySet()
                                                                                                      .iterator(); iterator.hasNext(); ) {
             Map.Entry<SlotHolder.Occupied, SlotProperties> occupiedSlotPropertiesEntry = iterator.next();
-            if (occupiedSlotPropertiesEntry.getValue().getStartSpot() == slot &&
+            if (occupiedSlotPropertiesEntry.getValue().startSpot() == slot &&
                 !occupiedSlotPropertiesEntry.getKey().equals(keep)) {
                 switch (occupiedSlotPropertiesEntry.getKey()) {
                     case SlotHolder.Player _ -> occupiedSlotPropertiesEntry.getValue().resetStartSpot();
@@ -200,7 +184,7 @@ class GameSettings {
         Map<Integer, Set<Integer>> map = new HashMap<>();
         slotHolderProperties.forEach((key, value) -> {
             if (key instanceof SlotHolder.Player(int playerId)) {
-                map.computeIfAbsent(value.getTeamIndex(), _ -> new HashSet<>()).add(playerId);
+                map.computeIfAbsent(value.team(), _ -> new HashSet<>()).add(playerId);
             }
         });
         return map;
@@ -218,32 +202,18 @@ class GameSettings {
         // GameOption.of never parses a known key as Other, so the other options can't replace a known one
         List<GameSnapshot.Option> gameOptions = new ArrayList<>();
         otherOptions.forEach((key, value) -> gameOptions.add(new GameSnapshot.Option(key, value.strValue())));
-        gameOptions.add(new GameSnapshot.Option("AIReplacement", optionValue(aiReplacement)));
-        gameOptions.add(new GameSnapshot.Option("RestrictedCategories", optionValue(restrictionsEnabled)));
-        gameOptions.add(new GameSnapshot.Option("CheatsEnabled", optionValue(cheatsEnabled)));
-        gameOptions.add(new GameSnapshot.Option("Share", optionValue(share)));
-        gameOptions.add(new GameSnapshot.Option("Unranked", optionValue(unranked)));
-        gameOptions.add(new GameSnapshot.Option("TeamLock", optionValue(teamLock)));
-        gameOptions.add(new GameSnapshot.Option("FogOfWar", optionValue(fogOfWar)));
-        gameOptions.add(new GameSnapshot.Option("GameSpeed", optionValue(gameSpeed)));
-        gameOptions.add(new GameSnapshot.Option("PrebuiltUnits", optionValue(prebuildUnits)));
-        gameOptions.add(new GameSnapshot.Option("Victory", optionValue(victory)));
-        gameOptions.add(new GameSnapshot.Option("NoRushOption", optionValue(noRush)));
-        gameOptions.add(new GameSnapshot.Option("TeamSpawn", optionValue(teamSpawn)));
-        gameOptions.add(new GameSnapshot.Option("RevealCivilians", optionValue(revealCivilians)));
-        gameOptions.add(new GameSnapshot.Option("Difficulty", optionValue(difficulty)));
-        gameOptions.add(new GameSnapshot.Option("Expansion", optionValue(expansion)));
-        gameOptions.add(new GameSnapshot.Option("Slots", optionValue(getNumSlots())));
+        knownOptions.values()
+                    .forEach(gameOption -> gameOptions.add(
+                            new GameSnapshot.Option(gameOption.key(), snapshotValue(gameOption.value()))));
         List<GameSnapshot.SlotOption> slotOptions = slotHolderProperties.entrySet().stream().flatMap(entry -> {
             List<GameSnapshot.Option> options = new ArrayList<>();
             SlotProperties slotProperties = entry.getValue();
             slotProperties.getOtherOptions()
                           .forEach((key, value) -> options.add(new GameSnapshot.Option(key, value.strValue())));
-            options.add(new GameSnapshot.Option("StartSpot", optionValue(slotProperties.getStartSpot())));
-            options.add(new GameSnapshot.Option("Team", optionValue(slotProperties.getTeamIndex())));
-            options.add(new GameSnapshot.Option("Army", optionValue(slotProperties.getArmy())));
-            options.add(new GameSnapshot.Option("Color", optionValue(slotProperties.getColorIndex())));
-            options.add(new GameSnapshot.Option("Faction", optionValue(slotProperties.getFactionIndex())));
+            slotProperties.getKnownOptions()
+                          .values()
+                          .forEach(slotOption -> options.add(
+                                  new GameSnapshot.Option(slotOption.key(), snapshotValue(slotOption.value()))));
             GameSnapshot.Holder holder = switch (entry.getKey()) {
                 case SlotHolder.AI(String name) -> new GameSnapshot.Holder.AI(name);
                 case SlotHolder.Player(int playerId) -> new GameSnapshot.Holder.Player(playerId);
@@ -278,7 +248,7 @@ class GameSettings {
         simMods = settings.simMods().stream().map(GameSnapshot.Mod::toSimMod).collect(Collectors.toSet());
     }
 
-    private static String optionValue(Object value) {
+    private static String snapshotValue(Object value) {
         return switch (value) {
             case GameOption.Unknown(String unknown) -> unknown;
             case GameOption.NoRushOption.On(int minutes) -> Integer.toString(minutes);
@@ -287,7 +257,10 @@ class GameSettings {
             case GameOption.Share.Known share -> share.name().replace("_", "");
             case Enum<?> known -> known.name();
             case Integer integer -> Integer.toString(integer);
-            default -> throw new IllegalArgumentException("Unknown game option value " + value);
+            case String string -> string;
+            case Path path -> path.toString();
+            default -> throw new IllegalArgumentException(
+                    "Unknown game option value of type %s and value %s".formatted(value.getClass(), value));
         };
     }
 
@@ -299,7 +272,7 @@ class GameSettings {
         Set<GamePlayerStats> gamePlayerStats = getGamePlayerStats();
         FAFMap map = gameSettingsHandlerRepository.findMap(mapFolderName);
         GameValidity validity = computePrelaunchValidity(gamePlayerStats, map);
-        GameVictory victory = switch (this.victory) {
+        GameVictory victory = switch (optionValue(GameOption.Victory.class)) {
             case GameOption.Victory.Known.DEMORALIZATION ->
                     GameVictory.DEMORALIZATION;
             case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
@@ -308,6 +281,10 @@ class GameSettings {
             case GameOption.Victory.Known.ERADICATION -> GameVictory.ERADICATION;
             case GameOption.Unknown(String unknown) -> {
                 LOG.warn("Unknown victory set {}. Saving as sandbox instead", unknown);
+                yield GameVictory.SANDBOX;
+            }
+            case null -> {
+                LOG.warn("No victory set. Saving as sandbox instead");
                 yield GameVictory.SANDBOX;
             }
         };
@@ -320,8 +297,8 @@ class GameSettings {
     Set<GamePlayerStats> getGamePlayerStats() {
         return slotHolderProperties.entrySet()
                                    .stream()
-                                   .filter(entry -> entry.getValue().getStartSpot() > 0 &&
-                                                    entry.getValue().getStartSpot() <= numSlots)
+                                   .filter(entry -> entry.getValue().startSpot() > 0 &&
+                                                    entry.getValue().startSpot() <= numSlots)
                                    .filter(entry -> switch (entry.getKey()) {
                                        case SlotHolder.Player(int playerId) ->
                                                registeredPlayerMap.containsKey(playerId);
@@ -329,11 +306,11 @@ class GameSettings {
                                    })
                                    .map(entry -> {
                                        SlotProperties slotProperties = entry.getValue();
-                                       return new GamePlayerStats(entry.getKey(), slotProperties.getFactionIndex(),
-                                                                  slotProperties.getColorIndex(),
-                                                                  slotProperties.getTeamIndex(),
-                                                                  slotProperties.getArmy(),
-                                                                  slotProperties.getStartSpot());
+                                       return new GamePlayerStats(entry.getKey(), slotProperties.faction(),
+                                                                  slotProperties.color(),
+                                                                  slotProperties.team(),
+                                                                  slotProperties.army(),
+                                                                  slotProperties.startSpot());
                                    })
                                    .collect(Collectors.toSet());
     }
@@ -358,11 +335,11 @@ class GameSettings {
             return GameValidity.MULTI_TEAM;
         }
 
-        if (cheatsEnabled == GameOption.TrueFalse.TRUE) {
+        if (optionValue(GameOption.CheatsEnabled.class) == GameOption.TrueFalse.TRUE) {
             return GameValidity.CHEATS_ENABLED;
         }
 
-        if (teamLock == GameOption.TeamLock.Known.UNLOCKED) {
+        if (optionValue(GameOption.TeamLock.class) == GameOption.TeamLock.Known.UNLOCKED) {
             return GameValidity.UNLOCKED_TEAMS;
         }
 
@@ -400,36 +377,36 @@ class GameSettings {
             return GameValidity.MULTI_TEAM;
         }
 
-        if (aiReplacement != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.AIReplacement.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.HAS_AI_PLAYERS;
         }
 
-        if (fogOfWar != GameOption.FogOfWar.Known.EXPLORED) {
+        if (optionValue(GameOption.FogOfWar.class) != GameOption.FogOfWar.Known.EXPLORED) {
             return GameValidity.NO_FOG_OF_WAR;
         }
 
-        if (cheatsEnabled != GameOption.TrueFalse.FALSE ||
-            gameSpeed != GameOption.GameSpeed.Known.NORMAL) {
+        if (optionValue(GameOption.CheatsEnabled.class) != GameOption.TrueFalse.FALSE ||
+            optionValue(GameOption.GameSpeed.class) != GameOption.GameSpeed.Known.NORMAL) {
             return GameValidity.CHEATS_ENABLED;
         }
 
-        if (prebuildUnits != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.PrebuiltUnits.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.PREBUILT_ENABLED;
         }
 
-        if (!(noRush instanceof GameOption.NoRushOption.Off)) {
+        if (!(optionValue(GameOption.NoRushOption.class) instanceof GameOption.NoRushOption.Off)) {
             return GameValidity.NORUSH_ENABLED;
         }
 
-        if (restrictionsEnabled != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.RestrictedCategories.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.BAD_UNIT_RESTRICTIONS;
         }
 
-        if (teamLock != GameOption.TeamLock.Known.LOCKED) {
+        if (optionValue(GameOption.TeamLock.class) != GameOption.TeamLock.Known.LOCKED) {
             return GameValidity.UNLOCKED_TEAMS;
         }
 
-        if (unranked != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.Unranked.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.HOST_SET_UNRANKED;
         }
 
@@ -448,11 +425,11 @@ class GameSettings {
 
         if (!Set.<GameOption.Victory.Value>of(GameOption.Victory.Known.DECAPITATION,
                                               GameOption.Victory.Known.DEMORALIZATION)
-                .contains(victory) ||
+                .contains(optionValue(GameOption.Victory.class)) ||
             !Set.<GameOption.Share.Value>of(
                     GameOption.Share.Known.SHARE_UNTIL_DEATH,
                     GameOption.Share.Known.FULL_SHARE,
-                    GameOption.Share.Known.PARTIAL_SHARE).contains(share)) {
+                    GameOption.Share.Known.PARTIAL_SHARE).contains(optionValue(GameOption.Share.class))) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 
@@ -474,79 +451,105 @@ class GameSettings {
             return GameValidity.HAS_AI_PLAYERS;
         }
 
-        if (aiReplacement != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.AIReplacement.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.HAS_AI_PLAYERS;
         }
 
-        if (fogOfWar != GameOption.FogOfWar.Known.EXPLORED) {
+        if (optionValue(GameOption.FogOfWar.class) != GameOption.FogOfWar.Known.EXPLORED) {
             return GameValidity.NO_FOG_OF_WAR;
         }
 
-        if (cheatsEnabled != GameOption.TrueFalse.FALSE ||
-            gameSpeed != GameOption.GameSpeed.Known.NORMAL) {
+        if (optionValue(GameOption.CheatsEnabled.class) != GameOption.TrueFalse.FALSE ||
+            optionValue(GameOption.GameSpeed.class) != GameOption.GameSpeed.Known.NORMAL) {
             return GameValidity.CHEATS_ENABLED;
         }
 
-        if (prebuildUnits != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.PrebuiltUnits.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.PREBUILT_ENABLED;
         }
 
-        if (teamLock != GameOption.TeamLock.Known.LOCKED) {
+        if (optionValue(GameOption.TeamLock.class) != GameOption.TeamLock.Known.LOCKED) {
             return GameValidity.UNLOCKED_TEAMS;
         }
 
-        if (unranked != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.Unranked.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.HOST_SET_UNRANKED;
         }
 
-        if (victory != GameOption.Victory.Known.SANDBOX) {
+        if (optionValue(GameOption.Victory.class) != GameOption.Victory.Known.SANDBOX) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 
-        if (teamSpawn != GameOption.TeamSpawn.Known.FIXED) {
+        if (optionValue(GameOption.TeamSpawn.class) != GameOption.TeamSpawn.Known.FIXED) {
             return GameValidity.SPAWN_NOT_FIXED;
         }
 
-        if (revealCivilians != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.RevealCivilians.class) != GameOption.TrueFalse.FALSE) {
             return GameValidity.CIVILIANS_REVEALED;
         }
 
-        if (difficulty != GameOption.Difficulty.Known.HARD) {
+        if (optionValue(GameOption.Difficulty.class) != GameOption.Difficulty.Known.HARD) {
             return GameValidity.WRONG_DIFFICULTY;
         }
 
-        if (expansion != GameOption.TrueFalse.TRUE) {
+        if (optionValue(GameOption.Expansion.class) != GameOption.TrueFalse.TRUE) {
             return GameValidity.EXPANSION_DISABLED;
         }
 
         return GameValidity.COOP_NOT_RANKED;
     }
 
+    @SuppressWarnings("unchecked")
+    private <T> @Nullable T optionValue(Class<? extends GameOption<T>> optionClass) {
+        GameOption<?> currentOption = knownOptions.get(optionClass);
+        return currentOption == null ? null : (T) currentOption.value();
+    }
+
     @Getter
     private static class SlotProperties {
-        private int teamIndex = -1;
-        private int colorIndex = -1;
-        private int startSpot = -1;
-        private int army = -1;
-        private int factionIndex = 5;
+        private final Map<Class<? extends SlotOption<?>>, SlotOption<?>> knownOptions = new ConcurrentHashMap<>();
         private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
 
-        private void handleSlotOption(SlotOption slotProperty) {
-            switch (slotProperty) {
-                case SlotOption.StartSpot(int value) -> startSpot = value;
-                case SlotOption.Faction(int value) -> factionIndex = value;
-                case SlotOption.Team(int value) -> teamIndex = value;
-                case SlotOption.Color(int value) -> colorIndex = value;
-                case SlotOption.Army(int value) -> army = value;
+        @SuppressWarnings("unchecked")
+        private void handleSlotOption(SlotOption<?> slotOption) {
+            switch (slotOption) {
                 case SlotOption.Other other -> {
                     LOG.debug("Received other slot option {}", other);
                     otherOptions.put(other.key(), other.value());
                 }
+                case SlotOption<?> _ ->
+                        knownOptions.put((Class<? extends SlotOption<?>>) slotOption.getClass(), slotOption);
             }
         }
 
+        @SuppressWarnings("unchecked")
+        private <T> T optionValue(Class<? extends SlotOption<T>> optionClass, T defaultValue) {
+            SlotOption<?> currentOption = knownOptions.get(optionClass);
+            return currentOption == null ? defaultValue : (T) currentOption.value();
+        }
+
+        private int team() {
+            return optionValue(SlotOption.Team.class, -1);
+        }
+
+        private int startSpot() {
+            return optionValue(SlotOption.StartSpot.class, -1);
+        }
+
+        private int color() {
+            return optionValue(SlotOption.Color.class, -1);
+        }
+
+        private int army() {
+            return optionValue(SlotOption.Army.class, -1);
+        }
+
+        private int faction() {
+            return optionValue(SlotOption.Faction.class, 5);
+        }
+
         private void resetStartSpot() {
-            startSpot = -1;
+            knownOptions.remove(SlotOption.StartSpot.class);
         }
     }
 }

@@ -430,10 +430,7 @@ public class GameHandler {
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
             case GPGMessage.Desync _ -> handleDesync(playerId);
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
-            // The game sends a co-op operation's `OperationComplete` a few seconds after `GameEnded`, so the player
-            // stays in the game to have it reach the game
-            case GPGMessage.GameEnded _ when isAwaitingOperationComplete() -> onPlayerEnded(playerConnection);
-            case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection, true);
+            case GPGMessage.GameEnded _ -> onPlayerEnded(playerConnection);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
             case GPGMessage.GameResult gameResult -> {
                 gameResults.handleGameResults(playerId, gameResult);
@@ -496,7 +493,11 @@ public class GameHandler {
             case GPGMessage.GameState.Value.Known.IDLE -> {}
             case GPGMessage.GameState.Value.Known.LOBBY -> onPlayerReachedLobby(playerConnection);
             case GPGMessage.GameState.Value.Known.LAUNCHING -> onPlayerLaunching(playerConnection);
-            case GPGMessage.GameState.Value.Known.ENDED -> onPlayerEnded(playerConnection);
+            case GPGMessage.GameState.Value.Known.ENDED -> {
+                removePlayerConnection(playerConnection, true);
+                recordSnapshot();
+                checkAllGone();
+            }
             case GPGMessage.GameState.Value.Unknown(String unknownState) ->
                     LOG.warn("Unknown game state received {}", unknownState);
         }
@@ -529,7 +530,7 @@ public class GameHandler {
     /// awaits its `OperationComplete`, until the game closes), but no longer keeps it open.
     private void onPlayerEnded(PlayerConnection playerConnection) {
         if (isBeforeLaunch()) {
-            LOG.info("Player game closed before launch");
+            LOG.info("Player game ended before launch");
             removePlayerConnection(playerConnection, true);
             return;
         }

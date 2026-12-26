@@ -19,6 +19,7 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public sealed interface GPGMessage {
@@ -83,7 +84,7 @@ public sealed interface GPGMessage {
                 permits SlotSetting, ClearSlot, GameMods, GameOption {}
 
         sealed interface SlotSetting extends GameSetting permits AIOption, PlayerOption {
-            SlotOption option();
+            SlotOption<?> option();
         }
 
     }
@@ -91,7 +92,7 @@ public sealed interface GPGMessage {
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
     record AIOption(
             String aiName,
-            SlotOption option
+            SlotOption<?> option
     ) implements Client.SlotSetting {
         public static final String COMMAND = "AIOption";
 
@@ -112,7 +113,7 @@ public sealed interface GPGMessage {
 
     record PlayerOption(
             int playerId,
-            SlotOption option
+            SlotOption<?> option
     ) implements Client.SlotSetting {
         public static final String COMMAND = "PlayerOption";
 
@@ -156,12 +157,13 @@ public sealed interface GPGMessage {
 
             @JsonCreator
             static Kind fromValue(String value) {
-                for (Kind.Known known : Kind.Known.values()) {
-                    if (known.name().equalsIgnoreCase(value)) {
-                        return known;
-                    }
-                }
-                return new Kind.Unknown(value);
+                return switch (value.toUpperCase(Locale.ROOT)) {
+                    case "NOTHING" -> Known.NOTHING;
+                    case "READINESS" -> Known.READINESS;
+                    case "DATA" -> Known.DATA;
+                    case "ACK" -> Known.ACK;
+                    default -> new Kind.Unknown(value);
+                };
             }
 
         }

@@ -2,29 +2,69 @@ package com.faforever.server.message.client.dto;
 
 import java.util.Locale;
 
-public sealed interface SlotOption {
+public sealed interface SlotOption<T> {
 
-    record StartSpot(int value) implements SlotOption {}
+    String key();
 
-    record Team(int value) implements SlotOption {}
+    T value();
 
-    record Color(int value) implements SlotOption {}
+    record StartSpot(Integer value) implements SlotOption<Integer> {
+        public static final String KEY = "startspot";
 
-    record Faction(int value) implements SlotOption {}
-    record Army(int value) implements SlotOption {}
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Team(Integer value) implements SlotOption<Integer> {
+        public static final String KEY = "team";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Color(Integer value) implements SlotOption<Integer> {
+        public static final String KEY = "color";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Faction(Integer value) implements SlotOption<Integer> {
+        public static final String KEY = "faction";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Army(Integer value) implements SlotOption<Integer> {
+        public static final String KEY = "army";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
 
     record Other(
             String key,
             OptionValue value
-    ) implements SlotOption {}
+    ) implements SlotOption<OptionValue> {}
 
-    static SlotOption of(String key, OptionValue value) {
+    static SlotOption<?> of(String key, OptionValue value) {
         return switch (key.toLowerCase(Locale.ROOT)) {
-            case "team" -> new Team(value.intValue());
-            case "startspot" -> new StartSpot(value.intValue());
-            case "color", "playercolor" -> new Color(value.intValue());
-            case "faction" -> new Faction(value.intValue());
-            case "army" -> new Army(value.intValue());
+            case Team.KEY -> new Team(value.intValue());
+            case StartSpot.KEY -> new StartSpot(value.intValue());
+            case Color.KEY, "playercolor" -> new Color(value.intValue());
+            case Faction.KEY -> new Faction(value.intValue());
+            case Army.KEY -> new Army(value.intValue());
             default -> new Other(key, value);
         };
     }

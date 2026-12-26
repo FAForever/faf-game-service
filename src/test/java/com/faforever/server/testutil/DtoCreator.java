@@ -2,10 +2,12 @@ package com.faforever.server.testutil;
 
 import com.faforever.server.game.dto.GameSnapshot;
 
+import java.util.Locale;
+
 public class DtoCreator {
 
     public static GameSnapshot.Option option(String key, String value) {
-        return new GameSnapshot.Option(key, value);
+        return new GameSnapshot.Option(key.toLowerCase(Locale.ROOT), value);
     }
 
     public static GameSnapshot.SlotOption slotOption(Object holder, String key, String value) {

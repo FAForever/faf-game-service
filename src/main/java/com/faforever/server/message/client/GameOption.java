@@ -10,44 +10,61 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 @JsonFormat(shape = JsonFormat.Shape.ARRAY)
-public sealed interface GameOption extends GPGMessage.Client.GameSetting {
+public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting {
 
     String COMMAND = "GameOption";
+
+    T value();
 
     @Override
     default String command() {
         return COMMAND;
     }
 
+    String key();
+
     @JsonCreator
-    static GameOption of(KeyValue keyValue) {
+    static GameOption<?> of(KeyValue keyValue) {
         final OptionValue value = keyValue.value();
         return switch (keyValue.key().toLowerCase(Locale.ROOT)) {
-            case "title" -> new Title(value.strValue());
-            case "victory" -> Victory.of(value.strValue());
-            case "unranked" -> Unranked.of(value.strValue());
-            case "teamlock" -> TeamLock.of(value.strValue());
-            case "gamespeed" -> GameSpeed.of(value.strValue());
-            case "prebuiltunits" -> PrebuiltUnits.of(value.strValue());
-            case "cheatsenabled" -> CheatsEnabled.of(value.strValue());
-            case "fogofwar" -> FogOfWar.of(value.strValue());
-            case "norushoption" -> NoRushOption.of(value);
-            case "share" -> Share.of(value.strValue());
-            case "restrictedcategories" -> RestrictedCategories.of(value.strValue());
-            case "aireplacement" -> AIReplacement.of(value.strValue());
-            case "scenariofile" -> new ScenarioFile(Path.of(value.strValue()));
-            case "slots" -> new Slots(value.intValue());
-            case "revealcivilians" -> RevealCivilians.of(value.strValue());
-            case "teamspawn" -> TeamSpawn.of(value.strValue());
-            case "difficulty" -> Difficulty.of(value.strValue());
-            case "expansion" -> Expansion.of(value.strValue());
+            case Title.KEY -> new Title(value.strValue());
+            case Victory.KEY -> Victory.of(value.strValue());
+            case Unranked.KEY -> Unranked.of(value.strValue());
+            case TeamLock.KEY -> TeamLock.of(value.strValue());
+            case GameSpeed.KEY -> GameSpeed.of(value.strValue());
+            case PrebuiltUnits.KEY -> PrebuiltUnits.of(value.strValue());
+            case CheatsEnabled.KEY -> CheatsEnabled.of(value.strValue());
+            case FogOfWar.KEY -> FogOfWar.of(value.strValue());
+            case NoRushOption.KEY -> NoRushOption.of(value);
+            case Share.KEY -> Share.of(value.strValue());
+            case RestrictedCategories.KEY -> RestrictedCategories.of(value.strValue());
+            case AIReplacement.KEY -> AIReplacement.of(value.strValue());
+            case ScenarioFile.KEY -> new ScenarioFile(Path.of(value.strValue()));
+            case Slots.KEY -> new Slots(value.intValue());
+            case RevealCivilians.KEY -> RevealCivilians.of(value.strValue());
+            case TeamSpawn.KEY -> TeamSpawn.of(value.strValue());
+            case Difficulty.KEY -> Difficulty.of(value.strValue());
+            case Expansion.KEY -> Expansion.of(value.strValue());
             default -> new Other(keyValue.key(), value);
         };
     }
 
-    record ScenarioFile(Path value) implements GameOption {}
+    record ScenarioFile(Path value) implements GameOption<Path> {
+        public static final String KEY = "scenariofile";
 
-    record Victory(Value value) implements GameOption {
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Victory(Value value) implements GameOption<Victory.Value> {
+        public static final String KEY = "victory";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -60,7 +77,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record Unranked(Value value) implements GameOption {
+    record Unranked(Value value) implements GameOption<Unranked.Value> {
+        public static final String KEY = "unranked";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -70,7 +93,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record RestrictedCategories(Value value) implements GameOption {
+    record RestrictedCategories(Value value) implements GameOption<RestrictedCategories.Value> {
+        public static final String KEY = "restrictedcategories";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -81,7 +110,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record AIReplacement(Value value) implements GameOption {
+    record AIReplacement(Value value) implements GameOption<AIReplacement.Value> {
+        public static final String KEY = "aireplacement";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -91,7 +126,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record CheatsEnabled(Value value) implements GameOption {
+    record CheatsEnabled(Value value) implements GameOption<CheatsEnabled.Value> {
+        public static final String KEY = "cheatsenabled";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -101,7 +142,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record FogOfWar(Value value) implements GameOption {
+    record FogOfWar(Value value) implements GameOption<FogOfWar.Value> {
+        public static final String KEY = "fogofwar";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -114,7 +161,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record TeamLock(Value value) implements GameOption {
+    record TeamLock(Value value) implements GameOption<TeamLock.Value> {
+        public static final String KEY = "teamlock";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -127,7 +180,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record GameSpeed(Value value) implements GameOption {
+    record GameSpeed(Value value) implements GameOption<GameSpeed.Value> {
+        public static final String KEY = "gamespeed";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -140,7 +199,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record PrebuiltUnits(Value value) implements GameOption {
+    record PrebuiltUnits(Value value) implements GameOption<PrebuiltUnits.Value> {
+        public static final String KEY = "prebuiltunits";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -150,7 +215,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record RevealCivilians(Value value) implements GameOption {
+    record RevealCivilians(Value value) implements GameOption<RevealCivilians.Value> {
+        public static final String KEY = "revealcivilians";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -161,7 +232,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record Expansion(Value value) implements GameOption {
+    record Expansion(Value value) implements GameOption<Expansion.Value> {
+        public static final String KEY = "expansion";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -171,7 +248,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record Difficulty(Value value) implements GameOption {
+    record Difficulty(Value value) implements GameOption<Difficulty.Value> {
+        public static final String KEY = "difficulty";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -190,7 +273,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
     }
 
     /// @param value the no-rush time; 0 when off
-    record NoRushOption(Value value) implements GameOption {
+    record NoRushOption(Value value) implements GameOption<NoRushOption.Value> {
+        public static final String KEY = "norushoption";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -220,11 +309,31 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record Title(String value) implements GameOption {}
+    record Title(String value) implements GameOption<String> {
+        public static final String KEY = "title";
 
-    record Slots(int value) implements GameOption {}
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
 
-    record Share(Value value) implements GameOption {
+    record Slots(Integer value) implements GameOption<Integer> {
+        public static final String KEY = "slots";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Share(Value value) implements GameOption<Share.Value> {
+        public static final String KEY = "share";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -245,7 +354,13 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         }
     }
 
-    record TeamSpawn(Value value) implements GameOption {
+    record TeamSpawn(Value value) implements GameOption<TeamSpawn.Value> {
+        public static final String KEY = "teamspawn";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
 
         public sealed interface Value {}
 
@@ -272,12 +387,8 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
     record Other(
             String key,
             OptionValue value
-    ) implements GameOption {}
+    ) implements GameOption<OptionValue> {}
 
-    /// On/off option values. The server treats false, "false", "off", "no" and 0 as disabled (case-insensitive); the
-    /// matching enabled values are accepted too.
-    ///
-    /// @return whether the option is enabled, or null if the value is neither
     private static @Nullable Boolean parseToggle(String value) {
         return switch (value.toLowerCase(Locale.ROOT)) {
             case "true", "on", "yes", "1" -> true;

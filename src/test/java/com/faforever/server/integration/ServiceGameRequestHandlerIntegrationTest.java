@@ -111,7 +111,7 @@ class ServiceGameRequestHandlerIntegrationTest extends IntegrationTestBase {
     /// @return the value of the game option recorded in the snapshot, or an empty string if it isn't recorded
     private static String option(JsonNode snapshot, String key) {
         for (JsonNode option : snapshot.path("settings").path("options")) {
-            if (option.path("key").asString("").equals(key)) {
+            if (option.path("key").asString("").equalsIgnoreCase(key)) {
                 return option.path("value").asString("");
             }
         }

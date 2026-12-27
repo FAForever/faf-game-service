@@ -464,8 +464,14 @@ public class GameHandler {
             }
             case GPGMessage.ProcessNatPacket _ -> {}
             case GPGMessage.XMLStats _ -> {}
-            case GPGMessage.Unknown unknown -> LOG.info("Received unknown GPG message: {}", unknown);
-            case GPGMessage.Invalid invalid -> LOG.info("Received invalid GPG message: {}", invalid);
+            case GPGMessage.Unknown unknown -> {
+                LOG.info("Received unknown GPG message: {}", unknown);
+                gameMetrics.gpgMessageUnknown();
+            }
+            case GPGMessage.Invalid invalid -> {
+                LOG.info("Received invalid GPG message: {}", invalid);
+                gameMetrics.gpgMessageInvalid();
+            }
         }
     }
 

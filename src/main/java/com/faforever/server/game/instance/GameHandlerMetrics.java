@@ -16,12 +16,17 @@ import java.time.Duration;
 class GameHandlerMetrics {
 
     private final Counter gpgDroppedMessageCounter;
+    private final Counter gpgUnknownMessageCounter;
+    private final Counter gpgInvalidMessageCounter;
     private final Meter.MeterProvider<Timer> gpgMessageProcessTimerProvider;
     private final Meter.MeterProvider<LongTaskTimer> gameTimerProvider;
     private final Meter.MeterProvider<Counter> gameEndStateCounterProvider;
 
     GameHandlerMetrics(MeterRegistry meterRegistry) {
         this.gpgDroppedMessageCounter = meterRegistry.counter("faf.gpg.messages.dropped");
+        // Not tagged with the raw command: the client chooses it, so it would make the tag values unbounded
+        this.gpgUnknownMessageCounter = meterRegistry.counter("faf.gpg.messages.unknown");
+        this.gpgInvalidMessageCounter = meterRegistry.counter("faf.gpg.messages.invalid");
         this.gpgMessageProcessTimerProvider = Timer.builder("faf.send")
                                                    .tag("direction", "inbound")
                                                    .publishPercentileHistogram()
@@ -36,6 +41,14 @@ class GameHandlerMetrics {
 
     void gpgMessageDropped() {
         gpgDroppedMessageCounter.increment();
+    }
+
+    void gpgMessageUnknown() {
+        gpgUnknownMessageCounter.increment();
+    }
+
+    void gpgMessageInvalid() {
+        gpgInvalidMessageCounter.increment();
     }
 
     void timeGpgMessage(String command, Runnable processing) {

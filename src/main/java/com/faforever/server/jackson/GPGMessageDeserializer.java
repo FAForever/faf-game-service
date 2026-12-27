@@ -3,6 +3,7 @@ package com.faforever.server.jackson;
 import com.faforever.server.message.client.GPGMessage;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import lombok.extern.slf4j.Slf4j;
+import org.jspecify.annotations.Nullable;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.databind.DeserializationContext;
@@ -10,6 +11,7 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.exc.InvalidTypeIdException;
 import tools.jackson.databind.exc.MismatchedInputException;
 import tools.jackson.databind.exc.ValueInstantiationException;
@@ -28,10 +30,15 @@ public class GPGMessageDeserializer extends ValueDeserializer<GPGMessage.Client>
     /// of other messages.
     ///
     /// The count is the record's component count, or for a type built by a single-arg [JsonCreator] from a
-    /// record (GameMods), that record's. -1 means unknown and skips the check.
-    private static final ClassValue<Integer> ARG_COUNTS = new ClassValue<>() {
+    /// record (GameMods), that record's. -1 means unknown and skips the check, as for a type with its own
+    /// deserializer (GameOption, PlayerOption, AIOption), which checks its args itself.
+    private static final ClassValue<@Nullable Integer> ARG_COUNTS = new ClassValue<>() {
         @Override
-        protected Integer computeValue(Class<?> type) {
+        protected @Nullable Integer computeValue(Class<?> type) {
+            JsonDeserialize jsonDeserialize = type.getAnnotation(JsonDeserialize.class);
+            if (jsonDeserialize != null && jsonDeserialize.using() != ValueDeserializer.None.class) {
+                return null;
+            }
             for (Method method : type.getDeclaredMethods()) {
                 if (Modifier.isStatic(method.getModifiers()) && method.isAnnotationPresent(JsonCreator.class)
                     && method.getParameterCount() == 1 && method.getParameterTypes()[0].isRecord()) {
@@ -69,8 +76,8 @@ public class GPGMessageDeserializer extends ValueDeserializer<GPGMessage.Client>
         }
 
         JsonNode args = rootNode.get(1);
-        int expectedArgs = ARG_COUNTS.get(type.getRawClass());
-        if (expectedArgs >= 0 && args.size() != expectedArgs) {
+        Integer expectedArgs = ARG_COUNTS.get(type.getRawClass());
+        if (expectedArgs != null && args.size() != expectedArgs) {
             LOG.debug("Wrong number of args for GPG command {}: expected {}, got {}", command, expectedArgs,
                       args.size());
             return ctxt.readTreeAsValue(rootNode, GPGMessage.Invalid.class);

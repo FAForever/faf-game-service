@@ -4,6 +4,7 @@ import com.faforever.server.jackson.CommaSeparatedIntDeserializer;
 import com.faforever.server.jackson.EmbeddedJsonDeserializer;
 import com.faforever.server.jackson.GPGMessageDeserializer;
 import com.faforever.server.jackson.ResultDetailsDeserializer;
+import com.faforever.server.jackson.SlotSettingDeserializer;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.OptionValue;
@@ -19,6 +20,7 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public sealed interface GPGMessage {
@@ -83,15 +85,15 @@ public sealed interface GPGMessage {
                 permits SlotSetting, ClearSlot, GameMods, GameOption {}
 
         sealed interface SlotSetting extends GameSetting permits AIOption, PlayerOption {
-            SlotOption option();
+            SlotOption<?> option();
         }
 
     }
 
-    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonDeserialize(using = SlotSettingDeserializer.AIOption.class)
     record AIOption(
             String aiName,
-            SlotOption option
+            SlotOption<?> option
     ) implements Client.SlotSetting {
         public static final String COMMAND = "AIOption";
 
@@ -99,20 +101,12 @@ public sealed interface GPGMessage {
         public String command() {
             return COMMAND;
         }
-
-
-        @JsonCreator
-        public static AIOption of(Args args) {
-            return new AIOption(args.aiName(), SlotOption.of(args.key(), args.value()));
-        }
-
-        @JsonFormat(shape = JsonFormat.Shape.ARRAY)
-        public record Args(String aiName, String key, OptionValue value) {}
     }
 
+    @JsonDeserialize(using = SlotSettingDeserializer.PlayerOption.class)
     record PlayerOption(
             int playerId,
-            SlotOption option
+            SlotOption<?> option
     ) implements Client.SlotSetting {
         public static final String COMMAND = "PlayerOption";
 
@@ -120,15 +114,6 @@ public sealed interface GPGMessage {
         public String command() {
             return COMMAND;
         }
-
-
-        @JsonCreator
-        public static PlayerOption of(Args args) {
-            return new PlayerOption(args.playerId(), SlotOption.of(args.key(), args.value()));
-        }
-
-        @JsonFormat(shape = JsonFormat.Shape.ARRAY)
-        public record Args(int playerId, String key, OptionValue value) {}
     }
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)
@@ -156,12 +141,13 @@ public sealed interface GPGMessage {
 
             @JsonCreator
             static Kind fromValue(String value) {
-                for (Kind.Known known : Kind.Known.values()) {
-                    if (known.name().equalsIgnoreCase(value)) {
-                        return known;
-                    }
-                }
-                return new Kind.Unknown(value);
+                return switch (value.toUpperCase(Locale.ROOT)) {
+                    case "NOTHING" -> Known.NOTHING;
+                    case "READINESS" -> Known.READINESS;
+                    case "DATA" -> Known.DATA;
+                    case "ACK" -> Known.ACK;
+                    default -> new Kind.Unknown(value);
+                };
             }
 
         }

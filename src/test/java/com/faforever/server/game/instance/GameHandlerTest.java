@@ -42,7 +42,6 @@ import com.faforever.server.message.client.dto.ResultDetails;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
-import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
@@ -80,7 +79,6 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Function;
 
-import static com.faforever.server.testutil.DtoCreator.option;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -150,8 +148,9 @@ class GameHandlerTest {
                                                                             Set.of());
 
     private static final GameSnapshot.Settings SETTINGS_SNAPSHOT = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
+                                                                                             NUM_SLOTS, List.of(),
                                                                                              List.of(), List.of(),
-                                                                                             List.of(), List.of());
+                                                                                             List.of());
     private static final GameSnapshot.Results NO_RESULTS = new GameSnapshot.Results(0, Set.of(), List.of(), List.of(),
                                                                                     List.of(),
                                                                                     false);
@@ -252,7 +251,8 @@ class GameHandlerTest {
             new GPGMessage.TeamkillHappened(300, 2, "player", 3, "other"));
 
     /// The options of a ranked coop game.
-    static final List<GameOption> COOP_OPTIONS = List.of(new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
+    static final List<? extends GameOption<?>> COOP_OPTIONS = List.of(
+            new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
                                                          new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.FIXED),
                                                          new GameOption.RevealCivilians(GameOption.TrueFalse.FALSE),
                                                          new GameOption.Difficulty(GameOption.Difficulty.Known.HARD),
@@ -720,7 +720,7 @@ class GameHandlerTest {
 
         @ParameterizedTest
         @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
-        void testCoopGameOptionPassedToSettings(@SkipInject GameOption option) {
+        void testCoopGameOptionPassedToSettings(@SkipInject GameOption<?> option) {
             hostLobby(coopGameDetails());
 
             send(HOST, option);
@@ -730,7 +730,7 @@ class GameHandlerTest {
 
         @ParameterizedTest
         @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
-        void testCoopGameOptionFromPlayerIgnored(@SkipInject GameOption option) {
+        void testCoopGameOptionFromPlayerIgnored(@SkipInject GameOption<?> option) {
             hostLobby(coopGameDetails());
             joinLobby(PLAYER);
 
@@ -1878,12 +1878,12 @@ class GameHandlerTest {
         void testEndedPlayerStaysInLiveGameUntilGameEnded() {
             startLiveGame();
 
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertTrue(recordedEvents.ofType(GamePlayerEvent.Left.class).isEmpty());
             assertEquals(GameHandlerState.LIVE, gameHandler.getState());
 
-            send(PLAYER, new GPGMessage.GameEnded());
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
 
             assertEquals(List.of(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())),
                          recordedEvents.ofType(GamePlayerEvent.Left.class));
@@ -1893,7 +1893,7 @@ class GameHandlerTest {
         void testEndedPlayerDoesNotDisconnectPeers() {
             startLiveGame();
 
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             verifyNoDisconnectFromPeer();
         }
@@ -1939,7 +1939,7 @@ class GameHandlerTest {
         @Test
         void testEndedPlayerRemovedWhenSessionDisconnects() {
             startLiveGame();
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             disconnect(PLAYER);
 
@@ -1951,12 +1951,12 @@ class GameHandlerTest {
         @Test
         void testEndedPlayerCannotRestore() {
             startLiveGame();
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertEquals(GameHandler.RestoreResult.ENDED,
                          gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
 
-            send(PLAYER, new GPGMessage.GameEnded());
+            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
             assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
 
@@ -2484,56 +2484,20 @@ class GameHandlerTest {
     @Nested
     class ServiceRequestSettings {
 
-        private static ServiceGameRequest.LaunchParameters launchParameters(GamePlayer player, int mapPosition) {
-            return new ServiceGameRequest.LaunchParameters(sessionId(player), player.id(), mapPosition, TEAM_1,
-                                                           Faction.UEF);
-        }
-
         @Test
-        void testSlotsAreHighestMapPosition() {
+        void testGameOptionsAreAppliedInOrder() {
             initialize(serviceGameDetails());
 
-            gameHandler.initializeServiceRequestSettings(Map.of(), List.of(launchParameters(HOST, 3),
-                                                                           launchParameters(PLAYER, 1)));
-
-            verify(gameSettings).processGameSetting(new GameOption.Slots(3));
-        }
-
-        @Test
-        void testKnownGameOptionsAreParsed() {
-            initialize(serviceGameDetails());
-
-            gameHandler.initializeServiceRequestSettings(Map.of("Share", "ShareUntilDeath", "Victory", "sandbox"),
-                                                         List.of(launchParameters(HOST, 1),
-                                                                 launchParameters(PLAYER, 2)));
-
-            verify(gameSettings).processGameSetting(
-                    new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));
-            verify(gameSettings).processGameSetting(new GameOption.Victory(GameOption.Victory.Known.SANDBOX));
-        }
-
-        @Test
-        void testUnknownGameOptionIsKept() {
-            initialize(serviceGameDetails());
-
-            gameHandler.initializeServiceRequestSettings(Map.of("Timeouts", "3"), List.of(launchParameters(HOST, 1)));
-
-            verify(gameSettings).processGameSetting(new GameOption.Other("Timeouts", new OptionValue.Str("3")));
-        }
-
-        /// The slots come first, as a lowered slot count clears the start spots above it.
-        @Test
-        void testSlotsAreSetBeforeGameOptions() {
-            initialize(serviceGameDetails());
-
-            gameHandler.initializeServiceRequestSettings(Map.of("Share", "ShareUntilDeath"),
-                                                         List.of(launchParameters(HOST, 1),
-                                                                 launchParameters(PLAYER, 2)));
+            gameHandler.initializeGameOptions(
+                    List.of(new GameOption.Slots(2), new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH),
+                            new GameOption.Other("Timeouts", new OptionValue.Str("3"))));
 
             InOrder inOrder = inOrder(gameSettings);
             inOrder.verify(gameSettings).processGameSetting(new GameOption.Slots(2));
             inOrder.verify(gameSettings).processGameSetting(
                     new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));
+            inOrder.verify(gameSettings).processGameSetting(
+                    new GameOption.Other("Timeouts", new OptionValue.Str("3")));
         }
 
         @Test
@@ -2541,8 +2505,8 @@ class GameHandlerTest {
             initialize(serviceGameDetails());
             int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
 
-            gameHandler.initializeServiceRequestSettings(Map.of("Share", "ShareUntilDeath"),
-                                                         List.of(launchParameters(HOST, 1)));
+            gameHandler.initializeGameOptions(
+                    List.of(new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH)));
 
             assertTrue(recordedEvents.ofType(GameSnapshotEvent.class).size() > snapshotsBefore);
         }
@@ -2634,7 +2598,7 @@ class GameHandlerTest {
 
         @ParameterizedTest
         @FieldSource("com.faforever.server.game.instance.GameHandlerTest#COOP_OPTIONS")
-        void testCoopGameOptionIsRecorded(@SkipInject GameOption option) {
+        void testCoopGameOptionIsRecorded(@SkipInject GameOption<?> option) {
             hostLobby(coopGameDetails());
             int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
 
@@ -2776,12 +2740,17 @@ class GameHandlerTest {
 
         @Test
         void testRestoreCoopLobby() {
-            GameSnapshot.Settings coopSettings = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
-                                                                           List.of(option("Victory", "SANDBOX"),
-                                                                                   option("TeamSpawn", "FIXED"),
-                                                                                   option("RevealCivilians", "FALSE"),
-                                                                                   option("Difficulty", "HARD"),
-                                                                                   option("Expansion", "TRUE")),
+            GameSnapshot.Settings coopSettings = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME, NUM_SLOTS,
+                                                                           List.of(new GameOption.Victory(
+                                                                                           GameOption.Victory.Known.SANDBOX),
+                                                                                   new GameOption.TeamSpawn(
+                                                                                           GameOption.TeamSpawn.Known.FIXED),
+                                                                                   new GameOption.RevealCivilians(
+                                                                                           GameOption.TrueFalse.FALSE),
+                                                                                   new GameOption.Difficulty(
+                                                                                           GameOption.Difficulty.Known.HARD),
+                                                                                   new GameOption.Expansion(
+                                                                                           GameOption.TrueFalse.TRUE)),
                                                                            List.of(), List.of(), List.of());
             when(gameSettings.snapshot()).thenReturn(coopSettings);
             GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LOBBY, HOSTED_AT, null,
@@ -2857,7 +2826,7 @@ class GameHandlerTest {
         void testEndedPlayerIsRecorded() {
             startLiveGame();
 
-            send(PLAYER, gameState(GPGMessage.GameState.Value.Known.ENDED));
+            send(PLAYER, new GPGMessage.GameEnded());
 
             assertEquals(new GameSnapshot.Player(PLAYER, PLAYER_SESSION_ID, PlayerConnectionStage.ENDED),
                          recorded(PLAYER));

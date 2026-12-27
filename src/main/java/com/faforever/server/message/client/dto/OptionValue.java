@@ -1,6 +1,7 @@
 package com.faforever.server.message.client.dto;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonValue;
 import tools.jackson.databind.node.IntNode;
 import tools.jackson.databind.node.StringNode;
 import tools.jackson.databind.node.ValueNode;
@@ -11,14 +12,20 @@ sealed public interface OptionValue {
 
     String strValue();
 
-    record Str(String strValue) implements OptionValue {
+    record Str(
+            @JsonValue
+            String strValue
+    ) implements OptionValue {
         @Override
         public int intValue() {
             return Integer.parseInt(strValue());
         }
     }
 
-    record Int(int intValue) implements OptionValue {
+    record Int(
+            @JsonValue
+            int intValue
+    ) implements OptionValue {
 
         @Override
         public String strValue() {

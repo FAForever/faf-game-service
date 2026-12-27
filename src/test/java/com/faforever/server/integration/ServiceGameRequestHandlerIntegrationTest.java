@@ -101,21 +101,8 @@ class ServiceGameRequestHandlerIntegrationTest extends IntegrationTestBase {
                               RabbitMQTestClient.LOBBY_QUEUE);
         int gameId = nextReply("launch-1").path("state").path("game_id").asInt();
 
-        eventually().until(() -> testDatabase.gameSnapshot(gameId)
-                                             .map(json -> option(jsonMapper.readTree(json), "Slots"))
-                                             .orElse(""), is("2"));
-        JsonNode snapshot = jsonMapper.readTree(testDatabase.gameSnapshot(gameId).orElseThrow());
-        assertThat(option(snapshot, "Share"), is("SHAREUNTILDEATH"));
-    }
-
-    /// @return the value of the game option recorded in the snapshot, or an empty string if it isn't recorded
-    private static String option(JsonNode snapshot, String key) {
-        for (JsonNode option : snapshot.path("settings").path("options")) {
-            if (option.path("key").asString("").equals(key)) {
-                return option.path("value").asString("");
-            }
-        }
-        return "";
+        eventually().until(() -> snapshotNumSlots(gameId), is(2));
+        assertThat(snapshotOption(gameId, "Share"), is("ShareUntilDeath"));
     }
 
     @Test

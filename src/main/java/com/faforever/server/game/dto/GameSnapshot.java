@@ -4,9 +4,11 @@ import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.SimMod;
 import com.faforever.server.game.dto.setting.Visibility;
 import com.faforever.server.game.dto.stat.GameOperationResult;
+import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
+import com.fasterxml.jackson.annotation.JsonTypeName;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
@@ -78,7 +80,8 @@ public record GameSnapshot(
     public record Settings(
             String title,
             String mapFolderName,
-            List<Option> options,
+            int numSlots,
+            List<GameOption<?>> options,
             List<SlotOption> slotOptions,
             List<GamePlayer> registeredPlayers,
             List<Mod> simMods
@@ -94,16 +97,18 @@ public record GameSnapshot(
 
     public record SlotOption(
             Holder slotHolder,
-            Option option
+            com.faforever.server.message.client.dto.SlotOption<?> option
     ) {}
 
     @JsonTypeInfo(
-            use = JsonTypeInfo.Id.SIMPLE_NAME,
+            use = JsonTypeInfo.Id.NAME,
             include = JsonTypeInfo.As.PROPERTY
     )
     public sealed interface Holder {
+        @JsonTypeName("AI")
         record AI(String name) implements Holder {}
 
+        @JsonTypeName("Player")
         record Player(int playerId) implements Holder {}
     }
 
@@ -176,9 +181,4 @@ public record GameSnapshot(
             establishedPeerIds = Set.copyOf(establishedPeerIds);
         }
     }
-
-    public record Option(
-            String key,
-            String value
-    ) {}
 }

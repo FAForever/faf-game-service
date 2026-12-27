@@ -29,13 +29,10 @@ import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
-import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.LobbyMode;
-import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
-import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.player.PlayerGameFilter;
 import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -430,10 +427,7 @@ public class GameHandler {
             case GPGMessage.BottleneckCleared _ -> LOG.debug("Bottleneck cleared");
             case GPGMessage.Desync _ -> handleDesync(playerId);
             case GPGMessage.Disconnected disconnected -> LOG.debug("Player disconnected: {}", disconnected);
-            // The game sends a co-op operation's `OperationComplete` a few seconds after `GameEnded`, so the player
-            // stays in the game to have it reach the game
-            case GPGMessage.GameEnded _ when isAwaitingOperationComplete() -> onPlayerEnded(playerConnection);
-            case GPGMessage.GameEnded _ -> removePlayerConnection(playerConnection, true);
+            case GPGMessage.GameEnded _ -> onPlayerEnded(playerConnection);
             case GPGMessage.GameFull _ -> LOG.debug("Game is full");
             case GPGMessage.GameResult gameResult -> {
                 gameResults.handleGameResults(playerId, gameResult);
@@ -496,7 +490,11 @@ public class GameHandler {
             case GPGMessage.GameState.Value.Known.IDLE -> {}
             case GPGMessage.GameState.Value.Known.LOBBY -> onPlayerReachedLobby(playerConnection);
             case GPGMessage.GameState.Value.Known.LAUNCHING -> onPlayerLaunching(playerConnection);
-            case GPGMessage.GameState.Value.Known.ENDED -> onPlayerEnded(playerConnection);
+            case GPGMessage.GameState.Value.Known.ENDED -> {
+                removePlayerConnection(playerConnection, true);
+                recordSnapshot();
+                checkAllGone();
+            }
             case GPGMessage.GameState.Value.Unknown(String unknownState) ->
                     LOG.warn("Unknown game state received {}", unknownState);
         }
@@ -524,12 +522,11 @@ public class GameHandler {
         gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, gameSettings.computeLaunchStats()));
     }
 
-    /// Before launch there is no simulation to end, so the player's `GameEnded` never comes and they leave the game
-    /// straight away. After launch the player stays in the game until they send `GameEnded` (or, while a co-op game
-    /// awaits its `OperationComplete`, until the game closes), but no longer keeps it open.
+    /// Before launch there is no simulation to end, so the player's `GameEnded` never comes, and they leave the game
+    /// straight away. After launch the player stays in the game until they send `GameState Ended`.
     private void onPlayerEnded(PlayerConnection playerConnection) {
         if (isBeforeLaunch()) {
-            LOG.info("Player game closed before launch");
+            LOG.info("Player game ended before launch");
             removePlayerConnection(playerConnection, true);
             return;
         }
@@ -914,17 +911,10 @@ public class GameHandler {
         return MDCScope.of(MDCInterceptor.GAME_ID, String.valueOf(gameId));
     }
 
-    void initializeServiceRequestSettings(Map<String, String> gameOptions,
-                                          Collection<ServiceGameRequest.LaunchParameters> launchParameters) {
-        int numSlots = launchParameters.stream()
-                                       .mapToInt(ServiceGameRequest.LaunchParameters::mapPosition)
-                                       .max()
-                                       .orElse(0);
+    /// Applies the options a service set the game up with, in order.
+    void initializeGameOptions(List<? extends GameOption<?>> gameOptions) {
         withLock(() -> {
-            gameSettings.processGameSetting(new GameOption.Slots(numSlots));
-            gameSettings.processGameSetting(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION));
-            gameOptions.forEach((key, value) -> gameSettings.processGameSetting(
-                    GameOption.of(new KeyValue(key, new OptionValue.Str(value)))));
+            gameOptions.forEach(gameSettings::processGameSetting);
             recordSnapshot();
         });
     }

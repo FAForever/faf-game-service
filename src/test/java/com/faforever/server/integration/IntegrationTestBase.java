@@ -210,6 +210,25 @@ abstract class IntegrationTestBase {
         return jsonMapper.readTree(received.body());
     }
 
+    /// @return the number of slots recorded in the game's snapshot, or 0 if no snapshot is recorded
+    int snapshotNumSlots(int gameId) {
+        return testDatabase.gameSnapshot(gameId)
+                           .map(snapshot -> snapshot.path("settings").path("num_slots").asInt(0))
+                           .orElse(0);
+    }
+
+    /// @return the value of the game option recorded in the game's snapshot, or an empty string if it isn't recorded
+    String snapshotOption(int gameId, String key) {
+        return testDatabase.gameSnapshot(gameId).map(snapshot -> {
+            for (JsonNode option : snapshot.path("settings").path("options")) {
+                if (option.path(0).asString("").equalsIgnoreCase(key)) {
+                    return option.path(1).asString("");
+                }
+            }
+            return "";
+        }).orElse("");
+    }
+
     /// Hosts a game and waits for the host's launch response.
     ///
     /// @return the game id

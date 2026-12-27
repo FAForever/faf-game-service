@@ -8,10 +8,19 @@ import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.jackson.JacksonCustomizer;
+import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.Faction;
 import com.faforever.server.message.client.dto.GameType;
+import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.service.ServiceGameRequest;
-import jakarta.enterprise.inject.Instance;
+import io.quarkus.jackson.runtime.JsonMapperProducer;
+import io.quarkus.test.component.QuarkusComponentTest;
+import jakarta.enterprise.context.Dependent;
+import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Produces;
+import jakarta.inject.Inject;
+import jakarta.inject.Singleton;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -25,8 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
+@QuarkusComponentTest({JsonMapperProducer.class, JacksonCustomizer.class})
 class GameHandlerFactoryTest {
 
     private static final int GAME_ID = 101;
@@ -38,20 +47,20 @@ class GameHandlerFactoryTest {
                                                                new Leaderboard(1, "global"), MATCHMAKER,
                                                                new FeaturedMod(1, "faf"), HOST,
                                                                new RatingRange(false, null, null));
+    private static final int SLOTS = 4;
 
-    @SuppressWarnings("unchecked")
-    private final Instance<GameHandler> gameHandlerInstance = mock(Instance.class);
-    private final GameHandler gameHandler = mock(GameHandler.class);
-    private final List<GameSetup> gameSetups = new ArrayList<>();
-    private final GameHandlerFactory gameHandlerFactory = new GameHandlerFactory(gameHandlerInstance);
+    @Inject
+    GameHandlerFactory gameHandlerFactory;
+    @Inject
+    GameHandlerProducer gameHandlerProducer;
 
-    /// Records the [GameSetup] the handler would be injected with.
+    private GameHandler gameHandler;
+    private List<GameSetup> gameSetups;
+
     @BeforeEach
     void setUp() {
-        when(gameHandlerInstance.get()).thenAnswer(_ -> {
-            gameSetups.add(GameHandlerFactory.gameSetup());
-            return gameHandler;
-        });
+        gameHandler = gameHandlerProducer.gameHandler;
+        gameSetups = gameHandlerProducer.gameSetups;
     }
 
     @Test
@@ -69,26 +78,69 @@ class GameHandlerFactoryTest {
         assertEquals("GameSetup can only be injected while a game is being created", exception.getMessage());
     }
 
+    private static final GameOption<?> DEFAULT_VICTORY = new GameOption.Victory(
+            GameOption.Victory.Known.DEMORALIZATION);
+
+    private static ServiceGameRequest.LaunchParameters launchParameters(int playerId, int mapPosition) {
+        return new ServiceGameRequest.LaunchParameters(10L + playerId, playerId, mapPosition, 2, Faction.UEF);
+    }
+
+    private static ServiceGameRequest serviceGameRequest(Map<String, String> gameOptions) {
+        return new ServiceGameRequest("request", TITLE, MAP_NAME, MATCHMAKER, gameOptions, 1, 1, HOST.id(),
+                                      List.of(launchParameters(HOST.id(), 1)));
+    }
+
+    /// The slots come first, as a lowered slot count clears the start spots above it, followed by the default
+    /// victory condition and then the request's options.
     @Test
     void testCreateServiceGameInitializesSettingsFromRequest() {
-        Map<String, String> gameOptions = Map.of("Share", "ShareUntilDeath");
-        List<ServiceGameRequest.LaunchParameters> launchParameters = List.of(
-                new ServiceGameRequest.LaunchParameters(10, HOST.id(), 1, 2, Faction.UEF));
-        ServiceGameRequest request = new ServiceGameRequest("request", TITLE, MAP_NAME, MATCHMAKER, gameOptions, 1, 1,
-                                                            HOST.id(), launchParameters);
-
-        GameHandler created = gameHandlerFactory.createServiceGame(GAME_ID, request, DETAILS);
+        GameHandler created = gameHandlerFactory.createServiceGame(
+                GAME_ID, serviceGameRequest(Map.of("Share", "ShareUntilDeath")), DETAILS);
 
         assertSame(gameHandler, created);
         assertEquals(List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS)), gameSetups);
-        verify(gameHandler).initializeServiceRequestSettings(gameOptions, launchParameters);
+        verify(gameHandler).initializeGameOptions(
+                List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
+                        new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH)));
+    }
+
+    @Test
+    void testCreateServiceGameSlotsAreHighestMapPosition() {
+        ServiceGameRequest request = new ServiceGameRequest("request", TITLE, MAP_NAME, MATCHMAKER, Map.of(), 1, 1,
+                                                            HOST.id(),
+                                                            List.of(launchParameters(HOST.id(), 3),
+                                                                    launchParameters(2, 1)));
+
+        gameHandlerFactory.createServiceGame(GAME_ID, request, DETAILS);
+
+        verify(gameHandler).initializeGameOptions(List.of(new GameOption.Slots(3), DEFAULT_VICTORY));
+    }
+
+    /// The options are read like the game's own GameOption messages, so keys and known values match
+    /// case-insensitively. A victory condition in the request replaces the default one, as it is applied after it.
+    @Test
+    void testCreateServiceGameParsesKnownGameOptions() {
+        gameHandlerFactory.createServiceGame(GAME_ID, serviceGameRequest(Map.of("victory", "SANDBOX")), DETAILS);
+
+        verify(gameHandler).initializeGameOptions(
+                List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
+                        new GameOption.Victory(GameOption.Victory.Known.SANDBOX)));
+    }
+
+    @Test
+    void testCreateServiceGameKeepsUnknownGameOptions() {
+        gameHandlerFactory.createServiceGame(GAME_ID, serviceGameRequest(Map.of("Timeouts", "3")), DETAILS);
+
+        verify(gameHandler).initializeGameOptions(
+                List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
+                        new GameOption.Other("Timeouts", new OptionValue.Str("3"))));
     }
 
     @Test
     void testRestoreRestoresState() {
         GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LOBBY, null, null,
                                                  GameSnapshot.Details.of(DETAILS), List.of(),
-                                                 new GameSnapshot.Settings(TITLE, MAP_NAME, List.of(), List.of(),
+                                                 new GameSnapshot.Settings(TITLE, MAP_NAME, SLOTS, List.of(), List.of(),
                                                                            List.of(), List.of()),
                                                  new GameSnapshot.Results(0, Set.of(), List.of(), List.of(),
                                                                           List.of(), false),
@@ -102,8 +154,30 @@ class GameHandlerFactoryTest {
 
     @Test
     void testDestroy() {
-        gameHandlerFactory.destroy(gameHandler);
+        GameHandler created = gameHandlerFactory.create(GAME_ID, TITLE, MAP_NAME, DETAILS);
 
-        verify(gameHandlerInstance).destroy(gameHandler);
+        gameHandlerFactory.destroy(created);
+
+        assertEquals(List.of(gameHandler), gameHandlerProducer.destroyed);
+    }
+
+    /// Stands in for the real [GameHandler], recording the [GameSetup] each handler is created with and the handlers
+    /// destroyed.
+    @Singleton
+    static class GameHandlerProducer {
+        final GameHandler gameHandler = mock(GameHandler.class);
+        final List<GameSetup> gameSetups = new ArrayList<>();
+        final List<GameHandler> destroyed = new ArrayList<>();
+
+        @Produces
+        @Dependent
+        GameHandler gameHandler(GameSetup gameSetup) {
+            gameSetups.add(gameSetup);
+            return gameHandler;
+        }
+
+        void destroy(@Disposes GameHandler gameHandler) {
+            destroyed.add(gameHandler);
+        }
     }
 }

@@ -5,8 +5,6 @@ import io.quarkus.test.junit.QuarkusTest;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
-import java.util.Optional;
-
 import static com.faforever.server.integration.ClientMessageCase.gpg;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
@@ -24,23 +22,8 @@ class GameSnapshotIntegrationTest extends IntegrationTestBase {
     private int hostRecordedLobby(long hostSessionId) throws InterruptedException {
         int gameId = hostLobby(hostSessionId, HOST_ID);
         send(gpg("GameOption", "Slots", SLOTS), hostSessionId, HOST_ID);
-        eventually().until(() -> snapshot(gameId).map(snapshot -> option(snapshot, "Slots")).orElse(""),
-                           is(Integer.toString(SLOTS)));
+        eventually().until(() -> snapshotNumSlots(gameId), is(SLOTS));
         return gameId;
-    }
-
-    /// @return the value of the game option recorded in the snapshot, or an empty string if it isn't recorded
-    private static String option(JsonNode snapshot, String key) {
-        for (JsonNode option : snapshot.path("settings").path("options")) {
-            if (option.path("key").asString("").equals(key)) {
-                return option.path("value").asString("");
-            }
-        }
-        return "";
-    }
-
-    private Optional<JsonNode> snapshot(int gameId) {
-        return testDatabase.gameSnapshot(gameId).map(jsonMapper::readTree);
     }
 
     @Test
@@ -49,7 +32,7 @@ class GameSnapshotIntegrationTest extends IntegrationTestBase {
 
         int gameId = hostRecordedLobby(hostSessionId);
 
-        JsonNode snapshot = snapshot(gameId).orElseThrow();
+        JsonNode snapshot = testDatabase.gameSnapshot(gameId).orElseThrow();
         assertThat(snapshot.path("game_id").asInt(), is(gameId));
         assertThat(snapshot.path("state").asString(), is("LOBBY"));
         assertThat(snapshot.path("details").path("host").path("id").asInt(), is(HOST_ID));
@@ -70,8 +53,7 @@ class GameSnapshotIntegrationTest extends IntegrationTestBase {
 
         send(gpg("GameOption", "Timeouts", 3), hostSessionId, HOST_ID);
 
-        eventually().until(() -> snapshot(gameId).map(snapshot -> option(snapshot, "Timeouts")).orElse(""),
-                           is("3"));
+        eventually().until(() -> snapshotOption(gameId, "Timeouts"), is("3"));
     }
 
     @Test

@@ -1,16 +1,44 @@
 package com.faforever.server.message.client;
 
-import com.faforever.server.message.client.dto.KeyValue;
+import com.faforever.server.jackson.EnumeratedValueDeserializer;
+import com.faforever.server.jackson.GameOptionDeserializer;
+import com.faforever.server.jackson.KeyNames;
+import com.faforever.server.jackson.KeyedOptionSerializer;
+import com.faforever.server.message.client.dto.KeyedOption;
 import com.faforever.server.message.client.dto.OptionValue;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonCreator;
-import com.fasterxml.jackson.annotation.JsonFormat;
-import org.jspecify.annotations.Nullable;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonValue;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
-import java.nio.file.Path;
-import java.util.Locale;
-
-@JsonFormat(shape = JsonFormat.Shape.ARRAY)
-public sealed interface GameOption extends GPGMessage.Client.GameSetting {
+/// A `GameOption` GPGNet message, read and written as `[key, value]`. [GameOptionDeserializer] matches the key with
+/// the [KeyNames] case-insensitively, keeping every other key as [Other], and [EnumeratedValueDeserializer] matches
+/// the known values.
+@KeyNames(other = GameOption.Other.class, value = {
+        @KeyNames.Key(value = GameOption.ScenarioFile.class, name = GameOption.ScenarioFile.KEY),
+        @KeyNames.Key(value = GameOption.Title.class, name = GameOption.Title.KEY),
+        @KeyNames.Key(value = GameOption.Slots.class, name = GameOption.Slots.KEY),
+        @KeyNames.Key(value = GameOption.Victory.class, name = GameOption.Victory.KEY),
+        @KeyNames.Key(value = GameOption.Unranked.class, name = GameOption.Unranked.KEY),
+        @KeyNames.Key(value = GameOption.RestrictedCategories.class, name = GameOption.RestrictedCategories.KEY),
+        @KeyNames.Key(value = GameOption.AIReplacement.class, name = GameOption.AIReplacement.KEY),
+        @KeyNames.Key(value = GameOption.CheatsEnabled.class, name = GameOption.CheatsEnabled.KEY),
+        @KeyNames.Key(value = GameOption.FogOfWar.class, name = GameOption.FogOfWar.KEY),
+        @KeyNames.Key(value = GameOption.TeamLock.class, name = GameOption.TeamLock.KEY),
+        @KeyNames.Key(value = GameOption.GameSpeed.class, name = GameOption.GameSpeed.KEY),
+        @KeyNames.Key(value = GameOption.PrebuiltUnits.class, name = GameOption.PrebuiltUnits.KEY),
+        @KeyNames.Key(value = GameOption.RevealCivilians.class, name = GameOption.RevealCivilians.KEY),
+        @KeyNames.Key(value = GameOption.Expansion.class, name = GameOption.Expansion.KEY),
+        @KeyNames.Key(value = GameOption.Difficulty.class, name = GameOption.Difficulty.KEY),
+        @KeyNames.Key(value = GameOption.NoRushOption.class, name = GameOption.NoRushOption.KEY),
+        @KeyNames.Key(value = GameOption.Share.class, name = GameOption.Share.KEY),
+        @KeyNames.Key(value = GameOption.TeamSpawn.class, name = GameOption.TeamSpawn.KEY)
+})
+@JsonSerialize(using = KeyedOptionSerializer.class)
+@JsonDeserialize(using = GameOptionDeserializer.class)
+public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting, KeyedOption<T> {
 
     String COMMAND = "GameOption";
 
@@ -19,252 +47,299 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
         return COMMAND;
     }
 
-    @JsonCreator
-    static GameOption of(KeyValue keyValue) {
-        final OptionValue value = keyValue.value();
-        return switch (keyValue.key().toLowerCase(Locale.ROOT)) {
-            case "title" -> new Title(value.strValue());
-            case "victory" -> Victory.of(value.strValue());
-            case "unranked" -> Unranked.of(value.strValue());
-            case "teamlock" -> TeamLock.of(value.strValue());
-            case "gamespeed" -> GameSpeed.of(value.strValue());
-            case "prebuiltunits" -> PrebuiltUnits.of(value.strValue());
-            case "cheatsenabled" -> CheatsEnabled.of(value.strValue());
-            case "fogofwar" -> FogOfWar.of(value.strValue());
-            case "norushoption" -> NoRushOption.of(value);
-            case "share" -> Share.of(value.strValue());
-            case "restrictedcategories" -> RestrictedCategories.of(value.strValue());
-            case "aireplacement" -> AIReplacement.of(value.strValue());
-            case "scenariofile" -> new ScenarioFile(Path.of(value.strValue()));
-            case "slots" -> new Slots(value.intValue());
-            case "revealcivilians" -> RevealCivilians.of(value.strValue());
-            case "teamspawn" -> TeamSpawn.of(value.strValue());
-            case "difficulty" -> Difficulty.of(value.strValue());
-            case "expansion" -> Expansion.of(value.strValue());
-            default -> new Other(keyValue.key(), value);
-        };
+    /// @param value the scenario file path the game sends, `/maps/<folder>/<folder>_scenario.lua`
+    record ScenarioFile(String value) implements GameOption<String> {
+        public static final String KEY = "ScenarioFile";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
     }
 
-    record ScenarioFile(Path value) implements GameOption {}
+    record Title(String value) implements GameOption<String> {
+        public static final String KEY = "Title";
 
-    record Victory(Value value) implements GameOption {
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
 
-        public sealed interface Value {}
+    record Slots(Integer value) implements GameOption<Integer> {
+        public static final String KEY = "Slots";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Victory(Value value) implements Enumerated<Victory.Value> {
+        public static final String KEY = "Victory";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+
+        public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
             DEMORALIZATION, DOMINATION, ERADICATION, SANDBOX, DECAPITATION
         }
-
-        static Victory of(String value) {
-            return new Victory(findValueOrUnknown(value, Known.class));
-        }
     }
 
-    record Unranked(Value value) implements GameOption {
+    record Unranked(Value value) implements Enumerated<Unranked.Value> {
+        public static final String KEY = "Unranked";
 
-        public sealed interface Value {}
-
-        static Unranked of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new Unranked(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record RestrictedCategories(Value value) implements GameOption {
+    record RestrictedCategories(Value value) implements Enumerated<RestrictedCategories.Value> {
+        public static final String KEY = "RestrictedCategories";
 
-        public sealed interface Value {}
-
-        static RestrictedCategories of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new RestrictedCategories(
-                    enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record AIReplacement(Value value) implements GameOption {
+    record AIReplacement(Value value) implements Enumerated<AIReplacement.Value> {
+        public static final String KEY = "AIReplacement";
 
-        public sealed interface Value {}
-
-        static AIReplacement of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new AIReplacement(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record CheatsEnabled(Value value) implements GameOption {
+    record CheatsEnabled(Value value) implements Enumerated<CheatsEnabled.Value> {
+        public static final String KEY = "CheatsEnabled";
 
-        public sealed interface Value {}
-
-        static CheatsEnabled of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new CheatsEnabled(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record FogOfWar(Value value) implements GameOption {
+    record FogOfWar(Value value) implements Enumerated<FogOfWar.Value> {
+        public static final String KEY = "FogOfWar";
 
-        public sealed interface Value {}
+        @Override
+        public String key() {
+            return KEY;
+        }
+
+        public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
             NONE, EXPLORED
         }
-
-        static FogOfWar of(String value) {
-            return new FogOfWar(findValueOrUnknown(value, FogOfWar.Known.class));
-        }
     }
 
-    record TeamLock(Value value) implements GameOption {
+    record TeamLock(Value value) implements Enumerated<TeamLock.Value> {
+        public static final String KEY = "TeamLock";
 
-        public sealed interface Value {}
+        @Override
+        public String key() {
+            return KEY;
+        }
+
+        public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
             LOCKED, UNLOCKED
         }
-
-        static TeamLock of(String value) {
-            return new TeamLock(findValueOrUnknown(value, TeamLock.Known.class));
-        }
     }
 
-    record GameSpeed(Value value) implements GameOption {
+    record GameSpeed(Value value) implements Enumerated<GameSpeed.Value> {
+        public static final String KEY = "GameSpeed";
 
-        public sealed interface Value {}
+        @Override
+        public String key() {
+            return KEY;
+        }
+
+        public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
             NORMAL, FAST, ADJUSTABLE
         }
-
-        static GameSpeed of(String value) {
-            return new GameSpeed(findValueOrUnknown(value, GameSpeed.Known.class));
-        }
     }
 
-    record PrebuiltUnits(Value value) implements GameOption {
+    record PrebuiltUnits(Value value) implements Enumerated<PrebuiltUnits.Value> {
+        public static final String KEY = "PrebuiltUnits";
 
-        public sealed interface Value {}
-
-        static PrebuiltUnits of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new PrebuiltUnits(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record RevealCivilians(Value value) implements GameOption {
+    record RevealCivilians(Value value) implements Enumerated<RevealCivilians.Value> {
+        public static final String KEY = "RevealCivilians";
 
-        public sealed interface Value {}
-
-        static RevealCivilians of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new RevealCivilians(
-                    enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record Expansion(Value value) implements GameOption {
+    record Expansion(Value value) implements Enumerated<Expansion.Value> {
+        public static final String KEY = "Expansion";
 
-        public sealed interface Value {}
-
-        static Expansion of(String value) {
-            Boolean enabled = parseToggle(value);
-            return new Expansion(enabled == null ? new Unknown(value) : enabled ? TrueFalse.TRUE : TrueFalse.FALSE);
+        @Override
+        public String key() {
+            return KEY;
         }
+
+        public sealed interface Value extends Enumerated.Value {}
     }
 
-    record Difficulty(Value value) implements GameOption {
+    record Difficulty(Value value) implements Enumerated<Difficulty.Value> {
+        public static final String KEY = "Difficulty";
 
-        public sealed interface Value {}
+        @Override
+        public String key() {
+            return KEY;
+        }
 
+        public sealed interface Value extends Enumerated.Value {}
+
+        /// The game sends the difficulty as its name or as its level.
         public enum Known implements Value {
-            EASY, NORMAL, HARD
-        }
-
-        static Difficulty of(String value) {
-            return new Difficulty(switch (value.toLowerCase(Locale.ROOT)) {
-                case "1", "easy" -> Known.EASY;
-                case "2", "normal" -> Known.NORMAL;
-                case "3", "hard" -> Known.HARD;
-                default -> new Unknown(value);
-            });
+            @JsonAlias("1")
+            EASY,
+            @JsonAlias("2")
+            NORMAL,
+            @JsonAlias("3")
+            HARD
         }
     }
 
     /// @param value the no-rush time; 0 when off
-    record NoRushOption(Value value) implements GameOption {
+    record NoRushOption(Value value) implements Enumerated<NoRushOption.Value> {
+        public static final String KEY = "NoRushOption";
 
-        public sealed interface Value {}
+        @Override
+        public String key() {
+            return KEY;
+        }
 
-        public record On(int value) implements Value {}
+        @JsonDeserialize()
+        public sealed interface Value extends Enumerated.Value {
+
+            /// The lobby sends "Off" when disabled; the server treats it the same as 0.
+            @JsonCreator
+            static Value of(OptionValue value) {
+                return switch (value) {
+                    case OptionValue.Str(String strValue) when strValue.equalsIgnoreCase("off") -> Off.INSTANCE;
+                    case OptionValue.Str(String strValue) -> {
+                        try {
+                            yield new On(Integer.parseInt(strValue));
+                        } catch (NumberFormatException _) {
+                            yield new Unknown(strValue);
+                        }
+                    }
+                    case OptionValue.Int(int intValue) when intValue == 0 -> Off.INSTANCE;
+                    case OptionValue.Int(int intValue) -> new On(intValue);
+                };
+            }
+        }
+
+        public record On(
+                @JsonValue
+                int value
+        ) implements Value {}
 
         public static final class Off implements Value {
 
             public static final Off INSTANCE = new Off();
 
             private Off() {}
-        }
 
-        static NoRushOption of(OptionValue value) {
-            // The lobby sends "Off" when disabled; the server treats it the same as 0
-            return new NoRushOption(switch (value) {
-                case OptionValue.Str(String strValue) when strValue.equalsIgnoreCase("off") -> Off.INSTANCE;
-                case OptionValue.Str(String strValue) -> {
-                    try {
-                        yield new On(Integer.parseInt(strValue));
-                    } catch (NumberFormatException e) {
-                        yield new Unknown(strValue);
-                    }
-                }
-                case OptionValue.Int(int intValue) when intValue == 0 -> Off.INSTANCE;
-                case OptionValue.Int(int intValue) -> new On(intValue);
-            });
+            @JsonValue
+            String value() {
+                return "Off";
+            }
         }
     }
 
-    record Title(String value) implements GameOption {}
+    record Share(Value value) implements Enumerated<Share.Value> {
+        public static final String KEY = "Share";
 
-    record Slots(int value) implements GameOption {}
+        @Override
+        public String key() {
+            return KEY;
+        }
 
-    record Share(Value value) implements GameOption {
-
-        public sealed interface Value {}
+        public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
-            FULL_SHARE, SHARE_UNTIL_DEATH, PARTIAL_SHARE, TRANSFER_TO_KILLER, DEFECTORS, CIVILIAN_DESERT
-        }
-
-        static Share of(String value) {
-            return new Share(switch (value.toLowerCase(Locale.ROOT)) {
-                case "fullshare" -> Known.FULL_SHARE;
-                case "shareuntildeath" -> Known.SHARE_UNTIL_DEATH;
-                case "partialshare" -> Known.PARTIAL_SHARE;
-                case "transfertokiller" -> Known.TRANSFER_TO_KILLER;
-                case "defectors" -> Known.DEFECTORS;
-                case "civiliandesert" -> Known.CIVILIAN_DESERT;
-                default -> new Unknown(value);
-            });
+            @JsonProperty("FullShare")
+            FULL_SHARE,
+            @JsonProperty("ShareUntilDeath")
+            SHARE_UNTIL_DEATH,
+            @JsonProperty("PartialShare")
+            PARTIAL_SHARE,
+            @JsonProperty("TransferToKiller")
+            TRANSFER_TO_KILLER,
+            @JsonProperty("Defectors")
+            DEFECTORS,
+            @JsonProperty("CivilianDesert")
+            CIVILIAN_DESERT
         }
     }
 
-    record TeamSpawn(Value value) implements GameOption {
+    record TeamSpawn(Value value) implements Enumerated<TeamSpawn.Value> {
+        public static final String KEY = "TeamSpawn";
 
-        public sealed interface Value {}
+        @Override
+        public String key() {
+            return KEY;
+        }
+
+        public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
             FIXED, RANDOM, BALANCED, BALANCED_FLEX, RANDOM_REVEAL, BALANCED_REVEAL, BALANCED_REVEAL_MIRRORED,
             BALANCED_FLEX_REVEAL
         }
-
-        static TeamSpawn of(String value) {
-            return new TeamSpawn(findValueOrUnknown(value, Known.class));
-        }
     }
 
     enum TrueFalse implements CheatsEnabled.Value, AIReplacement.Value, PrebuiltUnits.Value, RestrictedCategories.Value,
             Unranked.Value, RevealCivilians.Value, Expansion.Value {
-        TRUE, FALSE
+        @JsonAlias({"on", "yes", "1"})
+        TRUE,
+        @JsonAlias({"off", "no", "0"})
+        FALSE
     }
 
-    record Unknown(String value)
+    sealed interface Enumerated<T extends Enumerated.Value> extends GameOption<T> {
+        @JsonDeserialize(using = EnumeratedValueDeserializer.class)
+        sealed interface Value {}
+    }
+
+    record Unknown(
+            @JsonValue
+            String value
+    )
             implements PrebuiltUnits.Value, GameSpeed.Value, TeamLock.Value, Victory.Value, Unranked.Value, Share.Value,
             FogOfWar.Value, CheatsEnabled.Value, RestrictedCategories.Value, AIReplacement.Value, NoRushOption.Value,
             TeamSpawn.Value, RevealCivilians.Value, Difficulty.Value, Expansion.Value {}
@@ -272,26 +347,5 @@ public sealed interface GameOption extends GPGMessage.Client.GameSetting {
     record Other(
             String key,
             OptionValue value
-    ) implements GameOption {}
-
-    /// On/off option values. The server treats false, "false", "off", "no" and 0 as disabled (case-insensitive); the
-    /// matching enabled values are accepted too.
-    ///
-    /// @return whether the option is enabled, or null if the value is neither
-    private static @Nullable Boolean parseToggle(String value) {
-        return switch (value.toLowerCase(Locale.ROOT)) {
-            case "true", "on", "yes", "1" -> true;
-            case "false", "off", "no", "0" -> false;
-            default -> null;
-        };
-    }
-
-    @SuppressWarnings("unchecked")
-    private static <T, E extends Enum<E>> T findValueOrUnknown(String value, Class<E> enumClass) {
-        try {
-            return (T) Enum.valueOf(enumClass, value.toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException _) {
-            return (T) new Unknown(value);
-        }
-    }
+    ) implements GameOption<OptionValue> {}
 }

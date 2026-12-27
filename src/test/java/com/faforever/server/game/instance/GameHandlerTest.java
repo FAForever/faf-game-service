@@ -42,6 +42,7 @@ import com.faforever.server.message.client.dto.ResultDetails;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
+import com.faforever.server.player.PlayerGameFilter;
 import com.faforever.server.player.dto.LeaderboardRating;
 import com.faforever.server.testutil.CallerThreadExecutorService;
 import com.faforever.server.testutil.ManualScheduledExecutorService;
@@ -84,6 +85,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
@@ -895,6 +897,30 @@ class GameHandlerTest {
                                                                                                     GAME_ID)));
             assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
                          recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testHostWhoLeftPrivateGameSeesItClosed() {
+            hostLobby(gameDetails(new Visibility.Private(Set.of()), null));
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.ENDED));
+
+            GameUpdateEvent closedUpdate = lastUpdate();
+            assertEquals(GameStatus.CLOSED, closedUpdate.gameInfo().state());
+            assertTrue(closedUpdate.playerGameFilter().isVisible(HOST.id(), _ -> null));
+        }
+
+        @Test
+        void testClosedPrivateGameVisibleToAll() {
+            hostLobby(gameDetails(new Visibility.Private(Set.of()), null));
+            joinLobby(PLAYER);
+
+            gameHandler.closeGame();
+
+            GameUpdateEvent closedUpdate = lastUpdate();
+            assertEquals(GameStatus.CLOSED, closedUpdate.gameInfo().state());
+            assertSame(PlayerGameFilter.VISIBLE_TO_ALL, closedUpdate.playerGameFilter());
+            assertTrue(isVisibleWithoutLookingUpRating(OTHER));
         }
 
         @Test

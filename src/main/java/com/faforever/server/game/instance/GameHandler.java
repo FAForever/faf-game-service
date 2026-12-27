@@ -117,7 +117,7 @@ public class GameHandler {
     @Getter(AccessLevel.PACKAGE)
     private volatile GameInfo gameInfo;
 
-    GameHandler(GameSetup gameSetup,
+    GameHandler(@SuppressWarnings("CdiInjectionPointsInspection") GameSetup gameSetup,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
@@ -262,9 +262,9 @@ public class GameHandler {
                 playerConnections.put(restoredPlayer.player().id(), playerConnection);
             });
             playerGameFilter = switch (state) {
-                case INITIALIZING, ENDED -> PlayerGameFilter.VISIBLE_TO_NONE;
+                case INITIALIZING -> PlayerGameFilter.VISIBLE_TO_NONE;
                 case LOBBY -> GameListings.createFilter(details, playerConnections::containsKey);
-                case LIVE -> PlayerGameFilter.VISIBLE_TO_ALL;
+                case LIVE, ENDED -> PlayerGameFilter.VISIBLE_TO_ALL;
             };
             LOG.info("Restored game {} in state {} with players {}", gameId, state, playerConnections.keySet());
 
@@ -330,6 +330,8 @@ public class GameHandler {
             launchTimeoutFuture.cancel(false);
             operationCompleteTimeoutFuture.cancel(false);
 
+            // Everyone who was listed the game, whatever its filter was, needs to see it close
+            playerGameFilter = PlayerGameFilter.VISIBLE_TO_ALL;
             publishUpdate();
 
             gpgMessageExecutor.shutdown();

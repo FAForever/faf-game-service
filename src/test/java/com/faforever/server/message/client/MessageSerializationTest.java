@@ -284,6 +284,10 @@ class MessageSerializationTest {
         assertThat(request.ratingMax(), nullValue());
         assertThat(request.access(), is(GameAccess.PUBLIC));
         assertThat(request.visibility(), is(GameVisibility.PUBLIC));
+        //noinspection deprecation
+        assertThat(request.options(), nullValue());
+        //noinspection deprecation
+        assertThat(request.version(), nullValue());
     }
 
     @Test

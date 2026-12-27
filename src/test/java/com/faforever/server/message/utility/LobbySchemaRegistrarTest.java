@@ -56,92 +56,90 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameHostWithAllFieldsIsValid() {
         assertValid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "mapname": "scmp_007",
-                  "title": "Test Game",
-                  "mod": "faf",
-                  "options": [true, false],
-                  "version": 3,
-                  "access": "password",
-                  "password": "secret",
-                  "visibility": "friends",
-                  "rating_min": 800,
-                  "rating_max": 1200,
-                  "enforce_rating_range": true
-                }
-                """);
+                                                    {
+                                                      "command": "game_host",
+                                                      "request_id": "req-1",
+                                                      "mapname": "scmp_007",
+                                                      "title": "Test Game",
+                                                      "mod": "faf",
+                                                      "options": [true, false],
+                                                      "version": 3,
+                                                      "access": "password",
+                                                      "password": "secret",
+                                                      "visibility": "friends",
+                                                      "rating_min": 800,
+                                                      "rating_max": 1200,
+                                                      "enforce_rating_range": true
+                                                    }
+                                                    """);
     }
 
     @Test
     void testGameHostWithNullableFieldsNullIsValid() {
         assertValid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-2",
-                  "mapname": null,
-                  "title": "Test Game",
-                  "mod": null,
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "password": null,
-                  "visibility": "public",
-                  "rating_min": null,
-                  "rating_max": null,
-                  "enforce_rating_range": false
-                }
-                """);
+                                                    {
+                                                      "command": "game_host",
+                                                      "request_id": "req-2",
+                                                      "mapname": null,
+                                                      "title": "Test Game",
+                                                      "mod": null,
+                                                                                          "options": null,
+                                                                                          "version": null,
+                                                      "access": "public",
+                                                      "password": null,
+                                                      "visibility": "public",
+                                                      "rating_min": null,
+                                                      "rating_max": null,
+                                                      "enforce_rating_range": false
+                                                    }
+                                                    """);
     }
 
     @Test
     void testGameHostWithNullableFieldsAbsentIsValid() {
         assertValid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-3",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                    {
+                                                      "command": "game_host",
+                                                      "request_id": "req-3",
+                                                      "title": "Test Game",
+                                                      "access": "public",
+                                                      "visibility": "public",
+                                                      "enforce_rating_range": false
+                                                    }
+                                                    """);
     }
 
     @Test
     void testGameHostWithPasswordAccessAndPublicVisibilityIsValid() {
         assertValid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-4",
-                  "title": "Test Game",
-                  "options": [false],
-                  "version": 1,
-                  "access": "password",
-                  "password": "secret",
-                  "visibility": "public",
-                  "enforce_rating_range": true
-                }
-                """);
+                                                    {
+                                                      "command": "game_host",
+                                                      "request_id": "req-4",
+                                                      "title": "Test Game",
+                                                      "options": [false],
+                                                      "version": 1,
+                                                      "access": "password",
+                                                      "password": "secret",
+                                                      "visibility": "public",
+                                                      "enforce_rating_range": true
+                                                    }
+                                                    """);
     }
 
     @Test
     void testGameHostWithPublicAccessAndFriendsVisibilityIsValid() {
         assertValid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-5",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "friends",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                    {
+                                                      "command": "game_host",
+                                                      "request_id": "req-5",
+                                                      "title": "Test Game",
+                                                      "options": [],
+                                                      "version": 0,
+                                                      "access": "public",
+                                                      "visibility": "friends",
+                                                      "enforce_rating_range": false
+                                                    }
+                                                    """);
     }
 
     // ---- Inbound: game_join ----
@@ -149,22 +147,22 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameJoinWithPasswordIsValid() {
         assertValid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-6", "uid": 42, "password": "secret"}
-                """);
+                                                    {"command": "game_join", "request_id": "req-6", "uid": 42, "password": "secret"}
+                                                    """);
     }
 
     @Test
     void testGameJoinWithNullPasswordIsValid() {
         assertValid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-7", "uid": 42, "password": null}
-                """);
+                                                    {"command": "game_join", "request_id": "req-7", "uid": 42, "password": null}
+                                                    """);
     }
 
     @Test
     void testGameJoinWithoutPasswordIsValid() {
         assertValid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-8", "uid": 42}
-                """);
+                                                    {"command": "game_join", "request_id": "req-8", "uid": 42}
+                                                    """);
     }
 
     // ---- Inbound: restore_game_session ----
@@ -172,8 +170,8 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testRestoreGameSessionIsValid() {
         assertValid(Direction.INBOUND, "restore_game_session", """
-                {"command": "restore_game_session", "request_id": "req-9", "game_id": 42}
-                """);
+                                                               {"command": "restore_game_session", "request_id": "req-9", "game_id": 42}
+                                                               """);
     }
 
     // ---- Inbound: invalid game_host ----
@@ -181,221 +179,221 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameHostWithoutCommandIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithWrongCommandIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_join",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_join",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithoutRequestIdIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithoutTitleIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithNullTitleIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": null,
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": null,
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithoutAccessIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithUnknownAccessIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "private",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "private",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithoutVisibilityIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithUnknownVisibilityIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "private",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "private",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithoutEnforceRatingRangeIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public"
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public"
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithStringRatingMinIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "rating_min": "800",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "rating_min": "800",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithNonBooleanOptionsIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": ["yes"],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": ["yes"],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithUnknownPropertyIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "request_id": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false,
-                  "max_players": 8
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "request_id": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false,
+                                                        "max_players": 8
+                                                      }
+                                                      """);
     }
 
     @Test
     void testGameHostWithCamelCasePropertyIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_host", """
-                {
-                  "command": "game_host",
-                  "requestId": "req-1",
-                  "title": "Test Game",
-                  "options": [],
-                  "version": 0,
-                  "access": "public",
-                  "visibility": "public",
-                  "enforce_rating_range": false
-                }
-                """);
+                                                      {
+                                                        "command": "game_host",
+                                                        "requestId": "req-1",
+                                                        "title": "Test Game",
+                                                        "options": [],
+                                                        "version": 0,
+                                                        "access": "public",
+                                                        "visibility": "public",
+                                                        "enforce_rating_range": false
+                                                      }
+                                                      """);
     }
 
     // ---- Inbound: invalid game_join ----
@@ -403,57 +401,57 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameJoinWithWrongCommandIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_host", "request_id": "req-1", "uid": 42}
-                """);
+                                                      {"command": "game_host", "request_id": "req-1", "uid": 42}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithoutRequestIdIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "uid": 42}
-                """);
+                                                      {"command": "game_join", "uid": 42}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithoutUidIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-1"}
-                """);
+                                                      {"command": "game_join", "request_id": "req-1"}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithNullUidIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-1", "uid": null}
-                """);
+                                                      {"command": "game_join", "request_id": "req-1", "uid": null}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithStringUidIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-1", "uid": "42"}
-                """);
+                                                      {"command": "game_join", "request_id": "req-1", "uid": "42"}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithGameIdInsteadOfUidIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-1", "game_id": 42}
-                """);
+                                                      {"command": "game_join", "request_id": "req-1", "game_id": 42}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithNonStringPasswordIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-1", "uid": 42, "password": 1234}
-                """);
+                                                      {"command": "game_join", "request_id": "req-1", "uid": 42, "password": 1234}
+                                                      """);
     }
 
     @Test
     void testGameJoinWithUnknownPropertyIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
-                {"command": "game_join", "request_id": "req-1", "uid": 42, "faction": "uef"}
-                """);
+                                                      {"command": "game_join", "request_id": "req-1", "uid": 42, "faction": "uef"}
+                                                      """);
     }
 
     // ---- Inbound: invalid restore_game_session ----
@@ -461,43 +459,43 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testRestoreGameSessionWithWrongCommandIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
-                {"command": "game_join", "request_id": "req-1", "game_id": 42}
-                """);
+                                                                 {"command": "game_join", "request_id": "req-1", "game_id": 42}
+                                                                 """);
     }
 
     @Test
     void testRestoreGameSessionWithoutRequestIdIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
-                {"command": "restore_game_session", "game_id": 42}
-                """);
+                                                                 {"command": "restore_game_session", "game_id": 42}
+                                                                 """);
     }
 
     @Test
     void testRestoreGameSessionWithoutGameIdIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
-                {"command": "restore_game_session", "request_id": "req-1"}
-                """);
+                                                                 {"command": "restore_game_session", "request_id": "req-1"}
+                                                                 """);
     }
 
     @Test
     void testRestoreGameSessionWithStringGameIdIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
-                {"command": "restore_game_session", "request_id": "req-1", "game_id": "42"}
-                """);
+                                                                 {"command": "restore_game_session", "request_id": "req-1", "game_id": "42"}
+                                                                 """);
     }
 
     @Test
     void testRestoreGameSessionWithUidInsteadOfGameIdIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
-                {"command": "restore_game_session", "request_id": "req-1", "uid": 42}
-                """);
+                                                                 {"command": "restore_game_session", "request_id": "req-1", "uid": 42}
+                                                                 """);
     }
 
     @Test
     void testRestoreGameSessionWithUnknownPropertyIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
-                {"command": "restore_game_session", "request_id": "req-1", "game_id": 42, "password": "secret"}
-                """);
+                                                                 {"command": "restore_game_session", "request_id": "req-1", "game_id": 42, "password": "secret"}
+                                                                 """);
     }
 
     // ---- Outbound: game_join_failed ----
@@ -505,8 +503,8 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameJoinFailedIsValid() {
         assertValid(Direction.OUTBOUND, "game_join_failed", """
-                {"command": "game_join_failed", "reason": "Game is full", "uid": 42}
-                """);
+                                                            {"command": "game_join_failed", "reason": "Game is full", "uid": 42}
+                                                            """);
     }
 
     // ---- Outbound: game_host_failed ----
@@ -546,63 +544,63 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameLaunchWithAllFieldsIsValid() {
         assertValid(Direction.OUTBOUND, "game_launch", """
-                {
-                  "command": "game_launch",
-                  "uid": 7,
-                  "name": "Test Game",
-                  "mod": "faf",
-                  "init_mode": 1,
-                  "game_type": "matchmaker",
-                  "rating_type": "ladder_1v1",
-                  "mapname": "scmp_007",
-                  "map_position": 2,
-                  "expected_players": 2,
-                  "game_options": {"Share": "ShareUntilDeath"},
-                  "team": 1,
-                  "faction": "cybran",
-                  "args": []
-                }
-                """);
+                                                       {
+                                                         "command": "game_launch",
+                                                         "uid": 7,
+                                                         "name": "Test Game",
+                                                         "mod": "faf",
+                                                         "init_mode": 1,
+                                                         "game_type": "matchmaker",
+                                                         "rating_type": "ladder_1v1",
+                                                         "mapname": "scmp_007",
+                                                         "map_position": 2,
+                                                         "expected_players": 2,
+                                                         "game_options": {"Share": "ShareUntilDeath"},
+                                                         "team": 1,
+                                                         "faction": "cybran",
+                                                         "args": []
+                                                       }
+                                                       """);
     }
 
     @Test
     void testGameLaunchWithNullableFieldsNullIsValid() {
         assertValid(Direction.OUTBOUND, "game_launch", """
-                {
-                  "command": "game_launch",
-                  "uid": 7,
-                  "name": "Test Game",
-                  "mod": "faf",
-                  "init_mode": 0,
-                  "game_type": "custom",
-                  "rating_type": "global",
-                  "mapname": "scmp_007",
-                  "map_position": null,
-                  "expected_players": null,
-                  "game_options": {},
-                  "team": null,
-                  "faction": null,
-                  "args": []
-                }
-                """);
+                                                       {
+                                                         "command": "game_launch",
+                                                         "uid": 7,
+                                                         "name": "Test Game",
+                                                         "mod": "faf",
+                                                         "init_mode": 0,
+                                                         "game_type": "custom",
+                                                         "rating_type": "global",
+                                                         "mapname": "scmp_007",
+                                                         "map_position": null,
+                                                         "expected_players": null,
+                                                         "game_options": {},
+                                                         "team": null,
+                                                         "faction": null,
+                                                         "args": []
+                                                       }
+                                                       """);
     }
 
     @Test
     void testGameLaunchWithNullableFieldsAbsentIsValid() {
         assertValid(Direction.OUTBOUND, "game_launch", """
-                {
-                  "command": "game_launch",
-                  "uid": 7,
-                  "name": "Test Game",
-                  "mod": "faf",
-                  "init_mode": 0,
-                  "game_type": "coop",
-                  "rating_type": "global",
-                  "mapname": "scmp_007",
-                  "game_options": {},
-                  "args": []
-                }
-                """);
+                                                       {
+                                                         "command": "game_launch",
+                                                         "uid": 7,
+                                                         "name": "Test Game",
+                                                         "mod": "faf",
+                                                         "init_mode": 0,
+                                                         "game_type": "coop",
+                                                         "rating_type": "global",
+                                                         "mapname": "scmp_007",
+                                                         "game_options": {},
+                                                         "args": []
+                                                       }
+                                                       """);
     }
 
     @Test
@@ -670,78 +668,78 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameInfoWithEmptyListIsValid() {
         assertValid(Direction.OUTBOUND, "game_info", """
-                {"command": "game_info", "games": []}
-                """);
+                                                     {"command": "game_info", "games": []}
+                                                     """);
     }
 
     @Test
     void testGameInfoWithAllFieldsIsValid() {
         assertValid(Direction.OUTBOUND, "game_info", """
-                {
-                  "command": "game_info",
-                  "games": [
-                    {
-                      "command": "game_info",
-                      "uid": 5,
-                      "title": "Test Game",
-                      "host": "host",
-                      "game_type": "custom",
-                      "max_players": 8,
-                      "num_players": 3,
-                      "visibility": "friends",
-                      "password_protected": true,
-                      "state": "open",
-                      "featured_mod": "faf",
-                      "rating_type": "global",
-                      "sim_mods": {"uid-1": "Some Mod"},
-                      "mapname": "scmp_007",
-                      "map_file_path": "maps/scmp_007.zip",
-                      "hosted_at": "2026-01-02T03:04:05Z",
-                      "launched_at": 1767323045,
-                      "rating_min": 800,
-                      "rating_max": 1200,
-                      "teams_ids": [{"team_id": 1, "player_ids": [2]}],
-                      "teams": {"1": ["test"]},
-                      "enforce_rating_range": true
-                    }
-                  ]
-                }
-                """);
+                                                     {
+                                                       "command": "game_info",
+                                                       "games": [
+                                                         {
+                                                           "command": "game_info",
+                                                           "uid": 5,
+                                                           "title": "Test Game",
+                                                           "host": "host",
+                                                           "game_type": "custom",
+                                                           "max_players": 8,
+                                                           "num_players": 3,
+                                                           "visibility": "friends",
+                                                           "password_protected": true,
+                                                           "state": "open",
+                                                           "featured_mod": "faf",
+                                                           "rating_type": "global",
+                                                           "sim_mods": {"uid-1": "Some Mod"},
+                                                           "mapname": "scmp_007",
+                                                           "map_file_path": "maps/scmp_007.zip",
+                                                           "hosted_at": "2026-01-02T03:04:05Z",
+                                                           "launched_at": 1767323045,
+                                                           "rating_min": 800,
+                                                           "rating_max": 1200,
+                                                           "teams_ids": [{"team_id": 1, "player_ids": [2]}],
+                                                           "teams": {"1": ["test"]},
+                                                           "enforce_rating_range": true
+                                                         }
+                                                       ]
+                                                     }
+                                                     """);
     }
 
     @Test
     void testGameInfoWithNullableFieldsNullIsValid() {
         assertValid(Direction.OUTBOUND, "game_info", """
-                {
-                  "command": "game_info",
-                  "games": [
-                    {
-                      "command": "game_info",
-                      "uid": 5,
-                      "title": "Test Game",
-                      "host": "host",
-                      "game_type": "coop",
-                      "max_players": 8,
-                      "num_players": 0,
-                      "visibility": "public",
-                      "password_protected": false,
-                      "state": "unknown",
-                      "featured_mod": "faf",
-                      "rating_type": "global",
-                      "sim_mods": {},
-                      "mapname": "scmp_007",
-                      "map_file_path": "maps/scmp_007.zip",
-                      "hosted_at": null,
-                      "launched_at": null,
-                      "rating_min": null,
-                      "rating_max": null,
-                      "teams_ids": [],
-                      "teams": {},
-                      "enforce_rating_range": false
-                    }
-                  ]
-                }
-                """);
+                                                     {
+                                                       "command": "game_info",
+                                                       "games": [
+                                                         {
+                                                           "command": "game_info",
+                                                           "uid": 5,
+                                                           "title": "Test Game",
+                                                           "host": "host",
+                                                           "game_type": "coop",
+                                                           "max_players": 8,
+                                                           "num_players": 0,
+                                                           "visibility": "public",
+                                                           "password_protected": false,
+                                                           "state": "unknown",
+                                                           "featured_mod": "faf",
+                                                           "rating_type": "global",
+                                                           "sim_mods": {},
+                                                           "mapname": "scmp_007",
+                                                           "map_file_path": "maps/scmp_007.zip",
+                                                           "hosted_at": null,
+                                                           "launched_at": null,
+                                                           "rating_min": null,
+                                                           "rating_max": null,
+                                                           "teams_ids": [],
+                                                           "teams": {},
+                                                           "enforce_rating_range": false
+                                                         }
+                                                       ]
+                                                     }
+                                                     """);
     }
 
     @Test
@@ -791,50 +789,50 @@ public class LobbySchemaRegistrarTest {
 
     private static String gameLaunch(String initMode, String gameType, String faction) {
         return """
-                {
-                  "command": "game_launch",
-                  "uid": 7,
-                  "name": "Test Game",
-                  "mod": "faf",
-                  "init_mode": %s,
-                  "game_type": "%s",
-                  "rating_type": "global",
-                  "mapname": "scmp_007",
-                  "game_options": {},
-                  "faction": "%s",
-                  "args": []
-                }
-                """.formatted(initMode, gameType, faction);
+               {
+                 "command": "game_launch",
+                 "uid": 7,
+                 "name": "Test Game",
+                 "mod": "faf",
+                 "init_mode": %s,
+                 "game_type": "%s",
+                 "rating_type": "global",
+                 "mapname": "scmp_007",
+                 "game_options": {},
+                 "faction": "%s",
+                 "args": []
+               }
+               """.formatted(initMode, gameType, faction);
     }
 
     private static String gameInfo(String gameType, String visibility, String state) {
         return """
-                {
-                  "command": "game_info",
-                  "games": [
-                    {
-                      "command": "game_info",
-                      "uid": 5,
-                      "title": "Test Game",
-                      "host": "host",
-                      "game_type": "%s",
-                      "max_players": 8,
-                      "num_players": 1,
-                      "visibility": "%s",
-                      "password_protected": false,
-                      "state": "%s",
-                      "featured_mod": "faf",
-                      "rating_type": "global",
-                      "sim_mods": {},
-                      "mapname": "scmp_007",
-                      "map_file_path": "maps/scmp_007.zip",
-                      "teams_ids": [{"team_id": 1, "player_ids": [2]}],
-                      "teams": {"1": ["host"]},
-                      "enforce_rating_range": false
-                    }
-                  ]
-                }
-                """.formatted(gameType, visibility, state);
+               {
+                 "command": "game_info",
+                 "games": [
+                   {
+                     "command": "game_info",
+                     "uid": 5,
+                     "title": "Test Game",
+                     "host": "host",
+                     "game_type": "%s",
+                     "max_players": 8,
+                     "num_players": 1,
+                     "visibility": "%s",
+                     "password_protected": false,
+                     "state": "%s",
+                     "featured_mod": "faf",
+                     "rating_type": "global",
+                     "sim_mods": {},
+                     "mapname": "scmp_007",
+                     "map_file_path": "maps/scmp_007.zip",
+                     "teams_ids": [{"team_id": 1, "player_ids": [2]}],
+                     "teams": {"1": ["host"]},
+                     "enforce_rating_range": false
+                   }
+                 ]
+               }
+               """.formatted(gameType, visibility, state);
     }
 
     private void assertValid(Direction direction, String command, String json) {

@@ -368,7 +368,8 @@ class GameSettings {
             return GameValidity.NORUSH_ENABLED;
         }
 
-        if (optionValue(GameOption.RestrictedCategories.class) != GameOption.TrueFalse.FALSE) {
+        if (optionValue(GameOption.RestrictedCategories.class, GameOption.TrueFalse.FALSE) !=
+            GameOption.TrueFalse.FALSE) {
             return GameValidity.BAD_UNIT_RESTRICTIONS;
         }
 
@@ -476,6 +477,13 @@ class GameSettings {
             Class<? extends GameOption.Enumerated<T>> optionClass) {
         GameOption<?> currentOption = knownOptions.get(optionClass);
         return currentOption == null ? null : (T) currentOption.value();
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T extends GameOption.Enumerated.Value> T optionValue(
+            Class<? extends GameOption.Enumerated<T>> optionClass, T defaultValue) {
+        GameOption<?> currentOption = knownOptions.get(optionClass);
+        return currentOption == null ? defaultValue : (T) currentOption.value();
     }
 
     @Getter

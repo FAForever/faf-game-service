@@ -243,6 +243,18 @@ class GameSettingsTest {
         assertThat(computeValidity(), is(GameValidity.VALID));
     }
 
+    /// The game only sends `RestrictedCategories` once the host restricts a unit category.
+    @Test
+    void gameWithoutRestrictedCategoriesIsValid() {
+        GameSettings settings = gameSettingsInstance.get();
+
+        applyTo(settings, validGameSettings().stream()
+                                             .filter(setting -> !(setting instanceof GameOption.RestrictedCategories))
+                                             .toList());
+
+        assertThat(validityOf(settings), is(GameValidity.VALID));
+    }
+
     record OptionCase(
             GameOption<?> option,
             GameValidity expected

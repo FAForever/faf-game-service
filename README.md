@@ -401,7 +401,6 @@ The connection settings are only set for `prod` and `tiltservices`, because Dev 
 | `CLIENT_EXCHANGE_NAME`              | `client-message`     | Exchange for messages from and to clients                                                          |
 | `MAX_MESSAGE_QUEUE_SIZE`            | `1000`               | Maximum queued GPGNet messages per game (`0` for unbounded)                                        |
 | `GAME_SNAPSHOT_MAX_AGE`             | `1d`                 | Age after which a recorded game is closed instead of resumed on startup                            |
-| `INBOUND_MESSAGE_TTL_MS`            | `600000`             | Message TTL of the durable queues that keep the messages changing games while the service restarts |
 | `GAME_SNAPSHOT_WRITE_ATTEMPTS`      | `5`                  | Attempts to write a game snapshot before giving up                                                 |
 | `GAME_SNAPSHOT_WRITE_RETRY_BACKOFF` | `100ms`              | Delay before retrying a failed snapshot write, doubled after each further failure                  |
 

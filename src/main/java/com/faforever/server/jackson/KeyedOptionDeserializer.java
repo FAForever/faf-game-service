@@ -7,31 +7,72 @@ import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ValueDeserializer;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.BiFunction;
-import java.util.function.Function;
+import java.util.stream.Stream;
 
-/// Reads an option sent as `[key, value]`. The key picks the option's type case-insensitively, keeping the key as
-/// sent for the options without a dedicated type.
+/// Reads an option sent as `[key, value]`, choosing its type with the `optionType`'s [KeyNames].
+///
+/// A listed record is read from the keys listed for it, case-insensitively, with its single component read from the
+/// value. Every other key is read as the [KeyNames#other()] record, with the key as sent and the [OptionValue].
 public abstract class KeyedOptionDeserializer<T> extends ValueDeserializer<T> {
 
     private final Class<?> optionType;
-    private final Map<String, Function<OptionValue, ? extends T>> knownOptions;
-    private final BiFunction<String, OptionValue, ? extends T> otherOption;
+    private final Map<String, Constructor<?>> knownOptions;
+    private final Constructor<?> otherOption;
 
-    protected KeyedOptionDeserializer(Class<?> optionType, Map<String, Function<OptionValue, ? extends T>> knownOptions,
-                                      BiFunction<String, OptionValue, ? extends T> otherOption) {
+    protected KeyedOptionDeserializer(Class<?> optionType) {
         this.optionType = optionType;
-        TreeMap<String, Function<OptionValue, ? extends T>> caseInsensitiveOptions =
-                new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        caseInsensitiveOptions.putAll(knownOptions);
-        this.knownOptions = Collections.unmodifiableMap(caseInsensitiveOptions);
-        this.otherOption = otherOption;
+        KeyNames keyNames = optionType.getAnnotation(KeyNames.class);
+        if (keyNames == null) {
+            throw new IllegalArgumentException(optionType + " has no KeyNames");
+        }
+        Map<String, Constructor<?>> knownOptions = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (KeyNames.Key key : keyNames.value()) {
+            Constructor<?> constructor = canonicalConstructor(optionType, key.value());
+            if (constructor.getParameterCount() != 1) {
+                throw new IllegalArgumentException(key.value() + " must have a single component");
+            }
+            Stream.concat(Stream.of(key.name()).filter(name -> !name.isEmpty()), Arrays.stream(key.names()))
+                  .forEach(name -> {
+                      if (knownOptions.put(name, constructor) != null) {
+                          throw new IllegalArgumentException("Duplicate key " + name + " in " + optionType);
+                      }
+                  });
+        }
+        this.knownOptions = Collections.unmodifiableMap(knownOptions);
+        this.otherOption = canonicalConstructor(optionType, keyNames.other());
+        checkParameters(otherOption);
+    }
+
+    private static Constructor<?> canonicalConstructor(Class<?> optionType, Class<?> record) {
+        if (!record.isRecord() || !optionType.isAssignableFrom(record)) {
+            throw new IllegalArgumentException(record + " is not a record implementing " + optionType);
+        }
+        Class<?>[] componentTypes = Arrays.stream(record.getRecordComponents())
+                                          .map(RecordComponent::getType)
+                                          .toArray(Class<?>[]::new);
+        try {
+            return record.getDeclaredConstructor(componentTypes);
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("Records always have a canonical constructor", e);
+        }
+    }
+
+    private static void checkParameters(Constructor<?> constructor) {
+        if (!Arrays.equals(constructor.getParameterTypes(), new Class<?>[]{String.class, OptionValue.class})) {
+            throw new IllegalArgumentException(
+                    constructor.getDeclaringClass() + " must have the components " + Arrays.toString(
+                            new Class<?>[]{String.class, OptionValue.class}));
+        }
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public T deserialize(JsonParser p, DeserializationContext ctxt) throws JacksonException {
         JsonNode node = ctxt.readTree(p);
         if (!node.isArray() || node.size() != 2 || !node.get(0).isString()) {
@@ -39,16 +80,16 @@ public abstract class KeyedOptionDeserializer<T> extends ValueDeserializer<T> {
                                             node);
         }
         String key = node.get(0).stringValue();
-        OptionValue value = ctxt.readTreeAsValue(node.get(1), OptionValue.class);
-        Function<OptionValue, ? extends T> knownOption = knownOptions.get(key);
-        if (knownOption == null) {
-            return otherOption.apply(key, value);
-        }
+        JsonNode valueNode = node.get(1);
+        Constructor<?> knownOption = knownOptions.get(key);
+        Constructor<?> constructor = knownOption == null ? otherOption : knownOption;
+        Object[] args = knownOption == null ?
+                        new Object[]{key, ctxt.readTreeAsValue(valueNode, OptionValue.class)} :
+                        new Object[]{ctxt.readTreeAsValue(valueNode, knownOption.getParameterTypes()[0])};
         try {
-            return knownOption.apply(value);
-        } catch (NumberFormatException e) {
-            return ctxt.reportInputMismatch(this, "Invalid value %s for %s %s", value, optionType.getSimpleName(),
-                                            key);
+            return (T) constructor.newInstance(args);
+        } catch (ReflectiveOperationException e) {
+            throw ctxt.instantiationException(constructor.getDeclaringClass(), e);
         }
     }
 }

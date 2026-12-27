@@ -1,15 +1,41 @@
 package com.faforever.server.message.client;
 
+import com.faforever.server.jackson.EnumeratedValueDeserializer;
 import com.faforever.server.jackson.GameOptionDeserializer;
+import com.faforever.server.jackson.KeyNames;
 import com.faforever.server.jackson.KeyedOptionSerializer;
 import com.faforever.server.message.client.dto.KeyedOption;
 import com.faforever.server.message.client.dto.OptionValue;
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonValue;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
 
-/// A `GameOption` GPGNet message, read and written as `[key, value]`. [GameOptionDeserializer] matches the key and
-/// the known values case-insensitively; every key without a dedicated type is kept as [Other].
+/// A `GameOption` GPGNet message, read and written as `[key, value]`. [GameOptionDeserializer] matches the key with
+/// the [KeyNames] case-insensitively, keeping every other key as [Other], and [EnumeratedValueDeserializer] matches
+/// the known values.
+@KeyNames(other = GameOption.Other.class, value = {
+        @KeyNames.Key(value = GameOption.ScenarioFile.class, name = GameOption.ScenarioFile.KEY),
+        @KeyNames.Key(value = GameOption.Title.class, name = GameOption.Title.KEY),
+        @KeyNames.Key(value = GameOption.Slots.class, name = GameOption.Slots.KEY),
+        @KeyNames.Key(value = GameOption.Victory.class, name = GameOption.Victory.KEY),
+        @KeyNames.Key(value = GameOption.Unranked.class, name = GameOption.Unranked.KEY),
+        @KeyNames.Key(value = GameOption.RestrictedCategories.class, name = GameOption.RestrictedCategories.KEY),
+        @KeyNames.Key(value = GameOption.AIReplacement.class, name = GameOption.AIReplacement.KEY),
+        @KeyNames.Key(value = GameOption.CheatsEnabled.class, name = GameOption.CheatsEnabled.KEY),
+        @KeyNames.Key(value = GameOption.FogOfWar.class, name = GameOption.FogOfWar.KEY),
+        @KeyNames.Key(value = GameOption.TeamLock.class, name = GameOption.TeamLock.KEY),
+        @KeyNames.Key(value = GameOption.GameSpeed.class, name = GameOption.GameSpeed.KEY),
+        @KeyNames.Key(value = GameOption.PrebuiltUnits.class, name = GameOption.PrebuiltUnits.KEY),
+        @KeyNames.Key(value = GameOption.RevealCivilians.class, name = GameOption.RevealCivilians.KEY),
+        @KeyNames.Key(value = GameOption.Expansion.class, name = GameOption.Expansion.KEY),
+        @KeyNames.Key(value = GameOption.Difficulty.class, name = GameOption.Difficulty.KEY),
+        @KeyNames.Key(value = GameOption.NoRushOption.class, name = GameOption.NoRushOption.KEY),
+        @KeyNames.Key(value = GameOption.Share.class, name = GameOption.Share.KEY),
+        @KeyNames.Key(value = GameOption.TeamSpawn.class, name = GameOption.TeamSpawn.KEY)
+})
 @JsonSerialize(using = KeyedOptionSerializer.class)
 @JsonDeserialize(using = GameOptionDeserializer.class)
 public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting, KeyedOption<T> {
@@ -198,17 +224,12 @@ public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting, Key
 
         /// The game sends the difficulty as its name or as its level.
         public enum Known implements Value {
-            EASY(1), NORMAL(2), HARD(3);
-
-            private final int level;
-
-            Known(int level) {
-                this.level = level;
-            }
-
-            public int level() {
-                return level;
-            }
+            @JsonAlias("1")
+            EASY,
+            @JsonAlias("2")
+            NORMAL,
+            @JsonAlias("3")
+            HARD
         }
     }
 
@@ -221,14 +242,32 @@ public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting, Key
             return KEY;
         }
 
-        public sealed interface Value extends Enumerated.Value {}
+        @JsonDeserialize()
+        public sealed interface Value extends Enumerated.Value {
+
+            /// The lobby sends "Off" when disabled; the server treats it the same as 0.
+            @JsonCreator
+            static Value of(OptionValue value) {
+                return switch (value) {
+                    case OptionValue.Str(String strValue) when strValue.equalsIgnoreCase("off") -> Off.INSTANCE;
+                    case OptionValue.Str(String strValue) -> {
+                        try {
+                            yield new On(Integer.parseInt(strValue));
+                        } catch (NumberFormatException _) {
+                            yield new Unknown(strValue);
+                        }
+                    }
+                    case OptionValue.Int(int intValue) when intValue == 0 -> Off.INSTANCE;
+                    case OptionValue.Int(int intValue) -> new On(intValue);
+                };
+            }
+        }
 
         public record On(
                 @JsonValue
                 int value
         ) implements Value {}
 
-        /// The lobby sends "Off" when disabled; the server treats it the same as 0.
         public static final class Off implements Value {
 
             public static final Off INSTANCE = new Off();
@@ -253,20 +292,18 @@ public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting, Key
         public sealed interface Value extends Enumerated.Value {}
 
         public enum Known implements Value {
-            FULL_SHARE("FullShare"), SHARE_UNTIL_DEATH("ShareUntilDeath"), PARTIAL_SHARE("PartialShare"),
-            TRANSFER_TO_KILLER("TransferToKiller"), DEFECTORS("Defectors"), CIVILIAN_DESERT("CivilianDesert");
-
-            private final String value;
-
-            Known(String value) {
-                this.value = value;
-            }
-
-            /// The value as the game sends it.
-            @JsonValue
-            public String value() {
-                return value;
-            }
+            @JsonProperty("FullShare")
+            FULL_SHARE,
+            @JsonProperty("ShareUntilDeath")
+            SHARE_UNTIL_DEATH,
+            @JsonProperty("PartialShare")
+            PARTIAL_SHARE,
+            @JsonProperty("TransferToKiller")
+            TRANSFER_TO_KILLER,
+            @JsonProperty("Defectors")
+            DEFECTORS,
+            @JsonProperty("CivilianDesert")
+            CIVILIAN_DESERT
         }
     }
 
@@ -288,10 +325,14 @@ public sealed interface GameOption<T> extends GPGMessage.Client.GameSetting, Key
 
     enum TrueFalse implements CheatsEnabled.Value, AIReplacement.Value, PrebuiltUnits.Value, RestrictedCategories.Value,
             Unranked.Value, RevealCivilians.Value, Expansion.Value {
-        TRUE, FALSE
+        @JsonAlias({"on", "yes", "1"})
+        TRUE,
+        @JsonAlias({"off", "no", "0"})
+        FALSE
     }
 
     sealed interface Enumerated<T extends Enumerated.Value> extends GameOption<T> {
+        @JsonDeserialize(using = EnumeratedValueDeserializer.class)
         sealed interface Value {}
     }
 

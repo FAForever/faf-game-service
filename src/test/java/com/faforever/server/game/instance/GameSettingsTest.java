@@ -595,7 +595,8 @@ class GameSettingsTest {
                                                                                                          "ready"))
                                                                  .toList();
         assertThat(readyOptions, is(List.of(
-                new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Other("ready", new OptionValue.Str("true"))))));
+                new GameSnapshot.SlotOption(new GameSnapshot.Holder.Player(PLAYER_1),
+                                            new SlotOption.Other("ready", new OptionValue.Str("true"))))));
     }
 
     static final List<Class<?>> VICTORY_CONDITION_OPTIONS = List.of(GameOption.Victory.class, GameOption.Share.class);

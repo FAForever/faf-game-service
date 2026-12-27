@@ -29,7 +29,6 @@ import org.skyscreamer.jsonassert.JSONCompareMode;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -472,7 +471,7 @@ class MessageSerializationTest {
     private static final List<GPGClientCase> GPG_TEXT_MESSAGES = List.of(
             // a map path
             new GPGClientCase("GameOption", List.of("ScenarioFile", "/maps/scmp_009/scmp_009_scenario.lua"),
-                              new GameOption.ScenarioFile(Path.of("/maps", "scmp_009", "scmp_009_scenario.lua"))),
+                              new GameOption.ScenarioFile("/maps/scmp_009/scmp_009_scenario.lua")),
             // an AI name
             new GPGClientCase("AIOption", List.of("AI: Adaptive", "Team", 3),
                               new GPGMessage.AIOption("AI: Adaptive", new SlotOption.Team(3))),
@@ -732,6 +731,37 @@ class MessageSerializationTest {
         assertThat(deserializeGameOption(gameOption.key(), gameOption.value()), is(gameOption.expected()));
     }
 
+    /// Options are written as the `[key, value]` they are read from, which is how the game snapshots store them.
+    @ParameterizedTest
+    @MethodSource("gameOptions")
+    void serializedGameOptionIsReadBack(@SkipInject GameOptionCase gameOption) {
+        GPGMessage.Client option = gameOption.expected();
+        assertThat(jsonMapper.readValue(jsonMapper.writeValueAsString(option), GameOption.class), is(option));
+    }
+
+    @ParameterizedTest
+    @FieldSource("UNKNOWN_GAME_OPTIONS")
+    void serializedUnknownGameOptionIsReadBack(@SkipInject GameOptionCase gameOption) {
+        GPGMessage.Client option = gameOption.expected();
+        assertThat(jsonMapper.readValue(jsonMapper.writeValueAsString(option), GameOption.class), is(option));
+    }
+
+    @Test
+    void serializeGameOption() throws JSONException {
+        JSONAssert.assertEquals("""
+                                [["Share", "ShareUntilDeath"], ["TeamSpawn", "BALANCED_REVEAL_MIRRORED"],
+                                 ["NoRushOption", "Off"], ["NoRushOption", 5], ["Victory", "kingofthehill"],
+                                 ["Sots", 8], ["SomeModOption", "enabled"]]
+                                """, jsonMapper.writeValueAsString(List.of(
+                new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH),
+                new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.BALANCED_REVEAL_MIRRORED),
+                new GameOption.NoRushOption(GameOption.NoRushOption.Off.INSTANCE),
+                new GameOption.NoRushOption(new GameOption.NoRushOption.On(5)),
+                new GameOption.Victory(new GameOption.Unknown("kingofthehill")),
+                new GameOption.Other("Sots", new OptionValue.Int(8)),
+                new GameOption.Other("SomeModOption", new OptionValue.Str("enabled")))), JSONCompareMode.STRICT);
+    }
+
     private record GameOptionInput(
             String key,
             Object value
@@ -765,7 +795,7 @@ class MessageSerializationTest {
     private record SlotOptionCase(
             String key,
             Object value,
-            SlotOption expected
+            SlotOption<?> expected
     ) {}
 
     /// Valid slot options; their keys are matched case-insensitively.
@@ -829,6 +859,13 @@ class MessageSerializationTest {
     void deserializeAIOptionUnknownKey(@SkipInject SlotOptionCase slotOption) {
         assertThat(deserializeAIOption(slotOption.key(), slotOption.value()),
                    is(new GPGMessage.AIOption("AI: Adaptive", slotOption.expected())));
+    }
+
+    @ParameterizedTest
+    @FieldSource({"SLOT_OPTIONS", "UNKNOWN_SLOT_OPTIONS"})
+    void serializedSlotOptionIsReadBack(@SkipInject SlotOptionCase slotOption) {
+        SlotOption<?> option = slotOption.expected();
+        assertThat(jsonMapper.readValue(jsonMapper.writeValueAsString(option), SlotOption.class), is(option));
     }
 
     // ---- GPG client messages checked field by field ----

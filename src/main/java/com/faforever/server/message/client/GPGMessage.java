@@ -4,6 +4,7 @@ import com.faforever.server.jackson.CommaSeparatedIntDeserializer;
 import com.faforever.server.jackson.EmbeddedJsonDeserializer;
 import com.faforever.server.jackson.GPGMessageDeserializer;
 import com.faforever.server.jackson.ResultDetailsDeserializer;
+import com.faforever.server.jackson.SlotSettingDeserializer;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
 import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.OptionValue;
@@ -89,7 +90,7 @@ public sealed interface GPGMessage {
 
     }
 
-    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+    @JsonDeserialize(using = SlotSettingDeserializer.AIOption.class)
     record AIOption(
             String aiName,
             SlotOption<?> option
@@ -100,17 +101,9 @@ public sealed interface GPGMessage {
         public String command() {
             return COMMAND;
         }
-
-
-        @JsonCreator
-        public static AIOption of(Args args) {
-            return new AIOption(args.aiName(), SlotOption.of(args.key(), args.value()));
-        }
-
-        @JsonFormat(shape = JsonFormat.Shape.ARRAY)
-        public record Args(String aiName, String key, OptionValue value) {}
     }
 
+    @JsonDeserialize(using = SlotSettingDeserializer.PlayerOption.class)
     record PlayerOption(
             int playerId,
             SlotOption<?> option
@@ -121,15 +114,6 @@ public sealed interface GPGMessage {
         public String command() {
             return COMMAND;
         }
-
-
-        @JsonCreator
-        public static PlayerOption of(Args args) {
-            return new PlayerOption(args.playerId(), SlotOption.of(args.key(), args.value()));
-        }
-
-        @JsonFormat(shape = JsonFormat.Shape.ARRAY)
-        public record Args(int playerId, String key, OptionValue value) {}
     }
 
     @JsonFormat(shape = JsonFormat.Shape.ARRAY)

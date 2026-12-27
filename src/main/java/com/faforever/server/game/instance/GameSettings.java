@@ -12,8 +12,6 @@ import com.faforever.server.game.dto.stat.GamePlayerStats;
 import com.faforever.server.message.client.GPGMessage;
 import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.GameType;
-import com.faforever.server.message.client.dto.KeyValue;
-import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.client.dto.SlotOption;
 import jakarta.enterprise.context.Dependent;
 import lombok.Getter;
@@ -27,10 +25,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -54,8 +52,9 @@ class GameSettings {
     private String mapFolderName;
     private int numSlots;
     private Set<SimMod> simMods = Set.of();
-    private final Map<Class<? extends GameOption<?>>, GameOption<?>> knownOptions = new ConcurrentHashMap<>();
-    private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
+    private final Map<Class<? extends GameOption.Enumerated<?>>, GameOption.Enumerated<?>> knownOptions = new ConcurrentHashMap<>();
+    private final Map<String, GameOption.Other> otherOptions = new ConcurrentSkipListMap<>(
+            String.CASE_INSENSITIVE_ORDER);
     private @Nullable GameLaunchStats launchStats;
 
     GameSettings(GameSettingsRepository gameSettingsHandlerRepository, GameSetup gameSetup) {
@@ -88,9 +87,10 @@ class GameSettings {
         }
     }
 
+    @SuppressWarnings("unchecked")
     private void handleGameOption(GameOption<?> gameOption) {
         switch (gameOption) {
-            case GameOption.ScenarioFile(Path value) -> mapFolderName = value.getName(1).toString();
+            case GameOption.ScenarioFile(String value) -> mapFolderName = Path.of(value).getName(1).toString();
             case GameOption.Title(String value) -> {
                 if (isValidTitle(value)) {
                     gameTitle = normalizeTitle(value);
@@ -99,7 +99,13 @@ class GameSettings {
                 }
             }
             case GameOption.Slots(Integer value) -> updateNumSlots(value);
-            case GameOption<?> option -> storeOption(option);
+            case GameOption.Other otherOption -> {
+                LOG.debug("Received other game option {}", otherOption);
+                otherOptions.put(otherOption.key(), otherOption);
+            }
+            case GameOption.Enumerated<?> enumeratedOption ->
+                    knownOptions.put((Class<? extends GameOption.Enumerated<?>>) enumeratedOption.getClass(),
+                                     enumeratedOption);
         }
     }
 
@@ -108,18 +114,6 @@ class GameSettings {
         numSlots = value;
         for (int i = numSlots + 1; i <= previousNumSlots; i++) {
             clearSlot(i);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    private void storeOption(GameOption<?> gameOption) {
-        switch (gameOption) {
-            case GameOption.Other(String key, OptionValue value) -> {
-                LOG.debug("Received other game option {}: {}", key, value);
-                otherOptions.put(key.toLowerCase(Locale.ROOT), value);
-            }
-            case GameOption<?> _ ->
-                    knownOptions.put((Class<? extends GameOption<?>>) gameOption.getClass(), gameOption);
         }
     }
 
@@ -202,26 +196,20 @@ class GameSettings {
     }
 
     GameSnapshot.Settings snapshot() {
-        // GameOption.of never parses a known key as Other, so the other options can't replace a known one
-        List<GameSnapshot.Option> gameOptions = new ArrayList<>();
-        otherOptions.forEach((key, value) -> gameOptions.add(new GameSnapshot.Option(key, value.strValue())));
-        knownOptions.values()
-                    .forEach(gameOption -> gameOptions.add(
-                            new GameSnapshot.Option(gameOption.key(), snapshotValue(gameOption.value()))));
+        // A known key is never read as Other, so the other options can't replace a known one on restore
+        List<GameOption<?>> gameOptions = new ArrayList<>();
+        gameOptions.addAll(knownOptions.values());
+        gameOptions.addAll(otherOptions.values());
         List<GameSnapshot.SlotOption> slotOptions = slotHolderProperties.entrySet().stream().flatMap(entry -> {
-            List<GameSnapshot.Option> options = new ArrayList<>();
             SlotProperties slotProperties = entry.getValue();
-            slotProperties.getOtherOptions()
-                          .forEach((key, value) -> options.add(new GameSnapshot.Option(key, value.strValue())));
-            slotProperties.getKnownOptions()
-                          .values()
-                          .forEach(slotOption -> options.add(
-                                  new GameSnapshot.Option(slotOption.key(), snapshotValue(slotOption.value()))));
+            List<SlotOption<?>> options = new ArrayList<>();
+            options.addAll(slotProperties.getKnownOptions().values());
+            options.addAll(slotProperties.getOtherOptions().values());
             GameSnapshot.Holder holder = switch (entry.getKey()) {
                 case SlotHolder.AI(String name) -> new GameSnapshot.Holder.AI(name);
                 case SlotHolder.Player(int playerId) -> new GameSnapshot.Holder.Player(playerId);
             };
-            return options.stream().map(keyValue -> new GameSnapshot.SlotOption(holder, keyValue));
+            return options.stream().map(option -> new GameSnapshot.SlotOption(holder, option));
         }).toList();
         List<GameSnapshot.Mod> mods = simMods.stream().map(GameSnapshot.Mod::of).toList();
         return new GameSnapshot.Settings(gameTitle, mapFolderName, numSlots, gameOptions, slotOptions,
@@ -237,34 +225,16 @@ class GameSettings {
         gameTitle = settings.title();
         mapFolderName = settings.mapFolderName();
         updateNumSlots(settings.numSlots());
-        settings.options()
-                .stream()
-                .map(option -> new KeyValue(option.key(), new OptionValue.Str(option.value())))
-                .map(GameOption::of)
-                .forEach(this::handleGameOption);
+        settings.options().forEach(this::handleGameOption);
         settings.registeredPlayers().forEach(this::registerPlayer);
         settings.slotOptions()
                 .forEach(slotOption -> handleSlotOption(
-                        SlotOption.of(slotOption.option().key(), new OptionValue.Str(slotOption.option().value())),
+                        slotOption.option(),
                         switch (slotOption.slotHolder()) {
                             case GameSnapshot.Holder.AI(String name) -> new SlotHolder.AI(name);
                             case GameSnapshot.Holder.Player(int playerId) -> new SlotHolder.Player(playerId);
                         }));
         simMods = settings.simMods().stream().map(GameSnapshot.Mod::toSimMod).collect(Collectors.toSet());
-    }
-
-    private static String snapshotValue(Object value) {
-        return switch (value) {
-            case GameOption.Unknown(String unknown) -> unknown;
-            case GameOption.NoRushOption.On(int minutes) -> Integer.toString(minutes);
-            case GameOption.NoRushOption.Off _ -> "off";
-            // Share option values are the names without underscores
-            case GameOption.Share.Known share -> share.name().replace("_", "");
-            case Enum<?> known -> known.name();
-            case Integer integer -> Integer.toString(integer);
-            default -> throw new IllegalArgumentException(
-                    "Unknown game option value of type %s and value %s".formatted(value.getClass(), value));
-        };
     }
 
     GameLaunchStats computeLaunchStats() {
@@ -276,8 +246,7 @@ class GameSettings {
         FAFMap map = gameSettingsHandlerRepository.findMap(mapFolderName);
         GameValidity validity = computePrelaunchValidity(gamePlayerStats, map);
         GameVictory victory = switch (optionValue(GameOption.Victory.class)) {
-            case GameOption.Victory.Known.DEMORALIZATION ->
-                    GameVictory.DEMORALIZATION;
+            case GameOption.Victory.Known.DEMORALIZATION -> GameVictory.DEMORALIZATION;
             case GameOption.Victory.Known.DOMINATION -> GameVictory.DOMINATION;
             case GameOption.Victory.Known.DECAPITATION -> GameVictory.DECAPITATION;
             case GameOption.Victory.Known.SANDBOX -> GameVictory.SANDBOX;
@@ -310,10 +279,8 @@ class GameSettings {
                                    .map(entry -> {
                                        SlotProperties slotProperties = entry.getValue();
                                        return new GamePlayerStats(entry.getKey(), slotProperties.faction(),
-                                                                  slotProperties.color(),
-                                                                  slotProperties.team(),
-                                                                  slotProperties.army(),
-                                                                  slotProperties.startSpot());
+                                                                  slotProperties.color(), slotProperties.team(),
+                                                                  slotProperties.army(), slotProperties.startSpot());
                                    })
                                    .collect(Collectors.toSet());
     }
@@ -512,18 +479,17 @@ class GameSettings {
 
     @Getter
     private static class SlotProperties {
-        private final Map<Class<? extends SlotOption<?>>, SlotOption<?>> knownOptions = new ConcurrentHashMap<>();
-        private final Map<String, OptionValue> otherOptions = new ConcurrentHashMap<>();
+        private final Map<Class<? extends SlotOption.Indexed>, SlotOption.Indexed> knownOptions = new ConcurrentHashMap<>();
+        private final Map<String, SlotOption.Other> otherOptions =
+                new ConcurrentSkipListMap<>(String.CASE_INSENSITIVE_ORDER);
 
-        @SuppressWarnings("unchecked")
         private void handleSlotOption(SlotOption<?> slotOption) {
             switch (slotOption) {
                 case SlotOption.Other other -> {
                     LOG.debug("Received other slot option {}", other);
-                    otherOptions.put(other.key().toLowerCase(Locale.ROOT), other.value());
+                    otherOptions.put(other.key(), other);
                 }
-                case SlotOption<?> _ ->
-                        knownOptions.put((Class<? extends SlotOption<?>>) slotOption.getClass(), slotOption);
+                case SlotOption.Indexed indexed -> knownOptions.put(indexed.getClass(), indexed);
             }
         }
 

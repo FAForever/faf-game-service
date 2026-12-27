@@ -1,24 +1,20 @@
 package com.faforever.server.message.client.dto;
 
-import java.util.Locale;
+import com.faforever.server.jackson.KeyedOptionSerializer;
+import com.faforever.server.jackson.SlotOptionDeserializer;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
-public sealed interface SlotOption<T> {
+/// A slot's option from `PlayerOption` or `AIOption`, read and written as `[key, value]`. [SlotOptionDeserializer]
+/// matches the key case-insensitively; every key without a dedicated type is kept as [Other].
+@JsonSerialize(using = KeyedOptionSerializer.class)
+@JsonDeserialize(using = SlotOptionDeserializer.class)
+public sealed interface SlotOption<T> extends KeyedOption<T> {
 
-    String key();
+    sealed interface Indexed extends SlotOption<Integer> {}
 
-    T value();
-
-    record StartSpot(Integer value) implements SlotOption<Integer> {
-        public static final String KEY = "startspot";
-
-        @Override
-        public String key() {
-            return KEY;
-        }
-    }
-
-    record Team(Integer value) implements SlotOption<Integer> {
-        public static final String KEY = "team";
+    record StartSpot(Integer value) implements Indexed {
+        public static final String KEY = "StartSpot";
 
         @Override
         public String key() {
@@ -26,8 +22,8 @@ public sealed interface SlotOption<T> {
         }
     }
 
-    record Color(Integer value) implements SlotOption<Integer> {
-        public static final String KEY = "color";
+    record Team(Integer value) implements Indexed {
+        public static final String KEY = "Team";
 
         @Override
         public String key() {
@@ -35,8 +31,10 @@ public sealed interface SlotOption<T> {
         }
     }
 
-    record Faction(Integer value) implements SlotOption<Integer> {
-        public static final String KEY = "faction";
+    record Color(Integer value) implements Indexed {
+        public static final String KEY = "Color";
+        /// The key older lobbies send the color as.
+        public static final String ALIAS = "PlayerColor";
 
         @Override
         public String key() {
@@ -44,8 +42,17 @@ public sealed interface SlotOption<T> {
         }
     }
 
-    record Army(Integer value) implements SlotOption<Integer> {
-        public static final String KEY = "army";
+    record Faction(Integer value) implements Indexed {
+        public static final String KEY = "Faction";
+
+        @Override
+        public String key() {
+            return KEY;
+        }
+    }
+
+    record Army(Integer value) implements Indexed {
+        public static final String KEY = "Army";
 
         @Override
         public String key() {
@@ -57,15 +64,4 @@ public sealed interface SlotOption<T> {
             String key,
             OptionValue value
     ) implements SlotOption<OptionValue> {}
-
-    static SlotOption<?> of(String key, OptionValue value) {
-        return switch (key.toLowerCase(Locale.ROOT)) {
-            case Team.KEY -> new Team(value.intValue());
-            case StartSpot.KEY -> new StartSpot(value.intValue());
-            case Color.KEY, "playercolor" -> new Color(value.intValue());
-            case Faction.KEY -> new Faction(value.intValue());
-            case Army.KEY -> new Army(value.intValue());
-            default -> new Other(key, value);
-        };
-    }
 }

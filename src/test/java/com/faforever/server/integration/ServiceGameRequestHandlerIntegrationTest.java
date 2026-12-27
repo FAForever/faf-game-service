@@ -102,7 +102,7 @@ class ServiceGameRequestHandlerIntegrationTest extends IntegrationTestBase {
         int gameId = nextReply("launch-1").path("state").path("game_id").asInt();
 
         eventually().until(() -> snapshotNumSlots(gameId), is(2));
-        assertThat(snapshotOption(gameId, "Share"), is("SHAREUNTILDEATH"));
+        assertThat(snapshotOption(gameId, "Share"), is("ShareUntilDeath"));
     }
 
     @Test

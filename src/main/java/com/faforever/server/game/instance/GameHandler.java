@@ -29,13 +29,10 @@ import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameType;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
-import com.faforever.server.message.client.dto.KeyValue;
 import com.faforever.server.message.client.dto.LobbyMode;
-import com.faforever.server.message.client.dto.OptionValue;
 import com.faforever.server.message.service.InboundGPGMessage;
 import com.faforever.server.message.service.OutboundGPGMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
-import com.faforever.server.message.service.ServiceGameRequest;
 import com.faforever.server.player.PlayerGameFilter;
 import com.faforever.server.player.dto.LeaderboardRating;
 import io.micrometer.core.instrument.LongTaskTimer;
@@ -914,17 +911,10 @@ public class GameHandler {
         return MDCScope.of(MDCInterceptor.GAME_ID, String.valueOf(gameId));
     }
 
-    void initializeServiceRequestSettings(Map<String, String> gameOptions,
-                                          Collection<ServiceGameRequest.LaunchParameters> launchParameters) {
-        int numSlots = launchParameters.stream()
-                                       .mapToInt(ServiceGameRequest.LaunchParameters::mapPosition)
-                                       .max()
-                                       .orElse(0);
+    /// Applies the options a service set the game up with, in order.
+    void initializeGameOptions(List<? extends GameOption<?>> gameOptions) {
         withLock(() -> {
-            gameSettings.processGameSetting(new GameOption.Slots(numSlots));
-            gameSettings.processGameSetting(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION));
-            gameOptions.forEach((key, value) -> gameSettings.processGameSetting(
-                    GameOption.of(new KeyValue(key, new OptionValue.Str(value)))));
+            gameOptions.forEach(gameSettings::processGameSetting);
             recordSnapshot();
         });
     }

@@ -9,8 +9,11 @@ import com.faforever.server.game.dto.PlayerConnectionStage;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.stat.GameOperationResult;
 import com.faforever.server.jackson.JacksonCustomizer;
+import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.Faction;
 import com.faforever.server.message.client.dto.JsonStatsPayload;
+import com.faforever.server.message.client.dto.OptionValue;
+import com.faforever.server.message.client.dto.SlotOption;
 import io.quarkus.jackson.runtime.JsonMapperProducer;
 import io.quarkus.test.component.QuarkusComponentTest;
 import jakarta.inject.Inject;
@@ -25,7 +28,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import static com.faforever.server.testutil.DtoCreator.option;
 import static com.faforever.server.testutil.DtoCreator.slotOption;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.equalTo;
@@ -47,14 +49,20 @@ class GameSnapshotSerializationTest {
                                                                                           PlayerConnectionStage.JOINED)),
                                                           new GameSnapshot.Settings("Title", "scmp_007.v0001",
                                                                                     4,
-                                                                                    List.of(option("Victory",
-                                                                                                   "DEMORALIZATION"),
-                                                                                            option("Timeouts", "3")),
-                                                                                    List.of(slotOption(1, "StartSpot",
-                                                                                                       "1"),
+                                                                                    List.of(new GameOption.Victory(
+                                                                                                    GameOption.Victory.Known.DEMORALIZATION),
+                                                                                            new GameOption.Other(
+                                                                                                    "Timeouts",
+                                                                                                    new OptionValue.Int(
+                                                                                                            3))),
+                                                                                    List.of(slotOption(1,
+                                                                                                       new SlotOption.StartSpot(
+                                                                                                               1)),
                                                                                             slotOption("AL",
-                                                                                                       "StartSpot",
-                                                                                                       "2")),
+                                                                                                       new SlotOption.Other(
+                                                                                                               "Ready",
+                                                                                                               new OptionValue.Str(
+                                                                                                                       "yes")))),
                                                                                     List.of(new GamePlayer(1, "test")),
                                                                                     List.of(new GameSnapshot.Mod(
                                                                                                     "uid-1", "Mod", true),
@@ -118,17 +126,17 @@ class GameSnapshotSerializationTest {
                                    "map_folder_name": "scmp_007.v0001",
                                    "num_slots": 4,
                                    "options": [
-                                     {"key": "victory", "value": "DEMORALIZATION"},
-                                     {"key": "timeouts", "value": "3"}
+                                     ["Victory", "DEMORALIZATION"],
+                                     ["Timeouts", 3]
                                     ],
                                    "slot_options": [
                                      {
                                        "slot_holder": {"@type": "Player", "player_id": 1},
-                                       "option": {"key": "startspot", "value": "1"}
+                                       "option": ["StartSpot", 1]
                                      },
                                      {
                                        "slot_holder": {"@type": "AI", "name": "AL"},
-                                       "option": {"key": "startspot", "value": "2"}
+                                       "option": ["Ready", "yes"]
                                      }
                                    ],
                                    "registered_players":  [

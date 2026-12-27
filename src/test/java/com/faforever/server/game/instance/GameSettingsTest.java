@@ -30,14 +30,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.FieldSource;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.faforever.server.testutil.DtoCreator.option;
 import static com.faforever.server.testutil.DtoCreator.slotOption;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasItem;
@@ -149,7 +147,7 @@ class GameSettingsTest {
         List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(List.of(
                 new GameOption.Slots(NUM_SLOTS),
                 new GameOption.Title("Test Game"),
-                new GameOption.ScenarioFile(Path.of("/maps", MAP_FOLDER_NAME, MAP_FOLDER_NAME + "_scenario.lua")),
+                new GameOption.ScenarioFile("/maps/" + MAP_FOLDER_NAME + "/" + MAP_FOLDER_NAME + "_scenario.lua"),
                 new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION),
                 new GameOption.Share(GameOption.Share.Known.FULL_SHARE),
                 new GameOption.Unranked(GameOption.TrueFalse.FALSE),
@@ -246,7 +244,7 @@ class GameSettingsTest {
     }
 
     record OptionCase(
-            GameOption option,
+            GameOption<?> option,
             GameValidity expected
     ) {}
 
@@ -311,6 +309,7 @@ class GameSettingsTest {
         assertThat(Set.copyOf(actual.registeredPlayers()), is(Set.copyOf(expected.registeredPlayers())));
         assertThat(Set.copyOf(actual.simMods()), is(Set.copyOf(expected.simMods())));
         assertThat(Set.copyOf(actual.slotOptions()), is(Set.copyOf(expected.slotOptions())));
+        //noinspection NullableProblems
         assertThat(Set.copyOf(actual.options()), is(Set.copyOf(expected.options())));
         assertThat(actual.title(), is(expected.title()));
         assertThat(actual.mapFolderName(), is(expected.mapFolderName()));
@@ -342,15 +341,20 @@ class GameSettingsTest {
         List<GameSnapshot.SlotOption> slotOptions = gameSettings.snapshot().slotOptions();
 
         assertThat(Set.copyOf(slotOptions), is(Set.of(
-                slotOption(PLAYER_1, "StartSpot", "1"), slotOption(PLAYER_1, "Team", "2"),
-                slotOption(PLAYER_1, "Army", "1"), slotOption(PLAYER_1, "Color", "1"),
-                slotOption(PLAYER_1, "Faction", "1"),
-                slotOption(PLAYER_2, "StartSpot", "2"), slotOption(PLAYER_2, "Team", "3"),
-                slotOption(PLAYER_2, "Army", "2"), slotOption(PLAYER_2, "Color", "2"),
-                slotOption(PLAYER_2, "Faction", "1"),
-                slotOption("AI: Rufus", "StartSpot", "3"), slotOption("AI: Rufus", "Team", "3"),
-                slotOption("AI: Rufus", "Army", "4"), slotOption("AI: Rufus", "Color", "5"),
-                slotOption("AI: Rufus", "Faction", "2"))));
+                slotOption(PLAYER_1, new SlotOption.StartSpot(1)), slotOption(PLAYER_1, new SlotOption.Team(2)),
+                slotOption(PLAYER_1, new SlotOption.Army(1)), slotOption(PLAYER_1, new SlotOption.Color(1)),
+                slotOption(PLAYER_1, new SlotOption.Faction(1)),
+                slotOption(PLAYER_2, new SlotOption.StartSpot(2)), slotOption(PLAYER_2, new SlotOption.Team(3)),
+                slotOption(PLAYER_2, new SlotOption.Army(2)), slotOption(PLAYER_2, new SlotOption.Color(2)),
+                slotOption(PLAYER_2, new SlotOption.Faction(1)),
+                slotOption("AI: Rufus", new SlotOption.StartSpot(3)),
+                slotOption("AI: Rufus", new SlotOption.Team(3)),
+                slotOption("AI: Rufus", new SlotOption.Army(4)), slotOption("AI: Rufus", new SlotOption.Color(5)),
+                slotOption("AI: Rufus", new SlotOption.Faction(2)))));
+    }
+
+    private static GameSnapshot.SlotOption readyOption(String value) {
+        return slotOption(PLAYER_1, new SlotOption.Other("Ready", new OptionValue.Str(value)));
     }
 
     @Test
@@ -360,8 +364,8 @@ class GameSettingsTest {
 
         List<GameSnapshot.SlotOption> slotOptions = gameSettings.snapshot().slotOptions();
 
-        assertThat(slotOptions, hasItem(slotOption(PLAYER_1, "Ready", "true")));
-        assertThat(slotOptions.contains(slotOption(PLAYER_1, "Ready", "false")), is(false));
+        assertThat(slotOptions, hasItem(readyOption("true")));
+        assertThat(slotOptions.contains(readyOption("false")), is(false));
     }
 
     @Test
@@ -391,7 +395,7 @@ class GameSettingsTest {
 
         GameSettings restored = restoredFromSnapshot();
 
-        assertThat(restored.snapshot().slotOptions(), hasItem(slotOption(PLAYER_1, "Ready", "true")));
+        assertThat(restored.snapshot().slotOptions(), hasItem(readyOption("true")));
     }
 
     @Test
@@ -482,9 +486,9 @@ class GameSettingsTest {
               new GameOption.Other("Score", new OptionValue.Str("yes")),
               new GameOption.Other("Score", new OptionValue.Str("no")));
 
-        List<GameSnapshot.Option> options = gameSettings.snapshot().options();
-        assertThat(options, hasItem(option("Score", "no")));
-        assertThat(options, hasItem(option("Timeouts", "3")));
+        List<GameOption<?>> options = gameSettings.snapshot().options();
+        assertThat(options, hasItem(new GameOption.Other("Score", new OptionValue.Str("no"))));
+        assertThat(options, hasItem(new GameOption.Other("Timeouts", new OptionValue.Int(3))));
     }
 
     @Test
@@ -531,7 +535,7 @@ class GameSettingsTest {
         Set<String> keys = gameSettings.snapshot()
                                        .options()
                                        .stream()
-                                       .map(GameSnapshot.Option::key)
+                                       .map(GameOption::key)
                                        .collect(Collectors.toSet());
 
         assertThat(keys, not(hasItem(GameOption.Title.KEY)));
@@ -569,12 +573,12 @@ class GameSettingsTest {
         apply(new GameOption.Other("Score", new OptionValue.Str("yes")),
               new GameOption.Other("score", new OptionValue.Str("no")));
 
-        List<GameSnapshot.Option> scoreOptions = gameSettings.snapshot()
-                                                             .options()
-                                                             .stream()
-                                                             .filter(option -> option.key().equalsIgnoreCase("score"))
-                                                             .toList();
-        assertThat(scoreOptions, is(List.of(option("Score", "no"))));
+        List<GameOption<?>> scoreOptions = gameSettings.snapshot()
+                                                       .options()
+                                                       .stream()
+                                                       .filter(option -> option.key().equalsIgnoreCase("score"))
+                                                       .toList();
+        assertThat(scoreOptions, is(List.of(new GameOption.Other("score", new OptionValue.Str("no")))));
     }
 
     @Test
@@ -590,7 +594,8 @@ class GameSettingsTest {
                                                                                                  .equalsIgnoreCase(
                                                                                                          "ready"))
                                                                  .toList();
-        assertThat(readyOptions, is(List.of(slotOption(PLAYER_1, "Ready", "true"))));
+        assertThat(readyOptions, is(List.of(
+                new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Other("ready", new OptionValue.Str("true"))))));
     }
 
     static final List<Class<?>> VICTORY_CONDITION_OPTIONS = List.of(GameOption.Victory.class, GameOption.Share.class);
@@ -617,7 +622,7 @@ class GameSettingsTest {
         assertThat(restored.computeLaunchStats().validity(), is(optionCase.expected()));
     }
 
-    private static List<GameOption> validCoopOptions() {
+    private static List<GameOption<?>> validCoopOptions() {
         return List.of(new GameOption.Victory(GameOption.Victory.Known.SANDBOX),
                        new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.FIXED),
                        new GameOption.RevealCivilians(GameOption.TrueFalse.FALSE),
@@ -720,27 +725,14 @@ class GameSettingsTest {
 
     @Test
     void coopOptionsAreRecordedInSnapshot() {
-        List<GameSnapshot.Option> options = coopGameSettings().snapshot().options();
-
-        assertThat(options, hasItem(option("TeamSpawn", "FIXED")));
-        assertThat(options, hasItem(option("RevealCivilians", "FALSE")));
-        assertThat(options, hasItem(option("Difficulty", "HARD")));
-        assertThat(options, hasItem(option("Expansion", "TRUE")));
-    }
-
-    /// Team spawn values keep their underscores in the snapshot, unlike share values.
-    @Test
-    void teamSpawnWithUnderscoresIsRecordedInSnapshot() {
-        apply(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.BALANCED_REVEAL_MIRRORED));
-
-        assertThat(gameSettings.snapshot().options(), hasItem(option("TeamSpawn", "BALANCED_REVEAL_MIRRORED")));
+        assertThat(coopGameSettings().snapshot().options().containsAll(validCoopOptions()), is(true));
     }
 
     /// The slots, map and players a service sets up, without any of the options a lobby host would send.
     private static List<GPGMessage.Client.GameSetting> serviceLaunchSettings() {
         List<GPGMessage.Client.GameSetting> settings = new ArrayList<>(List.of(
                 new GameOption.Slots(2),
-                new GameOption.ScenarioFile(Path.of("/maps", MAP_FOLDER_NAME, MAP_FOLDER_NAME + "_scenario.lua"))));
+                new GameOption.ScenarioFile("/maps/" + MAP_FOLDER_NAME + "/" + MAP_FOLDER_NAME + "_scenario.lua")));
         settings.addAll(playerOptions(PLAYER_1, 1, TEAM_1));
         settings.addAll(playerOptions(PLAYER_2, 2, TEAM_2));
         return settings;
@@ -800,7 +792,8 @@ class GameSettingsTest {
         GameSettings serviceSettings = serviceGameSettings(
                 new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH));
 
-        assertThat(serviceSettings.snapshot().options(), hasItem(option("Share", "SHAREUNTILDEATH")));
+        assertThat(serviceSettings.snapshot().options(),
+                   hasItem(new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH)));
     }
 
     @Test

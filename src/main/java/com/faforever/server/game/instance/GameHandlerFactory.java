@@ -3,11 +3,16 @@ package com.faforever.server.game.instance;
 import com.faforever.server.game.dto.GameDetails;
 import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GameSnapshot;
+import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.service.ServiceGameRequest;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @ApplicationScoped
 public class GameHandlerFactory {
@@ -16,9 +21,11 @@ public class GameHandlerFactory {
     private static final ScopedValue<GameSetup> GAME_SETUP = ScopedValue.newInstance();
 
     private final Instance<GameHandler> gameHandlerInstance;
+    private final JsonMapper jsonMapper;
 
-    GameHandlerFactory(Instance<GameHandler> gameHandlerInstance) {
+    GameHandlerFactory(Instance<GameHandler> gameHandlerInstance, JsonMapper jsonMapper) {
         this.gameHandlerInstance = gameHandlerInstance;
+        this.jsonMapper = jsonMapper;
     }
 
     /// Produces the setup of the game being created, which the [GameHandler] and the beans created with it are
@@ -37,7 +44,20 @@ public class GameHandlerFactory {
 
     public GameHandler createServiceGame(int gameId, ServiceGameRequest request, GameDetails details) {
         GameHandler gameHandler = create(gameId, request.gameTitle(), request.mapName(), details);
-        gameHandler.initializeServiceRequestSettings(request.gameOptions(), request.playerLaunchParameters());
+        int numSlots = request.playerLaunchParameters()
+                              .stream()
+                              .mapToInt(ServiceGameRequest.LaunchParameters::mapPosition)
+                              .max()
+                              .orElse(0);
+        // The slots come first, as a lowered slot count clears the start spots above it, and the request's options
+        // come last, so they can replace the default victory condition
+        List<GameOption<?>> gameOptions = new ArrayList<>();
+        gameOptions.add(new GameOption.Slots(numSlots));
+        gameOptions.add(new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION));
+        request.gameOptions()
+               .forEach(
+                       (key, value) -> gameOptions.add(jsonMapper.convertValue(List.of(key, value), GameOption.class)));
+        gameHandler.initializeGameOptions(gameOptions);
         return gameHandler;
     }
 

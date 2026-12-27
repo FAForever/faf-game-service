@@ -221,8 +221,8 @@ abstract class IntegrationTestBase {
     String snapshotOption(int gameId, String key) {
         return testDatabase.gameSnapshot(gameId).map(snapshot -> {
             for (JsonNode option : snapshot.path("settings").path("options")) {
-                if (option.path("key").asString("").equalsIgnoreCase(key)) {
-                    return option.path("value").asString("");
+                if (option.path(0).asString("").equalsIgnoreCase(key)) {
+                    return option.path(1).asString("");
                 }
             }
             return "";

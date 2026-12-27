@@ -81,6 +81,12 @@ public abstract class KeyedOptionDeserializer<T> extends ValueDeserializer<T> {
         }
         String key = node.get(0).stringValue();
         JsonNode valueNode = node.get(1);
+        // Checked here because Jackson would coerce other values to a known option's component type, such as a
+        // boolean to a String or a float to an Integer
+        if (!valueNode.isString() && !valueNode.isInt()) {
+            return ctxt.reportInputMismatch(this, "Expected a string or an int value for %s %s, got %s",
+                                            optionType.getSimpleName(), key, valueNode);
+        }
         Constructor<?> knownOption = knownOptions.get(key);
         Constructor<?> constructor = knownOption == null ? otherOption : knownOption;
         Object[] args = knownOption == null ?

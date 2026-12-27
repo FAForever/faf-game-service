@@ -24,6 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.FieldSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import tools.jackson.core.type.TypeReference;
@@ -770,13 +771,41 @@ class MessageSerializationTest {
     /// Option values are only ever strings or ints on the wire.
     private static final List<GameOptionInput> INVALID_GAME_OPTIONS = List.of(
             new GameOptionInput("UnitCap", 1.5),
-            new GameOptionInput("UnitCap", true));
+            new GameOptionInput("UnitCap", true),
+            new GameOptionInput("UnitCap", 3_000_000_000L),
+            new GameOptionInput("UnitCap", List.of(1000)),
+            new GameOptionInput("UnitCap", Map.of("value", 1000)),
+            // known keys, whose component types Jackson would otherwise coerce these values to
+            new GameOptionInput("Title", true),
+            new GameOptionInput("Title", 1.5),
+            new GameOptionInput("Slots", 1.5),
+            new GameOptionInput("Slots", List.of(8)),
+            new GameOptionInput("Victory", true),
+            new GameOptionInput("Victory", Map.of("value", "demoralization")),
+            new GameOptionInput("CheatsEnabled", false),
+            new GameOptionInput("NoRushOption", 1.5));
 
     @ParameterizedTest
     @FieldSource("INVALID_GAME_OPTIONS")
     void deserializeInvalidGameOptionAsInvalid(@SkipInject GameOptionInput gameOption) {
         assertThat(deserializeGameOption(gameOption.key(), gameOption.value()),
                    is(new GPGMessage.Invalid("GameOption", List.of(gameOption.key(), gameOption.value()))));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UnitCap", "Victory", "Title"})
+    void deserializeNullGameOptionValueAsInvalid(@SkipInject String key) {
+        assertThat(deserializeGPGClient("""
+                                        {"command": "GameOption", "target": "game", "args": ["%s", null]}
+                                        """.formatted(key)), instanceOf(GPGMessage.Invalid.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Ready", "Team"})
+    void deserializeNullSlotOptionValueAsInvalid(@SkipInject String key) {
+        assertThat(deserializeGPGClient("""
+                                        {"command": "PlayerOption", "target": "game", "args": ["123456", "%s", null]}
+                                        """.formatted(key)), instanceOf(GPGMessage.Invalid.class));
     }
 
     // ---- Slot options (PlayerOption / AIOption), per faf-re docs/GPGNET_MESSAGES.md "PlayerOption" ----
@@ -1186,6 +1215,9 @@ class MessageSerializationTest {
             // slot values are only ever strings or ints on the wire
             new GPGInvalidCase("PlayerOption", List.of("123456", "Team", 1.5)),
             new GPGInvalidCase("AIOption", List.of("AI: Adaptive", "Ready", true)),
+            new GPGInvalidCase("PlayerOption", List.of("123456", "Team", true)),
+            new GPGInvalidCase("PlayerOption", List.of("123456", "Ready", List.of(1))),
+            new GPGInvalidCase("AIOption", List.of("AI: Adaptive", "Faction", Map.of("value", 1))),
             // an unknown GameMods type, or an arg type that does not match it
             new GPGInvalidCase("GameMods", List.of("something", 1)),
             new GPGInvalidCase("GameMods", List.of("uids", 3)),

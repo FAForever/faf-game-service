@@ -78,6 +78,7 @@ public record GameSnapshot(
     public record Settings(
             String title,
             String mapFolderName,
+            int numSlots,
             List<Option> options,
             List<SlotOption> slotOptions,
             List<GamePlayer> registeredPlayers,

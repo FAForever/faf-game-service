@@ -525,9 +525,8 @@ public class GameHandler {
         gameEvent.fire(new GameLifecycleEvent.Launched(gameId, details, launchedAt, gameSettings.computeLaunchStats()));
     }
 
-    /// Before launch there is no simulation to end, so the player's `GameEnded` never comes and they leave the game
-    /// straight away. After launch the player stays in the game until they send `GameEnded` (or, while a co-op game
-    /// awaits its `OperationComplete`, until the game closes), but no longer keeps it open.
+    /// Before launch there is no simulation to end, so the player's `GameEnded` never comes, and they leave the game
+    /// straight away. After launch the player stays in the game until they send `GameState Ended`.
     private void onPlayerEnded(PlayerConnection playerConnection) {
         if (isBeforeLaunch()) {
             LOG.info("Player game ended before launch");

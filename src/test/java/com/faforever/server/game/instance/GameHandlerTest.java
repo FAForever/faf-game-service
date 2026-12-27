@@ -150,8 +150,9 @@ class GameHandlerTest {
                                                                             Set.of());
 
     private static final GameSnapshot.Settings SETTINGS_SNAPSHOT = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
+                                                                                             NUM_SLOTS, List.of(),
                                                                                              List.of(), List.of(),
-                                                                                             List.of(), List.of());
+                                                                                             List.of());
     private static final GameSnapshot.Results NO_RESULTS = new GameSnapshot.Results(0, Set.of(), List.of(), List.of(),
                                                                                     List.of(),
                                                                                     false);
@@ -2777,7 +2778,7 @@ class GameHandlerTest {
 
         @Test
         void testRestoreCoopLobby() {
-            GameSnapshot.Settings coopSettings = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME,
+            GameSnapshot.Settings coopSettings = new GameSnapshot.Settings(TITLE, MAP_FOLDER_NAME, NUM_SLOTS,
                                                                            List.of(option("Victory", "SANDBOX"),
                                                                                    option("TeamSpawn", "FIXED"),
                                                                                    option("RevealCivilians", "FALSE"),

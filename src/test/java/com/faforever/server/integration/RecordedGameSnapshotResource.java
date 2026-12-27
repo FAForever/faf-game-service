@@ -47,6 +47,7 @@ public class RecordedGameSnapshotResource implements QuarkusTestResourceLifecycl
                                              "settings": {
                                                "title": "%s",
                                                "map_folder_name": "test_map.v0001",
+                                               "num_slots": 2,
                                                "options": [],
                                                "slot_options": [],
                                                "registered_players": [{"id": 100, "name": "host"}],

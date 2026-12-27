@@ -10,6 +10,8 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Root;
 import org.hibernate.SessionFactory;
 import org.hibernate.query.restriction.JakartaDataRestriction;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -33,15 +35,17 @@ class TestDatabase {
     private final javax.sql.DataSource dataSource;
     private final javax.sql.DataSource snapshotDataSource;
     private final SessionFactory sessionFactory;
+    private final JsonMapper jsonMapper;
     private final String testData = readScript(TEST_DATA);
     private final String cleanup = readScript(CLEANUP);
 
     TestDatabase(@DataSource(DataStores.FAF_LOBBY) javax.sql.DataSource dataSource,
                  @DataSource(DataStores.GAME_SNAPSHOTS) javax.sql.DataSource snapshotDataSource,
-                 @PersistenceUnit(DataStores.FAF_LOBBY) SessionFactory sessionFactory) {
+                 @PersistenceUnit(DataStores.FAF_LOBBY) SessionFactory sessionFactory, JsonMapper jsonMapper) {
         this.dataSource = dataSource;
         this.snapshotDataSource = snapshotDataSource;
         this.sessionFactory = sessionFactory;
+        this.jsonMapper = jsonMapper;
     }
 
     void loadTestData() {
@@ -58,14 +62,14 @@ class TestDatabase {
         }
     }
 
-    /// @return the snapshot recorded for the game, as JSON
-    Optional<String> gameSnapshot(int gameId) {
+    /// @return the snapshot recorded for the game
+    Optional<JsonNode> gameSnapshot(int gameId) {
         try (Connection connection = snapshotDataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
                      "SELECT snapshot::text FROM game_snapshot WHERE game_id = ?")) {
             statement.setInt(1, gameId);
             try (ResultSet resultSet = statement.executeQuery()) {
-                return resultSet.next() ? Optional.of(resultSet.getString(1)) : Optional.empty();
+                return resultSet.next() ? Optional.of(jsonMapper.readTree(resultSet.getString(1))) : Optional.empty();
             }
         } catch (SQLException e) {
             throw new IllegalStateException("Reading the snapshot of game " + gameId + " failed", e);

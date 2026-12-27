@@ -46,6 +46,7 @@ class GameSnapshotSerializationTest {
                                                           List.of(new GameSnapshot.Player(new GamePlayer(1, "host"), 10,
                                                                                           PlayerConnectionStage.JOINED)),
                                                           new GameSnapshot.Settings("Title", "scmp_007.v0001",
+                                                                                    4,
                                                                                     List.of(option("Victory",
                                                                                                    "DEMORALIZATION"),
                                                                                             option("Timeouts", "3")),
@@ -115,18 +116,19 @@ class GameSnapshotSerializationTest {
                                  "settings": {
                                    "title": "Title",
                                    "map_folder_name": "scmp_007.v0001",
+                                   "num_slots": 4,
                                    "options": [
-                                     {"key": "Victory", "value": "DEMORALIZATION"},
-                                     {"key": "Timeouts", "value": "3"}
+                                     {"key": "victory", "value": "DEMORALIZATION"},
+                                     {"key": "timeouts", "value": "3"}
                                     ],
                                    "slot_options": [
                                      {
                                        "slot_holder": {"@type": "Player", "player_id": 1},
-                                       "option": {"key": "StartSpot", "value": "1"}
+                                       "option": {"key": "startspot", "value": "1"}
                                      },
                                      {
                                        "slot_holder": {"@type": "AI", "name": "AL"},
-                                       "option": {"key": "StartSpot", "value": "2"}
+                                       "option": {"key": "startspot", "value": "2"}
                                      }
                                    ],
                                    "registered_players":  [

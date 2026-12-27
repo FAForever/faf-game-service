@@ -91,21 +91,24 @@ class GameSettings {
     private void handleGameOption(GameOption<?> gameOption) {
         switch (gameOption) {
             case GameOption.ScenarioFile(Path value) -> mapFolderName = value.getName(1).toString();
-            case GameOption.Slots(Integer value) -> {
-                int previousNumSlots = numSlots;
-                numSlots = value;
-                for (int i = numSlots + 1; i <= previousNumSlots; i++) {
-                    clearSlot(i);
+            case GameOption.Title(String value) -> {
+                if (isValidTitle(value)) {
+                    gameTitle = normalizeTitle(value);
+                } else {
+                    LOG.warn("Ignoring invalid game title {}", value);
                 }
             }
-            case GameOption.Title(String value) when isValidTitle(value) -> gameTitle = normalizeTitle(value);
-            case GameOption.Title(String value) -> {
-                LOG.warn("Ignoring invalid game title {}", value);
-                return;
-            }
-            case GameOption<?> _ -> {}
+            case GameOption.Slots(Integer value) -> updateNumSlots(value);
+            case GameOption<?> option -> storeOption(option);
         }
-        storeOption(gameOption);
+    }
+
+    private void updateNumSlots(int value) {
+        int previousNumSlots = numSlots;
+        numSlots = value;
+        for (int i = numSlots + 1; i <= previousNumSlots; i++) {
+            clearSlot(i);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -221,17 +224,19 @@ class GameSettings {
             return options.stream().map(keyValue -> new GameSnapshot.SlotOption(holder, keyValue));
         }).toList();
         List<GameSnapshot.Mod> mods = simMods.stream().map(GameSnapshot.Mod::of).toList();
-        return new GameSnapshot.Settings(gameTitle, mapFolderName, gameOptions, slotOptions,
+        return new GameSnapshot.Settings(gameTitle, mapFolderName, numSlots, gameOptions, slotOptions,
                                          List.copyOf(registeredPlayerMap.values()), mods);
     }
 
     void restore(GameSnapshot.Settings settings) {
         slotHolderProperties.clear();
         registeredPlayerMap.clear();
+        knownOptions.clear();
         otherOptions.clear();
 
         gameTitle = settings.title();
         mapFolderName = settings.mapFolderName();
+        updateNumSlots(settings.numSlots());
         settings.options()
                 .stream()
                 .map(option -> new KeyValue(option.key(), new OptionValue.Str(option.value())))
@@ -257,8 +262,6 @@ class GameSettings {
             case GameOption.Share.Known share -> share.name().replace("_", "");
             case Enum<?> known -> known.name();
             case Integer integer -> Integer.toString(integer);
-            case String string -> string;
-            case Path path -> path.toString();
             default -> throw new IllegalArgumentException(
                     "Unknown game option value of type %s and value %s".formatted(value.getClass(), value));
         };
@@ -423,13 +426,15 @@ class GameSettings {
             return GameValidity.UNEVEN_TEAMS_NOT_RANKED;
         }
 
-        if (!Set.<GameOption.Victory.Value>of(GameOption.Victory.Known.DECAPITATION,
-                                              GameOption.Victory.Known.DEMORALIZATION)
-                .contains(optionValue(GameOption.Victory.class)) ||
-            !Set.<GameOption.Share.Value>of(
-                    GameOption.Share.Known.SHARE_UNTIL_DEATH,
-                    GameOption.Share.Known.FULL_SHARE,
-                    GameOption.Share.Known.PARTIAL_SHARE).contains(optionValue(GameOption.Share.class))) {
+        GameOption.Victory.Value victory = optionValue(GameOption.Victory.class);
+        GameOption.Share.Value share = optionValue(GameOption.Share.class);
+        Set<GameOption.Victory.Value> rankedVictories = Set.of(GameOption.Victory.Known.DECAPITATION,
+                                                               GameOption.Victory.Known.DEMORALIZATION);
+        Set<GameOption.Share.Value> rankedShares = Set.of(GameOption.Share.Known.SHARE_UNTIL_DEATH,
+                                                          GameOption.Share.Known.FULL_SHARE,
+                                                          GameOption.Share.Known.PARTIAL_SHARE);
+        // Set.of throws on contains(null)
+        if (victory == null || !rankedVictories.contains(victory) || share == null || !rankedShares.contains(share)) {
             return GameValidity.WRONG_VICTORY_CONDITION;
         }
 
@@ -515,7 +520,7 @@ class GameSettings {
             switch (slotOption) {
                 case SlotOption.Other other -> {
                     LOG.debug("Received other slot option {}", other);
-                    otherOptions.put(other.key(), other.value());
+                    otherOptions.put(other.key().toLowerCase(Locale.ROOT), other.value());
                 }
                 case SlotOption<?> _ ->
                         knownOptions.put((Class<? extends SlotOption<?>>) slotOption.getClass(), slotOption);

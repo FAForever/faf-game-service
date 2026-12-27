@@ -38,6 +38,7 @@ class GameHandlerFactoryTest {
                                                                new Leaderboard(1, "global"), MATCHMAKER,
                                                                new FeaturedMod(1, "faf"), HOST,
                                                                new RatingRange(false, null, null));
+    private static final int SLOTS = 4;
 
     @SuppressWarnings("unchecked")
     private final Instance<GameHandler> gameHandlerInstance = mock(Instance.class);
@@ -88,7 +89,7 @@ class GameHandlerFactoryTest {
     void testRestoreRestoresState() {
         GameSnapshot snapshot = new GameSnapshot(GAME_ID, GameHandlerState.LOBBY, null, null,
                                                  GameSnapshot.Details.of(DETAILS), List.of(),
-                                                 new GameSnapshot.Settings(TITLE, MAP_NAME, List.of(), List.of(),
+                                                 new GameSnapshot.Settings(TITLE, MAP_NAME, SLOTS, List.of(), List.of(),
                                                                            List.of(), List.of()),
                                                  new GameSnapshot.Results(0, Set.of(), List.of(), List.of(),
                                                                           List.of(), false),

@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static com.faforever.server.testutil.DtoCreator.option;
 import static com.faforever.server.testutil.DtoCreator.slotOption;
@@ -313,6 +314,7 @@ class GameSettingsTest {
         assertThat(Set.copyOf(actual.options()), is(Set.copyOf(expected.options())));
         assertThat(actual.title(), is(expected.title()));
         assertThat(actual.mapFolderName(), is(expected.mapFolderName()));
+        assertThat(actual.numSlots(), is(expected.numSlots()));
     }
 
     @Test
@@ -370,11 +372,6 @@ class GameSettingsTest {
         assertThat(gameSettings.snapshot().slotOptions().stream()
                                .anyMatch(slotOption -> slotOption.slotHolder() instanceof GameSnapshot.Holder.AI),
                    is(false));
-    }
-
-    @Test
-    void slotsAreRecordedAsAnOption() {
-        assertThat(gameSettings.snapshot().options(), hasItem(option("Slots", Integer.toString(NUM_SLOTS))));
     }
 
     @Test
@@ -521,6 +518,92 @@ class GameSettingsTest {
 
         assertSameSnapshot(restored.snapshot(), newGameSettings.snapshot());
         assertThat(restored.getNumSlots(), is(0));
+    }
+
+    @Test
+    void numSlotsIsRecordedInSnapshot() {
+        assertThat(gameSettings.snapshot().numSlots(), is(NUM_SLOTS));
+    }
+
+    /// The title, map and number of slots have their own snapshot components.
+    @Test
+    void titleMapAndSlotsAreNotRecordedAsOptions() {
+        Set<String> keys = gameSettings.snapshot()
+                                       .options()
+                                       .stream()
+                                       .map(GameSnapshot.Option::key)
+                                       .collect(Collectors.toSet());
+
+        assertThat(keys, not(hasItem(GameOption.Title.KEY)));
+        assertThat(keys, not(hasItem(GameOption.ScenarioFile.KEY)));
+        assertThat(keys, not(hasItem(GameOption.Slots.KEY)));
+    }
+
+    @Test
+    void testRestoreRemovesStartSpotsOutsideRecordedSlots() {
+        GameSnapshot.Settings snapshot = gameSettings.snapshot();
+        GameSnapshot.Settings oneSlot = new GameSnapshot.Settings(snapshot.title(), snapshot.mapFolderName(), 1,
+                                                                  snapshot.options(), snapshot.slotOptions(),
+                                                                  snapshot.registeredPlayers(), snapshot.simMods());
+        GameSettings restored = gameSettingsInstance.get();
+
+        restored.restore(oneSlot);
+
+        assertThat(restored.getNumSlots(), is(1));
+        assertThat(restored.computeLaunchStats().playerStats(),
+                   is(Set.of(expectedStats(new SlotHolder.Player(PLAYER_1), 1, TEAM_1))));
+    }
+
+    @Test
+    void testRestoreReplacesKnownGameOptions() {
+        GameSettings restored = gameSettingsInstance.get();
+        restored.processGameSetting(new GameOption.TeamSpawn(GameOption.TeamSpawn.Known.RANDOM));
+
+        restored.restore(gameSettings.snapshot());
+
+        assertSameSnapshot(restored.snapshot(), gameSettings.snapshot());
+    }
+
+    @Test
+    void unknownGameOptionKeysAreCaseInsensitive() {
+        apply(new GameOption.Other("Score", new OptionValue.Str("yes")),
+              new GameOption.Other("score", new OptionValue.Str("no")));
+
+        List<GameSnapshot.Option> scoreOptions = gameSettings.snapshot()
+                                                             .options()
+                                                             .stream()
+                                                             .filter(option -> option.key().equalsIgnoreCase("score"))
+                                                             .toList();
+        assertThat(scoreOptions, is(List.of(option("Score", "no"))));
+    }
+
+    @Test
+    void unknownSlotOptionKeysAreCaseInsensitive() {
+        apply(new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Other("Ready", new OptionValue.Str("false"))),
+              new GPGMessage.PlayerOption(PLAYER_1, new SlotOption.Other("ready", new OptionValue.Str("true"))));
+
+        List<GameSnapshot.SlotOption> readyOptions = gameSettings.snapshot()
+                                                                 .slotOptions()
+                                                                 .stream()
+                                                                 .filter(slotOption -> slotOption.option()
+                                                                                                 .key()
+                                                                                                 .equalsIgnoreCase(
+                                                                                                         "ready"))
+                                                                 .toList();
+        assertThat(readyOptions, is(List.of(slotOption(PLAYER_1, "Ready", "true"))));
+    }
+
+    static final List<Class<?>> VICTORY_CONDITION_OPTIONS = List.of(GameOption.Victory.class, GameOption.Share.class);
+
+    /// The game's lobby always sends these options, but a game without them is not ranked.
+    @ParameterizedTest
+    @FieldSource("VICTORY_CONDITION_OPTIONS")
+    void missingVictoryConditionOptionIsWrongVictoryCondition(@SkipInject Class<?> missingOption) {
+        GameSettings withoutOption = gameSettingsInstance.get();
+        applyTo(withoutOption, validGameSettings().stream().filter(setting -> !missingOption.isInstance(setting))
+                                                  .toList());
+
+        assertThat(withoutOption.computeLaunchStats().validity(), is(GameValidity.WRONG_VICTORY_CONDITION));
     }
 
     @ParameterizedTest

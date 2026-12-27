@@ -1093,6 +1093,31 @@ class MessageSerializationTest {
     }
 
     @Test
+    void deserializeGPGJsonStatsEmptyMapsAsArrays() {
+        // The game's JSON encoder writes an empty Lua table as an empty array
+        GPGMessage.Client message = deserializeGPGJsonStats("""
+                                                            {
+                                                            	"stats": [
+                                                            		{
+                                                            			"name": "Player1",
+                                                            			"type": "Human",
+                                                            			"faction": 1,
+                                                            			"general": {},
+                                                            			"units": [],
+                                                            			"blueprints": [],
+                                                            			"resources": {}
+                                                            		}
+                                                            	]
+                                                            }""");
+
+        assertThat(message, instanceOf(GPGMessage.JsonStats.class));
+        JsonStatsPayload.ArmyStats armyStats = ((GPGMessage.JsonStats) message).payload().stats().getFirst();
+        assertThat(armyStats, notNullValue());
+        assertThat(armyStats.units(), is(Map.of()));
+        assertThat(armyStats.blueprints(), is(Map.of()));
+    }
+
+    @Test
     void deserializeGPGJsonStatsUnknownBrainType() {
         GPGMessage.Client message = deserializeGPGJsonStats("""
                                                             {

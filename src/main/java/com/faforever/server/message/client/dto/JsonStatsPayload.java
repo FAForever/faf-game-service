@@ -1,9 +1,11 @@
 package com.faforever.server.message.client.dto;
 
+import com.faforever.server.jackson.EmptyArrayAsEmptyMapDeserializer;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonValue;
 import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.util.List;
 import java.util.Map;
@@ -19,15 +21,17 @@ public record JsonStatsPayload(
 
     /// @param defeated   present once the army is defeated: game seconds + 15, later -1
     /// @param units      per unit category: land, air, naval, cdr, experimental, structures during the game;
-    ///                   transportation, sacu, engineer, tech1, tech2, tech3 added at game over
-    /// @param blueprints per unit blueprint id, only for units the server's achievements count
+    ///                   transportation, sacu, engineer, tech1, tech2, tech3 added at game over; `[]` when empty
+    /// @param blueprints per unit blueprint id, only for units the server's achievements count; `[]` when empty
     public record ArmyStats(
             String name,
             BrainType type,
             Faction faction,
             @JsonProperty("Defeated") @Nullable Double defeated,
             General general,
+            @JsonDeserialize(using = EmptyArrayAsEmptyMapDeserializer.class)
             Map<String, KillsBuiltLost> units,
+            @JsonDeserialize(using = EmptyArrayAsEmptyMapDeserializer.class)
             @Nullable Map<String, BlueprintStats> blueprints,
             Resources resources
     ) {}

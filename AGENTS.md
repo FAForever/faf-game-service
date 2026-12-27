@@ -83,8 +83,7 @@ All code is in `src/main/java/com/faforever/server/`:
       On startup, once SmallRye has wired the channels (games inject emitters, which can't connect earlier) but while
       the consumers in `GameSnapshotRestorer.PAUSED_CHANNELS` are still paused, `GameSnapshotRestorer` restores the
       recorded games (`GameRegistry.restore`, `GameHandlerFactory.restore`) with every player disconnected until their
-      session is reported again, then resumes those consumers; games older than `faf.game-snapshot.max-age` (set in
-      milliseconds by `reference.faf.game-snapshot-max-age-ms`, which is also the inbound queues' message TTL) are
+      session is reported again, then resumes those consumers; games older than `faf.game-snapshot.max-age` are
       restored and then closed. `GameSnapshotStartupIntegrationTest` starts the application with a recorded game.
     - `*Repository` interfaces are the Jakarta Data repositories, `dto/` the game model, `event/` the CDI events
       (`GameLifecycleEvent`, `GamePlayerEvent`, `GameUpdateEvent`).
@@ -223,8 +222,8 @@ the `GameSetup`) as a static nested class of the test that uses it, so the integ
 
 - **RabbitMQ channels:** `application.yml` is the source of truth for exchanges, queues and routing keys. Incoming
   queues are named `game.<purpose>.${reference.faf.instance-id}`. A queue whose messages change a game's snapshotted
-  state (`game-inbound`, `gpg-inbound`, `game-launch-request`) is durable, not exclusive or auto-delete, with a
-  message `ttl` of `reference.faf.game-snapshot-max-age-ms`, so the messages sent while the service restarts reach the
+  state (`game-inbound`, `gpg-inbound`, `game-launch-request`) is durable, not exclusive or auto-delete, so the messages
+  sent while the service restarts reach the
   restored games; the others are exclusive and auto-delete. `player-session-state` doesn't need to be durable, because
   the service requests every player session at startup. Every incoming channel that reaches a game, a player or a
   session starts paused (`pausable` with `~: true` and `initially-paused: true`) and is listed in

@@ -44,6 +44,11 @@ public class EnumeratedValueDeserializer extends ValueDeserializer<GameOption.En
 
     private final Map<String, GameOption.Enumerated.Value> knownValues;
 
+    @SuppressWarnings("unused")
+    public EnumeratedValueDeserializer() {
+        this(Map.of());
+    }
+
     private EnumeratedValueDeserializer(Map<String, GameOption.Enumerated.Value> knownValues) {
         this.knownValues = knownValues;
     }

@@ -479,11 +479,10 @@ class GameSettings {
         return currentOption == null ? null : (T) currentOption.value();
     }
 
-    @SuppressWarnings("unchecked")
     private <T extends GameOption.Enumerated.Value> T optionValue(
             Class<? extends GameOption.Enumerated<T>> optionClass, T defaultValue) {
-        GameOption<?> currentOption = knownOptions.get(optionClass);
-        return currentOption == null ? defaultValue : (T) currentOption.value();
+        T value = optionValue(optionClass);
+        return value == null ? defaultValue : value;
     }
 
     @Getter

@@ -69,7 +69,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 @Slf4j
 @Dependent
@@ -767,7 +766,8 @@ public class GameHandler {
     /// The players who keep the game open: the host before launch, and every player whose game hasn't ended after.
     private List<PlayerConnection> requiredConnections() {
         if (isBeforeLaunch()) {
-            return Stream.ofNullable(playerConnections.get(details.host().id())).toList();
+            PlayerConnection hostConnection = playerConnections.get(details.host().id());
+            return hostConnection == null ? List.of() : List.of(hostConnection);
         }
         return playerConnections.values()
                                 .stream()

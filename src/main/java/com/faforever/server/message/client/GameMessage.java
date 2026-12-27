@@ -102,8 +102,11 @@ public sealed interface GameMessage {
             @JsonProperty("mapname") @Nullable String mapName,
             String title,
             @JsonProperty("mod") @Nullable String featuredMod,
-            @Deprecated boolean[] options,
-            @Deprecated Integer version,
+            @Deprecated
+            boolean @Nullable [] options,
+            @Deprecated
+            @Nullable
+            Integer version,
             GameAccess access,
             @Nullable String password,
             GameVisibility visibility,

@@ -690,6 +690,26 @@ class GameHandlerTest {
     class Lobby {
 
         @Test
+        void testUnknownGpgMessageCounted() {
+            hostLobby();
+
+            send(HOST, new GPGMessage.Unknown("Foo", List.of()));
+
+            verify(gameMetrics).gpgMessageUnknown();
+            verify(gameMetrics, never()).gpgMessageInvalid();
+        }
+
+        @Test
+        void testInvalidGpgMessageCounted() {
+            hostLobby();
+
+            send(HOST, new GPGMessage.Invalid("GameState", List.of()));
+
+            verify(gameMetrics).gpgMessageInvalid();
+            verify(gameMetrics, never()).gpgMessageUnknown();
+        }
+
+        @Test
         void testHostReachingLobbyHostsGame() {
             initialize();
             launch(HOST);

@@ -5,7 +5,6 @@ import com.faforever.server.game.dto.GameHandlerState;
 import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.instance.GameHandler;
-import com.faforever.server.game.instance.GameHandlerFactory;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.service.OutboundGameMessage;
 import com.faforever.server.message.service.ServiceGameRequest;

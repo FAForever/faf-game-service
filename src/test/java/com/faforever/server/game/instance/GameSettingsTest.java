@@ -61,14 +61,16 @@ class GameSettingsTest {
                                                                       GameType.PlayerControlled.CUSTOM,
                                                                       new FeaturedMod(1, "faf"),
                                                                       new GamePlayer(PLAYER_1, "host"),
-                                                                      new RatingRange(false, null, null)));
+                                                                      new RatingRange(false, null, null)),
+                                                      GameSetup.AdditionalDetails.None.INSTANCE);
     static final GameSetup COOP_GAME_SETUP = new GameSetup(1, "created title", "scmp_002",
                                                            new GameDetails(new Visibility.Public(Set.of()), null,
                                                                            new Leaderboard(1, "global"),
                                                                            GameType.PlayerControlled.COOP,
                                                                            new FeaturedMod(2, "coop"),
                                                                            new GamePlayer(PLAYER_1, "host"),
-                                                                           new RatingRange(false, null, null)));
+                                                                           new RatingRange(false, null, null)),
+                                                           GameSetup.AdditionalDetails.None.INSTANCE);
     static final GameSetup SERVICE_GAME_SETUP = new GameSetup(1, "created title", "scmp_002",
                                                               new GameDetails(new Visibility.Public(Set.of()), null,
                                                                               new Leaderboard(2, "ladder_1v1"),
@@ -76,7 +78,8 @@ class GameSettingsTest {
                                                                                       "matchmaker"),
                                                                               new FeaturedMod(1, "faf"),
                                                                               new GamePlayer(PLAYER_1, "host"),
-                                                                              new RatingRange(false, null, null)));
+                                                                              new RatingRange(false, null, null)),
+                                                              GameSetup.AdditionalDetails.None.INSTANCE);
 
     @Inject
     Instance<GameSettings> gameSettingsInstance;
@@ -108,7 +111,8 @@ class GameSettingsTest {
         String longTitle = "x".repeat(GameSettings.MAX_TITLE_LENGTH + 10);
         GameSettings newGameSettings = new GameSettings(gameSettingsRepository,
                                                         new GameSetup(1, "  " + longTitle + "  ", "scmp_002",
-                                                                      GAME_SETUP.details()));
+                                                                      GAME_SETUP.details(),
+                                                                      GameSetup.AdditionalDetails.None.INSTANCE));
 
         assertThat(newGameSettings.getGameTitle(), is("x".repeat(GameSettings.MAX_TITLE_LENGTH)));
     }

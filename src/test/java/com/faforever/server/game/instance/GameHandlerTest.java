@@ -291,7 +291,11 @@ class GameHandlerTest {
 
     /// Creates the game handler under test for a game with the given details.
     private void initialize(GameDetails gameDetails) {
-        gameSetup = new GameSetup(GAME_ID, TITLE, MAP_NAME, gameDetails);
+        initialize(gameDetails, GameSetup.AdditionalDetails.None.INSTANCE);
+    }
+
+    private void initialize(GameDetails gameDetails, GameSetup.AdditionalDetails additionalDetails) {
+        gameSetup = new GameSetup(GAME_ID, TITLE, MAP_NAME, gameDetails, additionalDetails);
         gameHandler = gameHandlers.get();
     }
 
@@ -2532,11 +2536,9 @@ class GameHandlerTest {
 
         @Test
         void testGameOptionsAreAppliedInOrder() {
-            initialize(serviceGameDetails());
-
-            gameHandler.initializeGameOptions(
+            initialize(serviceGameDetails(), new GameSetup.AdditionalDetails.GameOptions(
                     List.of(new GameOption.Slots(2), new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH),
-                            new GameOption.Other("Timeouts", new OptionValue.Str("3"))));
+                            new GameOption.Other("Timeouts", new OptionValue.Str("3")))));
 
             InOrder inOrder = inOrder(gameSettings);
             inOrder.verify(gameSettings).processGameSetting(new GameOption.Slots(2));
@@ -2548,13 +2550,10 @@ class GameHandlerTest {
 
         @Test
         void testSettingsAreRecorded() {
-            initialize(serviceGameDetails());
-            int snapshotsBefore = recordedEvents.ofType(GameSnapshotEvent.class).size();
+            initialize(serviceGameDetails(), new GameSetup.AdditionalDetails.GameOptions(
+                    List.of(new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH))));
 
-            gameHandler.initializeGameOptions(
-                    List.of(new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH)));
-
-            assertTrue(recordedEvents.ofType(GameSnapshotEvent.class).size() > snapshotsBefore);
+            assertFalse(recordedEvents.ofType(GameSnapshotEvent.class).isEmpty());
         }
     }
 
@@ -2592,8 +2591,12 @@ class GameHandlerTest {
         }
 
         private void restore(GameSnapshot snapshot) {
-            initialize();
-            gameHandler.restore(snapshot);
+            restore(gameDetails(), snapshot);
+        }
+
+        /// Creates the game handler under test as restored from `snapshot`.
+        private void restore(GameDetails gameDetails, GameSnapshot snapshot) {
+            initialize(gameDetails, new GameSetup.AdditionalDetails.Snapshot(snapshot));
         }
 
         private boolean closed() {
@@ -2695,8 +2698,7 @@ class GameHandlerTest {
                                                      NO_RESULTS,
                                                      List.of(new GameSnapshot.PeerConnections(HOST.id(),
                                                                                               Set.of(PLAYER.id()))));
-            initialize(serviceGameDetails());
-            gameHandler.restore(snapshot);
+            restore(serviceGameDetails(), snapshot);
             gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
 
             scheduledExecutorService.advance(LAUNCH_TIMEOUT.minusSeconds(1));
@@ -2803,9 +2805,7 @@ class GameHandlerTest {
                                                      GameSnapshot.Details.of(coopGameDetails()),
                                                      List.of(joined(HOST), joined(PLAYER)), coopSettings, NO_RESULTS,
                                                      List.of());
-            initialize(coopGameDetails());
-
-            gameHandler.restore(snapshot);
+            restore(coopGameDetails(), snapshot);
 
             assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(gameHandler.isJoinable());
@@ -2965,8 +2965,7 @@ class GameHandlerTest {
                                                      GameSnapshot.Details.of(coopGameDetails()),
                                                      List.of(joined(HOST), joined(PLAYER)), SETTINGS_SNAPSHOT, results,
                                                      List.of());
-            initialize(coopGameDetails());
-            gameHandler.restore(snapshot);
+            restore(coopGameDetails(), snapshot);
 
             send(HOST, new GPGMessage.GameEnded());
             send(PLAYER, new GPGMessage.GameEnded());
@@ -2982,8 +2981,7 @@ class GameHandlerTest {
                                                      List.of(new GameSnapshot.Player(HOST, HOST_SESSION_ID,
                                                                                      PlayerConnectionStage.ENDED)),
                                                      SETTINGS_SNAPSHOT, NO_RESULTS, List.of());
-            initialize(coopGameDetails());
-            gameHandler.restore(snapshot);
+            restore(coopGameDetails(), snapshot);
             assertFalse(closed());
 
             scheduledExecutorService.advance(OPERATION_COMPLETE_TIMEOUT);

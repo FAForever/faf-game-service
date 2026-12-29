@@ -13,7 +13,6 @@ import com.faforever.server.game.dto.stat.GameFinishStats;
 import com.faforever.server.game.dto.stat.GameOutcomeStats;
 import com.faforever.server.game.event.GameLifecycleEvent;
 import com.faforever.server.game.instance.GameHandler;
-import com.faforever.server.game.instance.GameHandlerFactory;
 import com.faforever.server.message.client.GameMessage;
 import com.faforever.server.message.client.dto.GameInfo;
 import com.faforever.server.message.client.dto.GameStatus;

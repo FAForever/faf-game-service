@@ -1,4 +1,4 @@
-package com.faforever.server.game.instance;
+package com.faforever.server.game;
 
 import com.faforever.server.game.dto.FeaturedMod;
 import com.faforever.server.game.dto.GameDetails;
@@ -8,6 +8,8 @@ import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.Leaderboard;
 import com.faforever.server.game.dto.setting.RatingRange;
 import com.faforever.server.game.dto.setting.Visibility;
+import com.faforever.server.game.instance.GameHandler;
+import com.faforever.server.game.instance.GameSetup;
 import com.faforever.server.jackson.JacksonCustomizer;
 import com.faforever.server.message.client.GameOption;
 import com.faforever.server.message.client.dto.Faction;
@@ -33,7 +35,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
 
 @QuarkusComponentTest({JsonMapperProducer.class, JacksonCustomizer.class})
 class GameHandlerFactoryTest {
@@ -68,7 +69,9 @@ class GameHandlerFactoryTest {
         GameHandler created = gameHandlerFactory.create(GAME_ID, TITLE, MAP_NAME, DETAILS);
 
         assertSame(gameHandler, created);
-        assertEquals(List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS)), gameSetups);
+        assertEquals(
+                List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS, GameSetup.AdditionalDetails.None.INSTANCE)),
+                gameSetups);
     }
 
     @Test
@@ -90,6 +93,16 @@ class GameHandlerFactoryTest {
                                       List.of(launchParameters(HOST.id(), 1)));
     }
 
+    /// The game options the only created game was set up with.
+    private List<GameOption<?>> createdGameOptions() {
+        assertEquals(1, gameSetups.size());
+        GameSetup.AdditionalDetails additionalDetails = gameSetups.getFirst().additionalDetails();
+        if (!(additionalDetails instanceof GameSetup.AdditionalDetails.GameOptions(List<GameOption<?>> options))) {
+            throw new AssertionError("Game was not set up with game options: " + additionalDetails);
+        }
+        return options;
+    }
+
     /// The slots come first, as a lowered slot count clears the start spots above it, followed by the default
     /// victory condition and then the request's options.
     @Test
@@ -98,10 +111,12 @@ class GameHandlerFactoryTest {
                 GAME_ID, serviceGameRequest(Map.of("Share", "ShareUntilDeath")), DETAILS);
 
         assertSame(gameHandler, created);
-        assertEquals(List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS)), gameSetups);
-        verify(gameHandler).initializeGameOptions(
-                List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
-                        new GameOption.Share(GameOption.Share.Known.SHARE_UNTIL_DEATH)));
+        assertEquals(List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS,
+                                           new GameSetup.AdditionalDetails.GameOptions(
+                                                   List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
+                                                           new GameOption.Share(
+                                                                   GameOption.Share.Known.SHARE_UNTIL_DEATH))))),
+                     gameSetups);
     }
 
     @Test
@@ -113,7 +128,7 @@ class GameHandlerFactoryTest {
 
         gameHandlerFactory.createServiceGame(GAME_ID, request, DETAILS);
 
-        verify(gameHandler).initializeGameOptions(List.of(new GameOption.Slots(3), DEFAULT_VICTORY));
+        assertEquals(List.of(new GameOption.Slots(3), DEFAULT_VICTORY), createdGameOptions());
     }
 
     /// The options are read like the game's own GameOption messages, so keys and known values match
@@ -122,18 +137,16 @@ class GameHandlerFactoryTest {
     void testCreateServiceGameParsesKnownGameOptions() {
         gameHandlerFactory.createServiceGame(GAME_ID, serviceGameRequest(Map.of("victory", "SANDBOX")), DETAILS);
 
-        verify(gameHandler).initializeGameOptions(
-                List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
-                        new GameOption.Victory(GameOption.Victory.Known.SANDBOX)));
+        assertEquals(List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
+                             new GameOption.Victory(GameOption.Victory.Known.SANDBOX)), createdGameOptions());
     }
 
     @Test
     void testCreateServiceGameKeepsUnknownGameOptions() {
         gameHandlerFactory.createServiceGame(GAME_ID, serviceGameRequest(Map.of("Timeouts", "3")), DETAILS);
 
-        verify(gameHandler).initializeGameOptions(
-                List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
-                        new GameOption.Other("Timeouts", new OptionValue.Str("3"))));
+        assertEquals(List.of(new GameOption.Slots(1), DEFAULT_VICTORY,
+                             new GameOption.Other("Timeouts", new OptionValue.Str("3"))), createdGameOptions());
     }
 
     @Test
@@ -148,8 +161,8 @@ class GameHandlerFactoryTest {
         GameHandler restored = gameHandlerFactory.restore(snapshot);
 
         assertSame(gameHandler, restored);
-        assertEquals(List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS)), gameSetups);
-        verify(gameHandler).restore(snapshot);
+        assertEquals(List.of(new GameSetup(GAME_ID, TITLE, MAP_NAME, DETAILS,
+                                           new GameSetup.AdditionalDetails.Snapshot(snapshot))), gameSetups);
     }
 
     @Test

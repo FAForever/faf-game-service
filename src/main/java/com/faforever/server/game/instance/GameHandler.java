@@ -143,7 +143,17 @@ public class GameHandler {
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
         this.gameInfo = createGameInfo();
+        processAdditionalDetails(gameSetup.additionalDetails());
         scheduleLaunchTimeout();
+    }
+
+    private void processAdditionalDetails(GameSetup.AdditionalDetails additionalDetails) {
+        switch (additionalDetails) {
+            case GameSetup.AdditionalDetails.None _ -> {}
+            case GameSetup.AdditionalDetails.Snapshot(GameSnapshot snapshot) -> restore(snapshot);
+            case GameSetup.AdditionalDetails.GameOptions(List<GameOption<?>> gameOptions) ->
+                    initializeGameOptions(gameOptions);
+        }
     }
 
     /// Checks whether the player may join the game, in the order of the [JoinCheck] values. `ratingFunction` is only
@@ -245,7 +255,7 @@ public class GameHandler {
         });
     }
 
-    void restore(GameSnapshot snapshot) {
+    private void restore(GameSnapshot snapshot) {
         withLock(() -> {
             state = snapshot.state();
             hostedAt = snapshot.hostedAt();
@@ -791,17 +801,19 @@ public class GameHandler {
     }
 
     private void scheduleLaunchTimeout() {
-        if (!(details.gameType() instanceof GameType.ServiceControlled)) {
+        if (!isServiceControlledBeforeLaunch()) {
             return;
         }
 
         launchTimeoutFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
-            if (isServiceControlledBeforeLaunch()) {
-                Set<Integer> failedPlayerIds = notFullyConnectedPlayers();
-                LOG.info("Cancelling service controlled game, it did not launch within {}, players not fully " +
-                         "connected {}", serviceGameLaunchTimeout, failedPlayerIds);
-                closeGame(failedPlayerIds);
+            if (!isServiceControlledBeforeLaunch()) {
+                return;
             }
+
+            Set<Integer> failedPlayerIds = notFullyConnectedPlayers();
+            LOG.info("Cancelling service controlled game, it did not launch within {}, players not fully " +
+                     "connected {}", serviceGameLaunchTimeout, failedPlayerIds);
+            closeGame(failedPlayerIds);
         }), serviceGameLaunchTimeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
@@ -920,7 +932,7 @@ public class GameHandler {
     }
 
     /// Applies the options a service set the game up with, in order.
-    void initializeGameOptions(List<? extends GameOption<?>> gameOptions) {
+    private void initializeGameOptions(List<? extends GameOption<?>> gameOptions) {
         withLock(() -> {
             gameOptions.forEach(gameSettings::processGameSetting);
             recordSnapshot();

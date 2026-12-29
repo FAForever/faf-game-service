@@ -44,14 +44,18 @@ All code is in `src/main/java/com/faforever/server/`:
 - `game/`: the core of the service.
     - `GameRegistry` owns the active `GameHandler`s, assigns game ids, sends game listings to new sessions and keeps the
       `faf.games` gauge. It creates and destroys the handlers through `GameHandlerFactory`.
-    - `instance/`: one game instance. Only `GameHandler`, its public methods and `GameHandlerFactory` are visible to the
+    - `GameHandlerFactory` creates each `GameHandler` (`@Dependent`) with its `GameSetup`, bound through a
+      `ScopedValue` while the handler is created. A service game's settings (`createServiceGame`) or a recorded
+      snapshot (`restore`) go in the setup's `AdditionalDetails`, which the `GameHandler` constructor applies, so a
+      handler is complete once it is created.
+    - `instance/`: one game instance. Only `GameHandler` with its public methods and `GameSetup` are visible to the
       rest of `game`; everything else here is package-private, so keep per-game logic in this package and widen
       `GameHandler`'s public API only for what callers outside it need.
         - `GameHandler` is one game's state machine. Its state is guarded by the game lock (`withLock`), and its GPGNet
           messages are processed in order on its own single virtual thread executor (`@GpgMessageExecutor`, produced by
-          `GpgMessageExecutorProducer`, queue bounded by `faf.max-message-queue-size`).
-        - Each `GameHandler` is `@Dependent` and created per game by `GameHandlerFactory` with its `GameSetup` (bound
-          through a `ScopedValue` while `GameHandlerFactory.create` runs).
+          `GpgMessageExecutorProducer`, queue bounded by `faf.max-message-queue-size`). Its constructor applies the
+          setup's `AdditionalDetails` once every field is assigned, as restoring fires events and can close the game,
+          and schedules the launch timeout after that, as the timeout depends on the restored state.
         - `GameSettings` (lobby options and slots), `GameResults` (reported results, desyncs, validity),
           `PeerConnections` (the peer connections each player reports with `EstablishedPeer`/`DisconnectedPeer`) and
           `GameListings` (the `game_info` a game is listed as, and who sees it) hold the per-game logic `GameHandler`

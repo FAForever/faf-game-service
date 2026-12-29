@@ -17,7 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 @ApplicationScoped
-public class GameHandlerFactory {
+class GameHandlerFactory {
 
     /// The setup of the game [#create] is creating, bound only while it creates the game's handler.
     private static final ScopedValue<GameSetup> GAME_SETUP = ScopedValue.newInstance();
@@ -45,11 +45,11 @@ public class GameHandlerFactory {
         return ScopedValue.where(GAME_SETUP, gameSetup).call(gameHandlerInstance::get);
     }
 
-    public GameHandler create(int gameId, String title, String mapName, GameDetails details) {
+    GameHandler create(int gameId, String title, String mapName, GameDetails details) {
         return create(gameId, title, mapName, details, GameSetup.AdditionalDetails.None.INSTANCE);
     }
 
-    public GameHandler createServiceGame(int gameId, ServiceGameRequest request, GameDetails details) {
+    GameHandler createServiceGame(int gameId, ServiceGameRequest request, GameDetails details) {
         int numSlots = request.playerLaunchParameters()
                               .stream()
                               .mapToInt(ServiceGameRequest.LaunchParameters::mapPosition)
@@ -69,13 +69,13 @@ public class GameHandlerFactory {
 
     /// Recreates the game recorded in `snapshot`, in the state it was recorded in. Restoring can close the game straight
     /// away, so the returned handler may already be [GameHandlerState#ENDED].
-    public GameHandler restore(GameSnapshot snapshot) {
+    GameHandler restore(GameSnapshot snapshot) {
         GameSnapshot.Settings settings = snapshot.settings();
         return create(snapshot.gameId(), settings.title(), settings.mapFolderName(),
                       snapshot.details().toGameDetails(), new GameSetup.AdditionalDetails.Snapshot(snapshot));
     }
 
-    public void destroy(GameHandler gameHandler) {
+    void destroy(GameHandler gameHandler) {
         gameHandlerInstance.destroy(gameHandler);
     }
 }

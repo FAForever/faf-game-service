@@ -71,9 +71,6 @@ class PlayerRegistryTest {
     PlayerRegistry playerRegistry;
 
     @InjectMock
-    PlayerMetrics playerMetrics;
-
-    @InjectMock
     private PlayerRegistryRepository playerRegistryRepository;
     @InjectMock
     private Event<PlayerEvent> playerEventSignal;

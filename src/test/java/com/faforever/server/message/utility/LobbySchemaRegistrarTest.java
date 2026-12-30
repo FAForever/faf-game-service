@@ -1,26 +1,45 @@
 package com.faforever.server.message.utility;
 
+import com.faforever.server.jackson.JacksonCustomizer;
+import com.faforever.server.message.client.GameMessage;
+import com.faforever.server.message.client.dto.Faction;
+import com.faforever.server.message.client.dto.GameInfo;
+import com.faforever.server.message.client.dto.GameStatus;
+import com.faforever.server.message.client.dto.GameType;
+import com.faforever.server.message.client.dto.GameVisibility;
+import com.faforever.server.message.client.dto.LobbyMode;
 import com.faforever.server.message.service.LobbySchemaDetails;
 import com.faforever.server.message.service.LobbySchemaDetails.Direction;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.networknt.schema.Error;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
+import io.quarkus.jackson.runtime.JsonMapperProducer;
 import io.quarkus.test.component.QuarkusComponentTest;
+import io.quarkus.test.component.SkipInject;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.FieldSource;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@QuarkusComponentTest
+@QuarkusComponentTest({JsonMapperProducer.class, JacksonCustomizer.class})
 public class LobbySchemaRegistrarTest {
 
     private static final SchemaRegistry SCHEMA_REGISTRY = SchemaRegistry.withDefaultDialect(
@@ -28,6 +47,8 @@ public class LobbySchemaRegistrarTest {
 
     @Inject
     LobbySchemaRegistrar lobbySchemaRegistrar;
+    @Inject
+    JsonMapper jsonMapper;
 
     @BeforeEach
     void setup() {
@@ -785,6 +806,74 @@ public class LobbySchemaRegistrarTest {
     @Test
     void testGameInfoWithClosedStateIsValid() {
         assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "closed"));
+    }
+
+    // ---- Outbound: the application's own messages, serialized with its JsonMapper ----
+
+    private static final GameInfo FULL_GAME_INFO = new GameInfo(5, "Test Game", "host",
+                                                                GameType.PlayerControlled.CUSTOM, 8, 3,
+                                                                GameVisibility.PRIVATE, true, GameStatus.OPEN, "faf",
+                                                                "global", Map.of("uid-1", "Some Mod"), "scmp_007",
+                                                                OffsetDateTime.of(2026, 1, 2, 3, 4, 5, 0,
+                                                                                  ZoneOffset.UTC).toInstant(),
+                                                                1767323045L, 800, 1200, true,
+                                                                Map.of(1, Set.of("test"), 2, Set.of()),
+                                                                Set.of(new GameInfo.Team(1, Set.of(2)),
+                                                                       new GameInfo.Team(2, Set.of())));
+
+    private static final List<GameMessage.Server> OUTBOUND_MESSAGES = Stream.<GameMessage.Server>concat(Stream.of(
+            new GameMessage.GameInfoList(List.of()),
+            new GameMessage.GameInfoList(List.of(FULL_GAME_INFO)),
+            new GameMessage.GameInfoList(List.of(
+                    minimalGameInfo(GameType.PlayerControlled.COOP, GameVisibility.PUBLIC, GameStatus.UNKNOWN),
+                    minimalGameInfo(new GameType.ServiceControlled("matchmaker"), GameVisibility.PUBLIC,
+                                    GameStatus.PLAYING),
+                    minimalGameInfo(GameType.PlayerControlled.CUSTOM, GameVisibility.PRIVATE, GameStatus.CLOSED))),
+            new GameMessage.GameJoinFailed("req-1", "Game is full", 42),
+            new GameMessage.GameJoinFailed(null, "Game is full", 42),
+            new GameMessage.GameHostFailed("req-1", "title_empty"),
+            new GameMessage.GameRestoreFailed("req-1", "game_not_found", 42),
+            new GameMessage.GameLaunchResponse(7, "Test Game", "faf", LobbyMode.AUTO_LOBBY,
+                                               new GameType.ServiceControlled("matchmaker"), "ladder_1v1", "scmp_007",
+                                               2, 2, Map.of("Share", "ShareUntilDeath"), 1, Faction.CYBRAN),
+            new GameMessage.GameLaunchResponse(7, "Test Game", "faf", LobbyMode.DEFAULT_LOBBY,
+                                               GameType.PlayerControlled.CUSTOM, "global", "scmp_007", null, null,
+                                               Map.of(), null, null)), Arrays.stream(Faction.values()).map(
+            faction -> new GameMessage.GameLaunchResponse(7, "Coop Game", "coop", LobbyMode.DEFAULT_LOBBY,
+                                                          GameType.PlayerControlled.COOP, "global", "scca_coop_e01", 1,
+                                                          null, Map.of(), 1, faction))).toList();
+
+    @ParameterizedTest
+    @FieldSource("OUTBOUND_MESSAGES")
+    void testSerializedOutboundMessageMatchesSchema(@SkipInject GameMessage.Server message) {
+        assertValid(Direction.OUTBOUND, commandOf(message), jsonMapper.writeValueAsString(message));
+    }
+
+    @Test
+    void testEveryOutboundCommandHasSerializedMessage() {
+        Set<String> registered = lobbySchemaRegistrar.getLobbySchemaDetails()
+                                                     .stream()
+                                                     .filter(details -> details.direction() == Direction.OUTBOUND)
+                                                     .map(LobbySchemaDetails::command)
+                                                     .collect(Collectors.toSet());
+        Set<String> covered = OUTBOUND_MESSAGES.stream()
+                                               .map(LobbySchemaRegistrarTest::commandOf)
+                                               .collect(Collectors.toSet());
+
+        assertEquals(registered, covered);
+    }
+
+    private static String commandOf(GameMessage.Server message) {
+        return Arrays.stream(GameMessage.Server.class.getAnnotation(JsonSubTypes.class).value())
+                     .filter(type -> type.value() == message.getClass())
+                     .map(JsonSubTypes.Type::name)
+                     .findFirst()
+                     .orElseThrow(() -> new AssertionError("No @JsonSubTypes entry for " + message.getClass()));
+    }
+
+    private static GameInfo minimalGameInfo(GameType gameType, GameVisibility visibility, GameStatus state) {
+        return new GameInfo(6, "Game", "host", gameType, 4, 0, visibility, false, state, "faf", "global", Map.of(),
+                            "scmp_007", null, null, null, null, false, Map.of(), Set.of());
     }
 
     private static String gameLaunch(String initMode, String gameType, String faction) {

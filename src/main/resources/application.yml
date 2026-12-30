@@ -63,7 +63,7 @@ faf:
     operation-complete-timeout: ${COOP_OPERATION_COMPLETE_TIMEOUT:30s}
   game-snapshot:
     # A game whose last change is older than this when the service starts is closed rather than resumed
-    max-age: ${reference.faf.game-snapshot-max-age-ms}ms
+    max-age: ${GAME_SNAPSHOT_MAX_AGE:1d}
     # A failed write is retried after this, doubled after each further failure, until it has been tried this often
     max-snapshot-write-attempts: ${GAME_SNAPSHOT_WRITE_ATTEMPTS:5}
     snapshot-write-retry-backoff: ${GAME_SNAPSHOT_WRITE_RETRY_BACKOFF:100ms}
@@ -72,9 +72,6 @@ faf:
 reference:
   faf:
     instance-id: ${HOSTNAME:local}
-    # In milliseconds, the unit of a queue's message TTL. Also the message TTL of the durable queues that keep the
-    # messages changing games while the service restarts: an older message would only reach a game closed on restore
-    game-snapshot-max-age-ms: ${GAME_SNAPSHOT_MAX_AGE_MS:600000}
     lobby-exchange: ${LOBBY_EXCHANGE_NAME:faf-lobby}
     client-exchange: ${CLIENT_EXCHANGE_NAME:client-message}
     routing-key:
@@ -172,7 +169,6 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-          ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
           durable: true
@@ -189,7 +185,6 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-          ttl: ${reference.faf.game-snapshot-max-age-ms}
         exchange:
           name: ${reference.faf.client-exchange}
           durable: true
@@ -231,7 +226,6 @@ mp:
           durable: true
           exclusive: false
           auto-delete: false
-          ttl: ${reference.faf.game-snapshot-max-age-ms}
         consumer-exclusive: true
         routing-keys: ${reference.faf.routing-key.game-launch-request}
         pausable:

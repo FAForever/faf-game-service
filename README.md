@@ -203,8 +203,7 @@ The service records every open game so it can be restarted without dropping the 
    their players are freed and the results of a live game are recorded.
 
 The queues whose messages change games (`game-inbound`, `gpg-inbound`, `game-launch-request`) are durable and shared
-between restarts (single active consumer), with a message TTL of the same max age, so messages sent while the service
-restarts reach the restored games.
+between restarts (single active consumer) so messages sent while the service restarts reach the restored games.
 
 Snapshots carry a format version (`GameSnapshotRecorder.FORMAT_VERSION`); snapshots in another format are discarded.
 The snapshot database schema is owned by this repository and migrated by Flyway from
@@ -229,7 +228,7 @@ them.
 ### Inbound Channels
 
 The queues of channels that change games are durable, shared by every instance and restart (single active consumer)
-and keep messages for `GAME_SNAPSHOT_MAX_AGE_MS`. The others are exclusive, auto-delete queues suffixed with the
+and keep messages for `INBOUND_MESSAGE_TTL_MS`. The others are exclusive, auto-delete queues suffixed with the
 instance ID (`reference.faf.instance-id`, from `HOSTNAME`). Every channel except `lobby-schema-request` starts paused
 until the recorded games are restored.
 
@@ -382,28 +381,28 @@ The connection settings are only set for `prod` and `tiltservices`, because Dev 
 
 ### Environment Variables
 
-| Variable                            | Default Value        | Description                                                                                                   |
-|:------------------------------------|:---------------------|:--------------------------------------------------------------------------------------------------------------|
-| `LOBBY_DATABASE_HOST`               | `localhost`          | MariaDB (FAF database) host address                                                                           |
-| `LOBBY_DATABASE_PORT`               | `3306`               | MariaDB port                                                                                                  |
-| `LOBBY_DATABASE_NAME`               | `faf_lobby`          | MariaDB database name                                                                                         |
-| `SNAPSHOT_DATABASE_HOST`            | `localhost`          | PostgreSQL (game snapshots) host address                                                                      |
-| `SNAPSHOT_DATABASE_PORT`            | `5432`               | PostgreSQL port                                                                                               |
-| `SNAPSHOT_DATABASE_NAME`            | `faf-game-snapshots` | PostgreSQL database name                                                                                      |
-| `DATABASE_USERNAME`                 | `faf-game-service`   | Username for both databases                                                                                   |
-| `DATABASE_PASSWORD`                 | `banana`             | Password for both databases                                                                                   |
-| `RABBITMQ_HOST`                     | `localhost`          | RabbitMQ broker host                                                                                          |
-| `RABBITMQ_PORT`                     | `5672`               | RabbitMQ broker port                                                                                          |
-| `RABBITMQ_USER`                     | `faf-game-service`   | RabbitMQ username                                                                                             |
-| `RABBITMQ_PASSWORD`                 | `banana`             | RabbitMQ password                                                                                             |
-| `RABBITMQ_VHOST`                    | `/faf-core`          | RabbitMQ virtual host                                                                                         |
-| `HOSTNAME`                          | `local`              | Unique instance identifier (`reference.faf.instance-id`) used for queue naming                                |
-| `LOBBY_EXCHANGE_NAME`               | `faf-lobby`          | Exchange for messages between backend services                                                                |
-| `CLIENT_EXCHANGE_NAME`              | `client-message`     | Exchange for messages from and to clients                                                                     |
-| `MAX_MESSAGE_QUEUE_SIZE`            | `1000`               | Maximum queued GPGNet messages per game (`0` for unbounded)                                                   |
-| `GAME_SNAPSHOT_MAX_AGE_MS`          | `600000`             | Age after which a recorded game is closed instead of resumed on startup; also the durable queues' message TTL |
-| `GAME_SNAPSHOT_WRITE_ATTEMPTS`      | `5`                  | Attempts to write a game snapshot before giving up                                                            |
-| `GAME_SNAPSHOT_WRITE_RETRY_BACKOFF` | `100ms`              | Delay before retrying a failed snapshot write, doubled after each further failure                             |
+| Variable                            | Default Value        | Description                                                                                        |
+|:------------------------------------|:---------------------|:---------------------------------------------------------------------------------------------------|
+| `LOBBY_DATABASE_HOST`               | `localhost`          | MariaDB (FAF database) host address                                                                |
+| `LOBBY_DATABASE_PORT`               | `3306`               | MariaDB port                                                                                       |
+| `LOBBY_DATABASE_NAME`               | `faf_lobby`          | MariaDB database name                                                                              |
+| `SNAPSHOT_DATABASE_HOST`            | `localhost`          | PostgreSQL (game snapshots) host address                                                           |
+| `SNAPSHOT_DATABASE_PORT`            | `5432`               | PostgreSQL port                                                                                    |
+| `SNAPSHOT_DATABASE_NAME`            | `faf-game-snapshots` | PostgreSQL database name                                                                           |
+| `DATABASE_USERNAME`                 | `faf-game-service`   | Username for both databases                                                                        |
+| `DATABASE_PASSWORD`                 | `banana`             | Password for both databases                                                                        |
+| `RABBITMQ_HOST`                     | `localhost`          | RabbitMQ broker host                                                                               |
+| `RABBITMQ_PORT`                     | `5672`               | RabbitMQ broker port                                                                               |
+| `RABBITMQ_USER`                     | `faf-game-service`   | RabbitMQ username                                                                                  |
+| `RABBITMQ_PASSWORD`                 | `banana`             | RabbitMQ password                                                                                  |
+| `RABBITMQ_VHOST`                    | `/faf-core`          | RabbitMQ virtual host                                                                              |
+| `HOSTNAME`                          | `local`              | Unique instance identifier (`reference.faf.instance-id`) used for queue naming                     |
+| `LOBBY_EXCHANGE_NAME`               | `faf-lobby`          | Exchange for messages between backend services                                                     |
+| `CLIENT_EXCHANGE_NAME`              | `client-message`     | Exchange for messages from and to clients                                                          |
+| `MAX_MESSAGE_QUEUE_SIZE`            | `1000`               | Maximum queued GPGNet messages per game (`0` for unbounded)                                        |
+| `GAME_SNAPSHOT_MAX_AGE`             | `1d`                 | Age after which a recorded game is closed instead of resumed on startup                            |
+| `GAME_SNAPSHOT_WRITE_ATTEMPTS`      | `5`                  | Attempts to write a game snapshot before giving up                                                 |
+| `GAME_SNAPSHOT_WRITE_RETRY_BACKOFF` | `100ms`              | Delay before retrying a failed snapshot write, doubled after each further failure                  |
 
 ### Database Version Check
 

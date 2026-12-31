@@ -146,7 +146,6 @@ class RabbitMQTestClient {
             return next(routingKey, _ -> true);
         }
 
-        /// Drops the messages before the match.
         public Received next(String routingKey, Predicate<Received> filter) throws InterruptedException {
             List<Received> dropped = new ArrayList<>();
             long deadline = System.nanoTime() + TIMEOUT.toNanos();

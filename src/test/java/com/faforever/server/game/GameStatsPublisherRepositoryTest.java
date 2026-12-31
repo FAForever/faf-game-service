@@ -42,7 +42,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-/// Tests the finish stats logic in [GameStatsPublisherRepository]'s default methods; the queries are mocked.
 class GameStatsPublisherRepositoryTest {
 
     private static final int GAME_ID = 101;

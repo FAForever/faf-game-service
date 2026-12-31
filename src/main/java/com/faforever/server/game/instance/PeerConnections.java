@@ -13,8 +13,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/// The peer connections each player's game reports having established with the other players' games.
-///
 /// Every player reports its own side of a connection, so a connection one player reports says nothing about what its
 /// peer reported. Not thread safe: [GameHandler] only uses it with the game lock held.
 @Slf4j

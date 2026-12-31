@@ -25,8 +25,6 @@ import org.eclipse.microprofile.reactive.messaging.Incoming;
 
 import java.nio.charset.StandardCharsets;
 
-/// Handles players hosting, joining and reconnecting to games, moving them through [PlayerGameStateRegistry] as
-/// they enter games in the [GameRegistry].
 @Slf4j
 @ApplicationScoped
 public class GameMessageHandler {

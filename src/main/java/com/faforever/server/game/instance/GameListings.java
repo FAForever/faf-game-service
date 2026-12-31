@@ -23,7 +23,6 @@ import java.util.Set;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
 
-/// Builds how a game is listed to players in the lobby, and who it is listed to.
 final class GameListings {
 
     private GameListings() {}

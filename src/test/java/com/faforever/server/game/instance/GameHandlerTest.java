@@ -103,6 +103,7 @@ import static org.mockito.Mockito.when;
 @TestConfigProperty(key = "faf.service-game.launch-timeout", value = GameHandlerTest.LAUNCH_TIMEOUT_SETTING)
 @TestConfigProperty(key = "faf.coop.operation-complete-timeout",
                     value = GameHandlerTest.OPERATION_COMPLETE_TIMEOUT_SETTING)
+@TestConfigProperty(key = "faf.lobby.reconnect-timeout", value = GameHandlerTest.LOBBY_RECONNECT_TIMEOUT_SETTING)
 class GameHandlerTest {
 
     /// Longer than the disconnect grace period, so the tests of a service game's other timeouts aren't cut short.
@@ -112,6 +113,9 @@ class GameHandlerTest {
     private static final Duration SHORT_LAUNCH_TIMEOUT = Duration.ofMinutes(1);
     static final String OPERATION_COMPLETE_TIMEOUT_SETTING = "30s";
     private static final Duration OPERATION_COMPLETE_TIMEOUT = Duration.ofSeconds(30);
+    /// Shorter than the disconnect grace period, so the tests tell the two apart.
+    static final String LOBBY_RECONNECT_TIMEOUT_SETTING = "3m";
+    private static final Duration LOBBY_RECONNECT_TIMEOUT = Duration.ofMinutes(3);
 
     private static final int MAX_BUFFERED_MESSAGES = 2;
     private static final int GAME_ID = 101;
@@ -289,7 +293,6 @@ class GameHandlerTest {
         initialize(gameDetails());
     }
 
-    /// Creates the game handler under test for a game with the given details.
     private void initialize(GameDetails gameDetails) {
         initialize(gameDetails, GameSetup.AdditionalDetails.None.INSTANCE);
     }
@@ -317,7 +320,6 @@ class GameHandlerTest {
         assertTrue(gameHandler.removePlayerSession(sessionId(player), player.id()));
     }
 
-    /// Launches the host and has them reach the lobby, which hosts the game.
     private void hostLobby() {
         hostLobby(gameDetails());
     }
@@ -328,7 +330,6 @@ class GameHandlerTest {
         send(HOST, gameState(GPGMessage.GameState.Value.Known.LOBBY));
     }
 
-    /// Launches the player into an already hosted lobby and has them reach the lobby, which joins them to the game.
     private void joinLobby(GamePlayer player) {
         launch(player);
         send(player, gameState(GPGMessage.GameState.Value.Known.LOBBY));
@@ -1435,7 +1436,6 @@ class GameHandlerTest {
     @Nested
     class LaunchTimeout {
 
-        /// A service game the host, the player and the other player joined.
         private void serviceLobby() {
             hostLobby(serviceGameDetails());
             joinLobby(PLAYER);
@@ -1586,7 +1586,138 @@ class GameHandlerTest {
 
             assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
             assertTrue(recordedEvents.ofType(GameLifecycleEvent.class).isEmpty());
+        }
+
+        @Test
+        void testNonHostNotReconnectingToLobbyIsRemoved() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            disconnect(PLAYER);
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT.minusSeconds(1));
+
             assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+
+            scheduledExecutorService.advance(Duration.ofSeconds(1));
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(gameSettings).removePlayer(PLAYER.id());
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+        }
+
+        @Test
+        void testPlayerRestoringConnectionToLobbyIsNotRemoved() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+
+            assertEquals(GameHandler.RestoreResult.RESTORED,
+                         gameHandler.updatePlayerSession(PLAYER.id(), NEW_SESSION_ID));
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT.multipliedBy(2));
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+        }
+
+        @Test
+        void testSessionReportedAgainKeepsPlayerInLobby() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+
+            gameHandler.refreshPlayerSession(PLAYER.id(), PLAYER_SESSION_ID);
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT.multipliedBy(2));
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+        }
+
+        @Test
+        void testDisconnectedPlayerKeptOnceGameLaunched() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+
+            send(HOST, gameState(GPGMessage.GameState.Value.Known.LAUNCHING));
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT);
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
+        }
+
+        @Test
+        void testPlayerDisconnectedFromServiceGameLobbyIsLeftToLaunchTimeout() {
+            hostLobby(serviceGameDetails());
+            joinLobby(PLAYER);
+
+            disconnect(PLAYER);
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT);
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+        }
+
+        @Test
+        void testReleasingDisconnectedPlayerRemovesThem() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+
+            assertTrue(gameHandler.releaseDisconnectedPlayer(PLAYER.id()));
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            verify(gpgEmitter).send(gpgTo(HOST, new GPGMessage.DisconnectFromPeer(PLAYER.id())));
+            assertEquals(GameHandlerState.LOBBY, gameHandler.getState());
+        }
+
+        @Test
+        void testReleasedPlayerCanJoinLobbyAgainFromNewSession() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(PLAYER);
+            gameHandler.releaseDisconnectedPlayer(PLAYER.id());
+
+            assertEquals(GameHandler.StartResult.STARTED,
+                         gameHandler.startPlayer(new PlayerLaunchDetails.Manual(NEW_SESSION_ID, PLAYER)));
+        }
+
+        @Test
+        void testReleasingConnectedPlayerKeepsThem() {
+            hostLobby();
+            joinLobby(PLAYER);
+
+            assertFalse(gameHandler.releaseDisconnectedPlayer(PLAYER.id()));
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+        }
+
+        @Test
+        void testReleasingPlayerNotInGame() {
+            hostLobby();
+
+            assertTrue(gameHandler.releaseDisconnectedPlayer(PLAYER.id()));
+        }
+
+        @Test
+        void testReleasingDisconnectedHostClosesLobby() {
+            hostLobby();
+            joinLobby(PLAYER);
+            disconnect(HOST);
+
+            assertTrue(gameHandler.releaseDisconnectedPlayer(HOST.id()));
+
+            assertEquals(List.of(new GameLifecycleEvent.Cancelled(GAME_ID, Set.of())),
+                         recordedEvents.ofType(GameLifecycleEvent.class));
+        }
+
+        @Test
+        void testReleasingDisconnectedPlayerFromLiveGame() {
+            startLiveGame();
+            disconnect(PLAYER);
+
+            assertTrue(gameHandler.releaseDisconnectedPlayer(PLAYER.id()));
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            assertEquals(GameHandlerState.LIVE, gameHandler.getState());
         }
 
         @Test
@@ -2585,7 +2716,6 @@ class GameHandlerTest {
             return new GameSnapshot.Player(player, sessionId(player), PlayerConnectionStage.JOINED);
         }
 
-        /// A lobby the host and the player have joined.
         private static GameSnapshot lobbySnapshot() {
             return snapshot(GameHandlerState.LOBBY, List.of(joined(HOST), joined(PLAYER)), NO_RESULTS);
         }
@@ -2594,7 +2724,6 @@ class GameHandlerTest {
             restore(gameDetails(), snapshot);
         }
 
-        /// Creates the game handler under test as restored from `snapshot`.
         private void restore(GameDetails gameDetails, GameSnapshot snapshot) {
             initialize(gameDetails, new GameSetup.AdditionalDetails.Snapshot(snapshot));
         }
@@ -2845,6 +2974,28 @@ class GameHandlerTest {
             scheduledExecutorService.advance(DISCONNECT_GRACE_PERIOD);
 
             assertFalse(closed());
+        }
+
+        @Test
+        void testRestoredLobbyPlayerNotReconnectingIsRemoved() {
+            restore(lobbySnapshot());
+            gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
+
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT);
+
+            assertTrue(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
+            assertFalse(closed());
+        }
+
+        @Test
+        void testRestoredLobbyPlayerReconnectingIsKept() {
+            restore(lobbySnapshot());
+            gameHandler.refreshPlayerSession(HOST.id(), HOST_SESSION_ID);
+            gameHandler.refreshPlayerSession(PLAYER.id(), PLAYER_SESSION_ID);
+
+            scheduledExecutorService.advance(LOBBY_RECONNECT_TIMEOUT);
+
+            assertFalse(recordedEvents.contains(new GamePlayerEvent.Left(GAME_ID, PLAYER.id())));
         }
 
         @Test

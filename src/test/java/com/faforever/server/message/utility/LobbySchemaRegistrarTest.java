@@ -72,8 +72,6 @@ public class LobbySchemaRegistrarTest {
                             key(Direction.INBOUND, "game", "restore_game_session")), registered);
     }
 
-    // ---- Inbound: game_host ----
-
     @Test
     void testGameHostWithAllFieldsIsValid() {
         assertValid(Direction.INBOUND, "game_host", """
@@ -163,8 +161,6 @@ public class LobbySchemaRegistrarTest {
                                                     """);
     }
 
-    // ---- Inbound: game_join ----
-
     @Test
     void testGameJoinWithPasswordIsValid() {
         assertValid(Direction.INBOUND, "game_join", """
@@ -186,16 +182,12 @@ public class LobbySchemaRegistrarTest {
                                                     """);
     }
 
-    // ---- Inbound: restore_game_session ----
-
     @Test
     void testRestoreGameSessionIsValid() {
         assertValid(Direction.INBOUND, "restore_game_session", """
                                                                {"command": "restore_game_session", "request_id": "req-9", "game_id": 42}
                                                                """);
     }
-
-    // ---- Inbound: invalid game_host ----
 
     @Test
     void testGameHostWithoutCommandIsInvalid() {
@@ -417,8 +409,6 @@ public class LobbySchemaRegistrarTest {
                                                       """);
     }
 
-    // ---- Inbound: invalid game_join ----
-
     @Test
     void testGameJoinWithWrongCommandIsInvalid() {
         assertInvalid(Direction.INBOUND, "game_join", """
@@ -475,8 +465,6 @@ public class LobbySchemaRegistrarTest {
                                                       """);
     }
 
-    // ---- Inbound: invalid restore_game_session ----
-
     @Test
     void testRestoreGameSessionWithWrongCommandIsInvalid() {
         assertInvalid(Direction.INBOUND, "restore_game_session", """
@@ -519,16 +507,12 @@ public class LobbySchemaRegistrarTest {
                                                                  """);
     }
 
-    // ---- Outbound: game_join_failed ----
-
     @Test
     void testGameJoinFailedIsValid() {
         assertValid(Direction.OUTBOUND, "game_join_failed", """
                                                             {"command": "game_join_failed", "reason": "Game is full", "uid": 42}
                                                             """);
     }
-
-    // ---- Outbound: game_host_failed ----
 
     @Test
     void testGameHostFailedIsValid() {
@@ -544,8 +528,6 @@ public class LobbySchemaRegistrarTest {
                                                               """);
     }
 
-    // ---- Outbound: game_restore_failed ----
-
     @Test
     void testGameRestoreFailedIsValid() {
         assertValid(Direction.OUTBOUND, "game_restore_failed", """
@@ -559,8 +541,6 @@ public class LobbySchemaRegistrarTest {
                                                                  {"command": "game_restore_failed", "request_id": "1234", "reason": "game_not_found"}
                                                                  """);
     }
-
-    // ---- Outbound: game_launch ----
 
     @Test
     void testGameLaunchWithAllFieldsIsValid() {
@@ -684,8 +664,6 @@ public class LobbySchemaRegistrarTest {
         assertValid(Direction.OUTBOUND, "game_launch", gameLaunch("0", "custom", "civilian"));
     }
 
-    // ---- Outbound: game_info ----
-
     @Test
     void testGameInfoWithEmptyListIsValid() {
         assertValid(Direction.OUTBOUND, "game_info", """
@@ -808,7 +786,7 @@ public class LobbySchemaRegistrarTest {
         assertValid(Direction.OUTBOUND, "game_info", gameInfo("custom", "public", "closed"));
     }
 
-    // ---- Outbound: the application's own messages, serialized with its JsonMapper ----
+    // The application's own messages, serialized with its JsonMapper
 
     private static final GameInfo FULL_GAME_INFO = new GameInfo(5, "Test Game", "host",
                                                                 GameType.PlayerControlled.CUSTOM, 8, 3,

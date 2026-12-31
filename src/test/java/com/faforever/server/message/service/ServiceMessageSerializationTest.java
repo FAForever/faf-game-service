@@ -31,8 +31,6 @@ class ServiceMessageSerializationTest {
     @Inject
     JsonMapper jsonMapper;
 
-    // ---- PlayerLockRequest (inbound) ----
-
     @Test
     void deserializePlayerLockAcquireRequest() {
         PlayerLockRequest request = jsonMapper.readValue("""
@@ -76,8 +74,6 @@ class ServiceMessageSerializationTest {
                                                                  """, PlayerLockRequest.class));
     }
 
-    // ---- PlayerLockResponse (outbound) ----
-
     @Test
     void serializePlayerLockAcceptedResponse() throws JSONException {
         String json = jsonMapper.writeValueAsString(
@@ -97,8 +93,6 @@ class ServiceMessageSerializationTest {
                                 {"request_id": "abc", "state": {"@type": "rejected"}}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
-
-    // ---- ServiceGameRequest (inbound) ----
 
     @Test
     void deserializeServiceGameRequest() {
@@ -138,8 +132,6 @@ class ServiceMessageSerializationTest {
                         new ServiceGameRequest.LaunchParameters(200, 2, 2, 3, Faction.CYBRAN)))));
     }
 
-    // ---- ServiceGameResponse (outbound) ----
-
     @Test
     void serializeServiceGameAcceptedResponse() throws JSONException {
         String json = jsonMapper.writeValueAsString(
@@ -159,8 +151,6 @@ class ServiceMessageSerializationTest {
                                 {"request_id": "abc", "state": {"@type": "rejected"}}
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
-
-    // ---- GameLaunchResult (outbound) ----
 
     @Test
     void serializeGameLaunchSuccess() throws JSONException {
@@ -198,8 +188,6 @@ class ServiceMessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
-    // ---- GameResultsCreate (outbound) ----
-
     @Test
     void serializeGameResultsCreate() throws JSONException {
         String json = jsonMapper.writeValueAsString(new GameResultsCreate(7, "ladder_1v1"));
@@ -209,7 +197,7 @@ class ServiceMessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
-    // ---- AchievementUpdate and EventUpdate (outbound, read by the FAF API in camelCase) ----
+    // AchievementUpdate and EventUpdate are read by the FAF API in camelCase
 
     @Test
     void serializeAchievementIncrement() throws JSONException {
@@ -257,8 +245,6 @@ class ServiceMessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
-    // ---- RatingUpdate (inbound) ----
-
     @Test
     void deserializeRatingUpdateIgnoringUnmappedFields() {
         RatingUpdate update = jsonMapper.readValue("""
@@ -276,8 +262,6 @@ class ServiceMessageSerializationTest {
 
         assertThat(update, equalTo(new RatingUpdate(7, 42, "ladder_1v1", 1600.5, 90.25)));
     }
-
-    // ---- PlayerSessionState (inbound) ----
 
     @Test
     void deserializeNewPlayerSessionState() {
@@ -338,8 +322,6 @@ class ServiceMessageSerializationTest {
         assertThat(state.ipAddress(), equalTo("unknown"));
     }
 
-    // ---- InboundGameMessage (inbound) ----
-
     @Test
     void deserializeInboundGameMessage() {
         InboundGameMessage<GameMessage.Client> message = jsonMapper.readValue("""
@@ -359,8 +341,6 @@ class ServiceMessageSerializationTest {
                 100, 42, new GameMessage.JoinGameRequest("abc", 7, null))));
     }
 
-    // ---- InboundGPGMessage (inbound) ----
-
     @Test
     void deserializeInboundGPGMessage() {
         InboundGPGMessage<GPGMessage.Client> message = jsonMapper.readValue("""
@@ -378,8 +358,6 @@ class ServiceMessageSerializationTest {
         assertThat(message, equalTo(new InboundGPGMessage<>(
                 100, 42, new GPGMessage.Wrapped<GPGMessage.Client>(new GPGMessage.Chat("hello")))));
     }
-
-    // ---- OutboundGameMessage (outbound) ----
 
     @Test
     void serializeOutboundGameMessageForSession() throws JSONException {
@@ -420,8 +398,6 @@ class ServiceMessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
-    // ---- OutboundGPGMessage (outbound) ----
-
     @Test
     void serializeOutboundGPGMessageForSession() throws JSONException {
         String json = jsonMapper.writeValueAsString(
@@ -434,8 +410,6 @@ class ServiceMessageSerializationTest {
                                 }
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
-
-    // ---- LobbySchemaDetails (outbound) ----
 
     @Test
     void serializeInboundLobbySchemaDetails() throws JSONException {

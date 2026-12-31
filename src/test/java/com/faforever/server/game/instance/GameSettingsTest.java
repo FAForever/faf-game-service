@@ -139,8 +139,6 @@ class GameSettingsTest {
 
     static final List<String> VALID_SCENARIO_FILES = List.of(
             "/maps/gap of rohan.v0001/gap of rohan_scenario.lua",
-            "/maps\\gap of rohan.v0001\\gap of rohan_scenario.lua",
-            "\\maps\\gap of rohan.v0001\\gap of rohan_scenario.lua",
             "/MAPS/gap of rohan.v0001/gap of rohan_scenario.lua");
 
     @ParameterizedTest
@@ -149,6 +147,17 @@ class GameSettingsTest {
         apply(new GameOption.ScenarioFile(scenarioFile));
 
         assertThat(gameSettings.getMapFolderName(), is("gap of rohan.v0001"));
+    }
+
+    @Test
+    void testScenarioFileSetsMapFolderNameEscapedCharacters() {
+        apply(new GameOption.ScenarioFile("/maps\neroxis_map_generator\neroxis_map_generator.lua"));
+
+        assertThat(gameSettings.getMapFolderName(), is("neroxis_map_generator"));
+
+        apply(new GameOption.ScenarioFile("/maps\twin rivers\twin rivers.lua"));
+
+        assertThat(gameSettings.getMapFolderName(), is("twin rivers"));
     }
 
     static final List<String> INVALID_SCENARIO_FILES = List.of(

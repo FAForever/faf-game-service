@@ -76,7 +76,7 @@ class GameSettings {
     /// @param scenarioFile the path the game sends, `/maps/<folder>/<name>_scenario.lua`; games on Windows send `\`
     ///                     separators after the first, so both are split on
     private static @Nullable String checkedMapFolderName(String scenarioFile) {
-        String[] segments = scenarioFile.split("[/\\\\]", -1);
+        String[] segments = scenarioFile.replace("\n", "/n").replace("\t", "/t").split("/", -1);
         if (segments.length != 4 || !segments[0].isEmpty() || !segments[1].equalsIgnoreCase("maps")) {
             return null;
         }

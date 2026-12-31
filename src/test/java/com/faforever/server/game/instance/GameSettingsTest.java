@@ -137,16 +137,25 @@ class GameSettingsTest {
         assertThat(gameSettings.getGameTitle(), is("Test Game"));
     }
 
-    @Test
-    void testScenarioFileSetsMapFolderName() {
-        apply(new GameOption.ScenarioFile("/maps/gap of rohan.v0001/gap of rohan_scenario.lua"));
+    static final List<String> VALID_SCENARIO_FILES = List.of(
+            "/maps/gap of rohan.v0001/gap of rohan_scenario.lua",
+            "/maps\\gap of rohan.v0001\\gap of rohan_scenario.lua",
+            "\\maps\\gap of rohan.v0001\\gap of rohan_scenario.lua",
+            "/MAPS/gap of rohan.v0001/gap of rohan_scenario.lua");
+
+    @ParameterizedTest
+    @FieldSource("VALID_SCENARIO_FILES")
+    void testScenarioFileSetsMapFolderName(@SkipInject String scenarioFile) {
+        apply(new GameOption.ScenarioFile(scenarioFile));
 
         assertThat(gameSettings.getMapFolderName(), is("gap of rohan.v0001"));
     }
 
     static final List<String> INVALID_SCENARIO_FILES = List.of(
             "/maps/../evil_scenario.lua",
+            "/maps\\..\\evil_scenario.lua",
             "/maps/..\\..\\evil/evil_scenario.lua",
+            "/maps\\a\\b\\b_scenario.lua",
             "/maps/a/b/b_scenario.lua",
             "/maps/scmp_002",
             "maps/scmp_002/scmp_002_scenario.lua",

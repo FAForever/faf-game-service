@@ -138,6 +138,32 @@ class GameSettingsTest {
     }
 
     @Test
+    void testScenarioFileSetsMapFolderName() {
+        apply(new GameOption.ScenarioFile("/maps/gap of rohan.v0001/gap of rohan_scenario.lua"));
+
+        assertThat(gameSettings.getMapFolderName(), is("gap of rohan.v0001"));
+    }
+
+    static final List<String> INVALID_SCENARIO_FILES = List.of(
+            "/maps/../evil_scenario.lua",
+            "/maps/..\\..\\evil/evil_scenario.lua",
+            "/maps/a/b/b_scenario.lua",
+            "/maps/scmp_002",
+            "maps/scmp_002/scmp_002_scenario.lua",
+            "/mods/scmp_002/scmp_002_scenario.lua",
+            "/maps//_scenario.lua",
+            "/maps/scmp_002?query/scmp_002_scenario.lua",
+            "");
+
+    @ParameterizedTest
+    @FieldSource("INVALID_SCENARIO_FILES")
+    void testInvalidScenarioFileIsIgnored(@SkipInject String scenarioFile) {
+        apply(new GameOption.ScenarioFile(scenarioFile));
+
+        assertThat(gameSettings.getMapFolderName(), is(MAP_FOLDER_NAME));
+    }
+
+    @Test
     void testLaunchStatsHaveSimModUids() {
         when(gameSettingsRepository.findMod("uid-1")).thenReturn(new SimMod.Vault("uid-1", "Mod", true));
         when(gameSettingsRepository.findMod("uid-2")).thenReturn(new SimMod.Unknown("uid-2"));

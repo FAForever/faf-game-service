@@ -291,6 +291,20 @@ class GameMessageHandlerTest {
                                           "title_not_ascii");
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"..", "../../evil", "..\\..\\evil", "scmp_007?query"})
+        void testInvalidMapNameRejected(@SkipInject String mapName) {
+            assertRejectedBeforeLaunching(hostRequest(TITLE, mapName, null, GameVisibility.PUBLIC),
+                                          "invalid_map_name");
+        }
+
+        @Test
+        void testLegacyMapNameAccepted() {
+            assertTrue(host(hostRequest(TITLE, "gap of rohan.v0001", null, GameVisibility.PUBLIC)));
+
+            verify(gameRegistry).create(TITLE, "gap of rohan.v0001", gameDetails(new Visibility.Public(Set.of())));
+        }
+
         @Test
         void testUnknownFeaturedModRejected() {
             assertRejectedBeforeLaunching(hostRequest(TITLE, MAP_NAME, "unknown", GameVisibility.PUBLIC),

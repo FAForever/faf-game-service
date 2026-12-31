@@ -329,9 +329,9 @@ public class GameHandler {
         } catch (RejectedExecutionException e) {
             try (MDCScope _ = gameMdcScope()) {
                 if (gpgMessageExecutor.isShutdown()) {
-                    LOG.info("Dropping gpg message {} queued after game closed", commandName(message));
+                    LOG.info("Dropping gpg message queued after game closed: {}", commandName(message));
                 } else {
-                    LOG.warn("Unable to queue gpg message {} due to full capacity", commandName(message));
+                    LOG.warn("Unable to queue gpg message due to full capacity: {}", commandName(message));
                     gameMetrics.gpgMessageDropped();
                 }
             }
@@ -419,7 +419,7 @@ public class GameHandler {
                                              MDCInterceptor.COMMAND, command))) {
             gameMetrics.timeGpgMessage(command, () -> handleGPGMessage(message));
         } catch (RuntimeException e) {
-            LOG.warn("Unable to process gpg message {}", command, e);
+            LOG.warn("Unable to process gpg message {}", message.message().content(), e);
         }
     }
 

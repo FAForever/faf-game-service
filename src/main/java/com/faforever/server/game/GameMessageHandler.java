@@ -55,7 +55,7 @@ public class GameMessageHandler {
         try {
             success = processRequest(request);
         } catch (RuntimeException e) {
-            LOG.warn("Unable to process {} request", request.message().command(), e);
+            LOG.warn("Unable to process request {}", request.message(), e);
             throw e;
         } finally {
             gameMetrics.recordGameAction(actionType(request.message()), success);
@@ -105,6 +105,9 @@ public class GameMessageHandler {
         String mapName = hostMessage.mapName();
         if (mapName == null) {
             mapName = "scmp_007";
+        } else if (!MapNameValidator.isValid(mapName)) {
+            LOG.warn("Invalid map name {}", mapName);
+            return hostFailed(sessionId, requestId, "invalid_map_name");
         }
 
         Integer ratingMax = hostMessage.ratingMax();

@@ -2,6 +2,7 @@ package com.faforever.server.game.instance;
 
 import com.faforever.server.domain.GameValidity;
 import com.faforever.server.domain.GameVictory;
+import com.faforever.server.game.MapNameValidator;
 import com.faforever.server.game.dto.GamePlayer;
 import com.faforever.server.game.dto.GameSnapshot;
 import com.faforever.server.game.dto.setting.FAFMap;
@@ -18,7 +19,6 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.Nullable;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -73,6 +73,16 @@ class GameSettings {
         return stripped.length() > MAX_TITLE_LENGTH ? stripped.substring(0, MAX_TITLE_LENGTH) : stripped;
     }
 
+    /// @param scenarioFile the path the game sends, `/maps/<folder>/<name>_scenario.lua`; split on `/`
+    private static @Nullable String checkedMapFolderName(String scenarioFile) {
+        String[] segments = scenarioFile.split("/", -1);
+        if (segments.length != 4 || !segments[0].isEmpty() || !segments[1].equalsIgnoreCase("maps")) {
+            return null;
+        }
+        String folderName = segments[2];
+        return MapNameValidator.isValid(folderName) ? folderName : null;
+    }
+
     void processGameSetting(GPGMessage.Client.GameSetting gameSetting) {
         switch (gameSetting) {
             case GPGMessage.Client.SlotSetting slotSetting -> handleSlotSetting(slotSetting);
@@ -90,7 +100,14 @@ class GameSettings {
     @SuppressWarnings("unchecked")
     private void handleGameOption(GameOption<?> gameOption) {
         switch (gameOption) {
-            case GameOption.ScenarioFile(String value) -> mapFolderName = Path.of(value).getName(1).toString();
+            case GameOption.ScenarioFile(String value) -> {
+                String scenarioMapFolderName = checkedMapFolderName(value);
+                if (scenarioMapFolderName == null) {
+                    LOG.warn("Ignoring invalid scenario file {}", value);
+                } else {
+                    mapFolderName = scenarioMapFolderName;
+                }
+            }
             case GameOption.Title(String value) -> {
                 if (isValidTitle(value)) {
                     gameTitle = normalizeTitle(value);

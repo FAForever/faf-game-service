@@ -63,7 +63,6 @@ class PlayerGameStateRegistryTest {
     @InjectMock
     GameObjectRepository gameObjectRepository;
 
-    /// The state a lock acquired now for `gameType` has.
     private Locked lockedFromNow(GameType.ServiceControlled gameType) {
         return new Locked(gameType, instantSource.instant().plus(LOCK_DURATION));
     }
@@ -76,7 +75,6 @@ class PlayerGameStateRegistryTest {
         return registry.tryPrepareStart(PLAYER_ID, MATCHMAKER, startId);
     }
 
-    /// A game handler for `gameId` that launches players successfully.
     private static GameHandler gameHandler() {
         GameHandler gameHandler = Mockito.mock(GameHandler.class);
         when(gameHandler.getGameId()).thenReturn(GAME_ID);
@@ -654,7 +652,7 @@ class PlayerGameStateRegistryTest {
         }
 
         @Test
-        void testSessionGoneMarksPlayerDisconnected() {
+        void testSessionGoneMarksPlayerDisconnectedAndKeepsPlaying() {
             GameHandler gameHandler = gameHandler();
             when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
             when(gameHandler.removePlayerSession(SESSION_ID, PLAYER_ID)).thenReturn(true);
@@ -664,18 +662,20 @@ class PlayerGameStateRegistryTest {
 
             verify(gameObjectRepository).evictPlayerFromCache(PLAYER_ID);
             verify(gameHandler).removePlayerSession(SESSION_ID, PLAYER_ID);
-            assertNoState();
+            assertState(new Playing(GAME_ID));
         }
 
         @Test
-        void testSessionGoneRejectedByGameKeepsPlaying() {
+        void testSessionReportedAgainAfterGoneReconnectsToGame() {
             GameHandler gameHandler = gameHandler();
             when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
-            when(gameHandler.removePlayerSession(SESSION_ID, PLAYER_ID)).thenReturn(false);
+            when(gameHandler.removePlayerSession(SESSION_ID, PLAYER_ID)).thenReturn(true);
             play(GAME_ID);
-
             sessionGone();
 
+            registry.onSessionExisting(new PlayerSessionLifecycleEvent.Existing(PLAYER_ID, SESSION_ID));
+
+            verify(gameHandler).refreshPlayerSession(PLAYER_ID, SESSION_ID);
             assertState(new Playing(GAME_ID));
         }
 
@@ -732,8 +732,9 @@ class PlayerGameStateRegistryTest {
     @Nested
     class StartAfterDisconnect {
 
-        private static final long NEW_SESSION_ID = 20;
         private static final StartId HOST_START_ID = new StartId.Host("host-request");
+
+        private final GameHandler gameHandler = gameHandler();
 
         private void sessionGone(long sessionId) {
             registry.onSessionGone(new PlayerSessionLifecycleEvent.Gone(PLAYER_ID, sessionId));
@@ -743,16 +744,75 @@ class PlayerGameStateRegistryTest {
             return registry.tryPrepareStart(PLAYER_ID, GameType.PlayerControlled.CUSTOM, HOST_START_ID);
         }
 
-        @Test
-        void testDisconnectFromGameFreesPlayerImmediately() {
-            GameHandler gameHandler = gameHandler();
+        private void playDisconnectedGame() {
             when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
-            when(gameHandler.removePlayerSession(SESSION_ID, PLAYER_ID)).thenReturn(true);
+            when(gameHandler.releaseDisconnectedPlayer(PLAYER_ID)).thenReturn(true);
             play(GAME_ID);
-
             sessionGone(SESSION_ID);
+        }
+
+        @Test
+        void testHostingAfterDisconnectLeavesGame() {
+            playDisconnectedGame();
 
             assertTrue(canStart());
+
+            verify(gameHandler).releaseDisconnectedPlayer(PLAYER_ID);
+            assertState(new Starting(HOST_START_ID));
+        }
+
+        @Test
+        void testJoiningAfterDisconnectLeavesGame() {
+            playDisconnectedGame();
+            GameHandler otherGame = Mockito.mock(GameHandler.class);
+            when(otherGame.getGameId()).thenReturn(OTHER_GAME_ID);
+            when(otherGame.startPlayer(any())).thenReturn(GameHandler.StartResult.STARTED);
+
+            assertTrue(registry.start(otherGame, PLAYER_LAUNCH_DETAILS, null));
+
+            verify(gameHandler).releaseDisconnectedPlayer(PLAYER_ID);
+            assertState(new Playing(OTHER_GAME_ID));
+        }
+
+        @Test
+        void testRejoiningSameGameAfterDisconnectStartsPlayerAgain() {
+            playDisconnectedGame();
+
+            assertTrue(registry.start(gameHandler, PLAYER_LAUNCH_DETAILS, null));
+
+            verify(gameHandler).releaseDisconnectedPlayer(PLAYER_ID);
+            verify(gameHandler).startPlayer(PLAYER_LAUNCH_DETAILS);
+            assertState(new Playing(GAME_ID));
+        }
+
+        @Test
+        void testLockingAfterDisconnectLeavesGame() {
+            playDisconnectedGame();
+
+            assertTrue(lock(MATCHMAKER));
+
+            assertState(lockedFromNow(MATCHMAKER));
+        }
+
+        @Test
+        void testStartingWhileConnectedToGameRejected() {
+            when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
+            when(gameHandler.releaseDisconnectedPlayer(PLAYER_ID)).thenReturn(false);
+            play(GAME_ID);
+
+            assertFalse(canStart());
+
+            assertState(new Playing(GAME_ID));
+        }
+
+        @Test
+        void testRestoringAfterDisconnectKeepsGame() {
+            playDisconnectedGame();
+
+            assertTrue(registry.tryRestore(PLAYER_ID, GAME_ID));
+
+            verify(gameHandler, never()).releaseDisconnectedPlayer(anyInt());
+            assertState(new Playing(GAME_ID));
         }
 
         @Test
@@ -769,25 +829,7 @@ class PlayerGameStateRegistryTest {
         }
 
         @Test
-        void testDisconnectOfReplacedSessionWaitsForCurrentSession() {
-            GameHandler gameHandler = gameHandler();
-            when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
-            when(gameHandler.removePlayerSession(SESSION_ID, PLAYER_ID)).thenReturn(false);
-            when(gameHandler.removePlayerSession(NEW_SESSION_ID, PLAYER_ID)).thenReturn(true);
-            play(GAME_ID);
-
-            sessionGone(SESSION_ID);
-
-            assertFalse(canStart());
-
-            sessionGone(NEW_SESSION_ID);
-
-            assertTrue(canStart());
-        }
-
-        @Test
         void testGameClosingFreesDisconnectedPlayer() {
-            GameHandler gameHandler = gameHandler();
             when(gameRegistry.get(GAME_ID)).thenReturn(gameHandler);
             when(gameRegistry.contains(GAME_ID)).thenReturn(true);
             play(GAME_ID);

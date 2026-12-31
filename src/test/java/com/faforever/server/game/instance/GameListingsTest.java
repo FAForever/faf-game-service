@@ -81,7 +81,6 @@ class GameListingsTest {
             when(gameSettings.getTeamPlayerMap()).thenReturn(Map.of());
         }
 
-        /// Looks up players as connected to the game only if they are among `connected`.
         private static IntFunction<@Nullable GamePlayer> connected(GamePlayer... connected) {
             return playerId -> Set.of(connected)
                                   .stream()

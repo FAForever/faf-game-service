@@ -134,9 +134,10 @@ the `GameSetup`) as a static nested class of the test that uses it, so the integ
 - **Modern Java 25.** Use records, sealed types, pattern matching, unnamed variables (`_`), `ScopedValue`, stream
   gatherers and virtual threads (`@RunOnVirtualThread` on message handlers). Write doc comments as Markdown `///`
   comments (`[Type]`, `[#method]`, `` `code` ``), not `/** */`.
-- **Comments.** Keep them minimal. Don't restate what the code or a name already says. Comment to explain why: the
-  reason behind complicated logic, a contract callers rely on (locks held, ordering, what a return value means), or a
-  library's or the game's behaviour that the code depends on and that isn't obvious from it.
+- **Comments.** Avoid them unless they are needed to explain behaviour that is unclear from the code. Prefer clear
+  names, and never restate what the code or a name already says, in main or test code. When a comment is needed,
+  explain why: the reason behind complicated logic, a contract callers rely on (locks held, ordering, what a return
+  value means), or a library's or the game's behaviour that the code depends on. Keep it to a sentence or two.
 - **Threading.** `GameHandler` state is only read and changed with the game lock held; GPGNet messages for one game
   run one at a time on its executor. `PlayerGameStateRegistry` changes states atomically per player with
   `ConcurrentHashMap.compute`. Keep new state behind the same guard as the state it belongs with.

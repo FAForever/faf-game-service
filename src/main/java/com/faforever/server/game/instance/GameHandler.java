@@ -95,6 +95,7 @@ public class GameHandler {
     private final int maxUnrecognizedSessionMessages;
     private final Duration serviceGameLaunchTimeout;
     private final Duration operationCompleteTimeout;
+    private final Duration lobbyReconnectTimeout;
 
     private final Map<Integer, PlayerConnection> playerConnections = new ConcurrentHashMap<>();
     private final Set<GameTeamkillEvent> recordedTeamkills = new HashSet<>();
@@ -117,7 +118,7 @@ public class GameHandler {
     @Getter(AccessLevel.PACKAGE)
     private volatile GameInfo gameInfo;
 
-    GameHandler(@SuppressWarnings("CdiInjectionPointsInspection") GameSetup gameSetup,
+    GameHandler(GameSetup gameSetup,
                 @Channel("lobby-outbound") Emitter<OutboundGameMessage<GameMessage.Server>> lobbyEmitter,
                 @Channel("lobby-outbound") Emitter<OutboundGPGMessage<GPGMessage.Server>> gpgEmitter,
                 @GpgMessageExecutor ExecutorService gpgMessageExecutor, Event<GameEvent> gameEvent,
@@ -126,7 +127,8 @@ public class GameHandler {
                 GameSettings gameSettings, GameHandlerMetrics gameMetrics, InstantSource instantSource,
                 @ConfigProperty(name = "faf.max-message-queue-size") int maxMessageQueueSize,
                 @ConfigProperty(name = "faf.service-game.launch-timeout") Duration serviceGameLaunchTimeout,
-                @ConfigProperty(name = "faf.coop.operation-complete-timeout") Duration operationCompleteTimeout) {
+                @ConfigProperty(name = "faf.coop.operation-complete-timeout") Duration operationCompleteTimeout,
+                @ConfigProperty(name = "faf.lobby.reconnect-timeout") Duration lobbyReconnectTimeout) {
         this.lobbyEmitter = lobbyEmitter;
         this.gpgEmitter = gpgEmitter;
         this.gpgMessageExecutor = gpgMessageExecutor;
@@ -139,6 +141,7 @@ public class GameHandler {
         this.maxUnrecognizedSessionMessages = maxMessageQueueSize == 0 ? Integer.MAX_VALUE : maxMessageQueueSize;
         this.serviceGameLaunchTimeout = serviceGameLaunchTimeout;
         this.operationCompleteTimeout = operationCompleteTimeout;
+        this.lobbyReconnectTimeout = lobbyReconnectTimeout;
         this.gameId = gameSetup.gameId();
         this.details = gameSetup.details();
         this.gameTimerSample = gameMetrics.startGameTimer(details);
@@ -172,7 +175,6 @@ public class GameHandler {
         return JoinCheck.JOINABLE;
     }
 
-    /// Returns the game's listing if the player can see it, otherwise `null`.
     public @Nullable GameInfo getGameInfoVisibleTo(int playerId,
                                                    Function<Leaderboard, @Nullable LeaderboardRating> ratingFunction) {
         return isVisibleToPlayer(playerId, ratingFunction) ? gameInfo : null;
@@ -205,7 +207,7 @@ public class GameHandler {
             }
 
             PlayerConnection playerConnection = new PlayerConnection(player, playerLaunchDetails.sessionId(),
-                                                                     this::scheduleTimeout);
+                                                                     this::scheduleLobbyTimeout);
             playerConnections.put(player.id(), playerConnection);
             gameSettings.registerPlayer(player);
 
@@ -239,7 +241,7 @@ public class GameHandler {
                      playerId, sessionId, playerConnection.sessionId);
             playerConnection.sessionId = sessionId;
             recordSnapshot();
-            setConnectedToServer(playerConnection, true);
+            setActiveSession(playerConnection, true);
             replayUnrecognizedSessionMessages(playerConnection, sessionId);
             return RestoreResult.RESTORED;
         });
@@ -248,9 +250,9 @@ public class GameHandler {
     public void refreshPlayerSession(int playerId, long sessionId) {
         withLock(() -> {
             PlayerConnection playerConnection = connectionFor(playerId, sessionId);
-            if (playerConnection != null && !playerConnection.connectedToServer) {
+            if (playerConnection != null && !playerConnection.activeSession) {
                 LOG.info("Reconnected session {} of player {} to the game", sessionId, playerId);
-                setConnectedToServer(playerConnection, true);
+                setActiveSession(playerConnection, true);
             }
         });
     }
@@ -266,11 +268,11 @@ public class GameHandler {
             snapshot.players().forEach(restoredPlayer -> {
                 PlayerConnection playerConnection = new PlayerConnection(restoredPlayer.player(),
                                                                          restoredPlayer.sessionId(),
-                                                                         this::scheduleTimeout);
+                                                                         this::scheduleLobbyTimeout);
                 playerConnection.stage = restoredPlayer.stage();
-                playerConnection.connectedToServer = false;
                 playerConnections.put(restoredPlayer.player().id(), playerConnection);
             });
+            playerConnections.values().forEach(connection -> updateActiveSession(connection, false));
             playerGameFilter = switch (state) {
                 case INITIALIZING -> PlayerGameFilter.VISIBLE_TO_NONE;
                 case LOBBY -> GameListings.createFilter(details, playerConnections::containsKey);
@@ -299,7 +301,24 @@ public class GameHandler {
                 return true;
             }
 
-            setConnectedToServer(playerConnection, false);
+            setActiveSession(playerConnection, false);
+            return true;
+        });
+    }
+
+    /// @return whether the player is no longer part of the game
+    public boolean releaseDisconnectedPlayer(int playerId) {
+        return withLock(() -> {
+            PlayerConnection playerConnection = playerConnections.get(playerId);
+            if (playerConnection == null) {
+                return true;
+            }
+            if (playerConnection.activeSession) {
+                return false;
+            }
+
+            LOG.info("Player {} disconnected from the game and is starting another, removing them", playerId);
+            removePlayerConnection(playerConnection, true);
             return true;
         });
     }
@@ -555,7 +574,7 @@ public class GameHandler {
 
         LOG.info("Player game ended at stage {}", playerConnection.stage);
         playerConnection.stage = PlayerConnectionStage.ENDED;
-        playerConnection.stopTimeout();
+        playerConnection.stopLobbyTimeout();
         recordSnapshot();
         checkAllGone();
     }
@@ -621,7 +640,7 @@ public class GameHandler {
             return;
         }
         playerConnection.stage = PlayerConnectionStage.IN_LOBBY;
-        playerConnection.stopTimeout();
+        playerConnection.stopLobbyTimeout();
         publishUpdate();
 
         if (isHost(playerConnection)) {
@@ -680,7 +699,7 @@ public class GameHandler {
     }
 
     private void removePlayerConnection(PlayerConnection playerConnection, boolean playerAbandoned) {
-        playerConnection.stopTimeout();
+        playerConnection.cancelTimeouts();
         int playerId = playerConnection.player.id();
         if (!playerConnections.remove(playerId, playerConnection)) {
             LOG.warn("Tried removing connection of player {} that was no longer associated with the game", playerId);
@@ -718,14 +737,40 @@ public class GameHandler {
         Set<PlayerConnection> remainingConnections = Set.copyOf(playerConnections.values());
         playerConnections.clear();
         remainingConnections.forEach(playerConnection -> {
-            playerConnection.stopTimeout();
+            playerConnection.cancelTimeouts();
             gameEvent.fire(new GamePlayerEvent.Left(gameId, playerConnection.player.id()));
         });
     }
 
-    private void setConnectedToServer(PlayerConnection playerConnection, boolean connectedToServer) {
-        playerConnection.connectedToServer = connectedToServer;
+    private void setActiveSession(PlayerConnection playerConnection, boolean activeSession) {
+        updateActiveSession(playerConnection, activeSession);
         checkAllGone();
+    }
+
+    private void updateActiveSession(PlayerConnection playerConnection, boolean activeSession) {
+        playerConnection.activeSession = activeSession;
+        playerConnection.reconnectTimeoutFuture.cancel(false);
+        if (!activeSession) {
+            playerConnection.reconnectTimeoutFuture = scheduleReconnectTimeout(playerConnection);
+        }
+    }
+
+    /// The host is covered by the disconnect grace period and service games by their launch timeout. A launched game
+    /// keeps disconnected players, as their game may still be running.
+    private Future<?> scheduleReconnectTimeout(PlayerConnection playerConnection) {
+        if (isHost(playerConnection) || !isBeforeLaunch() ||
+            !(details.gameType() instanceof GameType.PlayerControlled)) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        return scheduledExecutorService.schedule(() -> withLock(() -> {
+            if (isBeforeLaunch() && !playerConnection.activeSession &&
+                playerConnections.get(playerConnection.player.id()) == playerConnection) {
+                LOG.info("Player {} did not reconnect to the lobby within {}", playerConnection.player.id(),
+                         lobbyReconnectTimeout);
+                removePlayerConnection(playerConnection, true);
+            }
+        }), lobbyReconnectTimeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     private void checkAllGone() {
@@ -743,7 +788,7 @@ public class GameHandler {
             return;
         }
 
-        if (!noneConnectedToServer(requiredConnections)) {
+        if (!noneHaveActiveSession(requiredConnections)) {
             allDisconnectedFuture.cancel(false);
             return;
         }
@@ -752,7 +797,7 @@ public class GameHandler {
             LOG.info("No required player is connected to the server, closing the game in {} unless one reconnects",
                      DISCONNECT_GRACE_PERIOD);
             allDisconnectedFuture = scheduledExecutorService.schedule(() -> withLock(() -> {
-                if (state != GameHandlerState.ENDED && noneConnectedToServer(requiredConnections())) {
+                if (state != GameHandlerState.ENDED && noneHaveActiveSession(requiredConnections())) {
                     LOG.info("Closing game, no required player reconnected within {}", DISCONNECT_GRACE_PERIOD);
                     closeGame(isServiceControlledBeforeLaunch() ? Set.of(details.host().id()) : Set.of());
                 }
@@ -787,11 +832,11 @@ public class GameHandler {
                                 .toList();
     }
 
-    private static boolean noneConnectedToServer(Collection<PlayerConnection> connections) {
-        return connections.stream().noneMatch(connection -> connection.connectedToServer);
+    private static boolean noneHaveActiveSession(Collection<PlayerConnection> connections) {
+        return connections.stream().noneMatch(connection -> connection.activeSession);
     }
 
-    private Future<?> scheduleTimeout(PlayerConnection playerConnection) {
+    private Future<?> scheduleLobbyTimeout(PlayerConnection playerConnection) {
         return scheduledExecutorService.schedule(() -> withLock(() -> {
             if (playerConnection.stage == PlayerConnectionStage.LAUNCHING && state != GameHandlerState.ENDED) {
                 LOG.info("Player {} did not reach the lobby within {}", playerConnection.player.id(), PLAYER_TIMEOUT);
@@ -931,7 +976,6 @@ public class GameHandler {
         return MDCScope.of(MDCInterceptor.GAME_ID, String.valueOf(gameId));
     }
 
-    /// Applies the options a service set the game up with, in order.
     private void initializeGameOptions(List<? extends GameOption<?>> gameOptions) {
         withLock(() -> {
             gameOptions.forEach(gameSettings::processGameSetting);
@@ -953,22 +997,28 @@ public class GameHandler {
 
     private static final class PlayerConnection {
         private final GamePlayer player;
-        private final Future<?> timeoutFuture;
+        private final Future<?> lobbyTimeoutFuture;
         private final List<InboundGPGMessage<GPGMessage.Client>> unrecognizedSessionMessages = new ArrayList<>();
 
         private long sessionId;
         private PlayerConnectionStage stage = PlayerConnectionStage.LAUNCHING;
-        private boolean connectedToServer = true;
+        private boolean activeSession = true;
+        private Future<?> reconnectTimeoutFuture = CompletableFuture.completedFuture(null);
 
         private PlayerConnection(GamePlayer player, long sessionId,
                                  Function<PlayerConnection, Future<?>> timeoutScheduler) {
             this.player = player;
             this.sessionId = sessionId;
-            this.timeoutFuture = timeoutScheduler.apply(this);
+            this.lobbyTimeoutFuture = timeoutScheduler.apply(this);
         }
 
-        private void stopTimeout() {
-            timeoutFuture.cancel(false);
+        private void stopLobbyTimeout() {
+            lobbyTimeoutFuture.cancel(false);
+        }
+
+        private void cancelTimeouts() {
+            stopLobbyTimeout();
+            reconnectTimeoutFuture.cancel(false);
         }
     }
 }

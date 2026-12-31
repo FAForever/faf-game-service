@@ -217,7 +217,6 @@ class ServiceGameRequestHandlerTest {
             }
         }
 
-        /// Asserts the request was rejected while validating it, before any player started launching.
         private void assertRejectedBeforeLaunching(Message<ServiceGameResponse> response, GamePlayer... players) {
             assertRejected(response, players);
             verify(playerGameStates, never()).tryPrepareStart(anyInt(), any(), any());

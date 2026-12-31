@@ -150,7 +150,7 @@ class GameMessageHandlerIntegrationTest extends IntegrationTestBase {
         long oldSessionId = connect(HOST_ID);
         int gameId = hostLobby(oldSessionId, HOST_ID);
         disconnect(oldSessionId, HOST_ID);
-        assertThat(games.isFree(HOST_ID), is(true));
+        assertThat(games.isPlaying(HOST_ID, gameId), is(true));
         long newSessionId = connect(HOST_ID);
 
         send(restoreGameSession("restore-1", gameId), newSessionId, HOST_ID);
@@ -161,6 +161,40 @@ class GameMessageHandlerIntegrationTest extends IntegrationTestBase {
         join(joinerSessionId, JOINER_ID, gameId);
         JsonNode connectToPeer = nextOutbound(forSession(newSessionId), "ConnectToPeer");
         assertThat(connectToPeer.path("args").get(1).asInt(), is(JOINER_ID));
+    }
+
+    @Test
+    void joiningLobbyAgainFromNewSessionReplacesTheDisconnectedPlayer() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long oldSessionId = connect(JOINER_ID);
+        join(oldSessionId, JOINER_ID, gameId);
+        disconnect(oldSessionId, JOINER_ID);
+        long newSessionId = connect(JOINER_ID);
+
+        send(joinGame("join-2", gameId, null), newSessionId, JOINER_ID);
+
+        JsonNode disconnectFromPeer = nextOutbound(forSession(hostSessionId), "DisconnectFromPeer");
+        assertThat(disconnectFromPeer.path("args").get(0).asInt(), is(JOINER_ID));
+        nextOutbound(forSession(newSessionId), "game_launch");
+        assertThat(games.isPlaying(JOINER_ID, gameId), is(true));
+    }
+
+    @Test
+    void hostingFromNewSessionLeavesTheLobbyTheOldSessionWasIn() throws InterruptedException {
+        long hostSessionId = connect(HOST_ID);
+        int gameId = hostLobby(hostSessionId, HOST_ID);
+        long oldSessionId = connect(JOINER_ID);
+        join(oldSessionId, JOINER_ID, gameId);
+        disconnect(oldSessionId, JOINER_ID);
+        long newSessionId = connect(JOINER_ID);
+
+        send(hostGame("host-2", "Second Game"), newSessionId, JOINER_ID);
+
+        JsonNode disconnectFromPeer = nextOutbound(forSession(hostSessionId), "DisconnectFromPeer");
+        assertThat(disconnectFromPeer.path("args").get(0).asInt(), is(JOINER_ID));
+        int newGameId = nextOutbound(forSession(newSessionId), "game_launch").path("uid").asInt();
+        assertThat(games.isPlaying(JOINER_ID, newGameId), is(true));
     }
 
     @Test

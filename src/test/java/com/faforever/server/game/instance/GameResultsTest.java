@@ -578,8 +578,6 @@ class GameResultsTest {
                    is(computeTeamResults(ONE_VS_ONE)));
     }
 
-    // Coop outcomes
-
     static final String COOP_MAP = "scca_coop_e01.v0001";
     static final LocalTime COMPLETION_TIME = LocalTime.of(0, 42, 17);
 
@@ -691,8 +689,6 @@ class GameResultsTest {
 
         assertThat(computeCoopOutcome(GameValidity.COOP_NOT_RANKED).validity(), is(GameValidity.COOP_NOT_RANKED));
     }
-
-    // JsonStats
 
     static final GamePlayerStats PLAYER_1_STATS = ONE_VS_ONE.getFirst();
     static final GamePlayerStats PLAYER_2_STATS = ONE_VS_ONE.getLast();

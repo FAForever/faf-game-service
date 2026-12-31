@@ -69,8 +69,6 @@ class MessageSerializationTest {
         return jsonMapper.<GPGMessage.Wrapped<GPGMessage.Client>>readValue(json, new TypeReference<>() {}).content();
     }
 
-    // ---- Server messages ----
-
     @Test
     void serializeGameJoinFailed() throws JSONException {
         String json = serializeGameServer(new GameMessage.GameJoinFailed("1234", "Game is full", 42));
@@ -222,8 +220,6 @@ class MessageSerializationTest {
                                 """, json, JSONCompareMode.NON_EXTENSIBLE);
     }
 
-    // ---- Client messages ----
-
     @Test
     void deserializeHostGameRequest() {
         GameMessage.Client message = deserializeGameClient("""
@@ -352,19 +348,16 @@ class MessageSerializationTest {
         return arg instanceof String text ? text.toUpperCase(Locale.ROOT) : arg;
     }
 
-    /// Wraps a command and its args in the GPG envelope.
     private GPGMessage.Client deserializeGPGCommand(String command, List<Object> args) {
         return deserializeGPGClient(
                 jsonMapper.writeValueAsString(Map.of("command", command, "target", "game", "args", args)));
     }
 
-    /// A GPG command with its invalid args as the client sends them.
     private record GPGInvalidCase(
             String command,
             List<Object> args
     ) {}
 
-    /// A GPG command with its args as the client sends them, and the message it should map to.
     private record GPGClientCase(
             String command,
             List<Object> args,
@@ -427,28 +420,22 @@ class MessageSerializationTest {
         cases.add(new GPGClientCase("Bottleneck", List.of("data", "19508", "517268,516974,344419", "5980.1"),
                                     new GPGMessage.Bottleneck(GPGMessage.Bottleneck.Kind.Known.DATA, 19508,
                                                               List.of(517268, 516974, 344419), 5980.1)));
-        // GameOption
         cases.add(new GPGClientCase("GameOption", List.of("Victory", "demoralization"),
                                     new GameOption.Victory(GameOption.Victory.Known.DEMORALIZATION)));
-        // PlayerOption
         cases.add(new GPGClientCase("PlayerOption", List.of("123456", "Faction", 2),
                                     new GPGMessage.PlayerOption(123456, new SlotOption.Faction(2))));
-        // ClearSlot, GameMods
         cases.add(new GPGClientCase("ClearSlot", List.of(3), new GPGMessage.ClearSlot(3)));
         cases.add(new GPGClientCase("GameMods", List.of("activated", 1), new GPGMessage.GameMods.Activated(1)));
         cases.add(new GPGClientCase("GameMods", List.of("activated", 0), new GPGMessage.GameMods.Activated(0)));
-        // peers
         cases.add(new GPGClientCase("Disconnected", List.of("123456"), new GPGMessage.Disconnected("123456")));
         cases.add(new GPGClientCase("EstablishedPeer", List.of("123456"), new GPGMessage.EstablishedPeer("123456")));
         cases.add(new GPGClientCase("DisconnectedPeer", List.of("123456"),
                                     new GPGMessage.DisconnectedPeer("123456")));
-        // OperationComplete, BEAT
         cases.add(new GPGClientCase("OperationComplete", List.of(1, 0, "00:42:17"),
                                     new GPGMessage.OperationComplete(true, false, LocalTime.of(0, 42, 17))));
         cases.add(new GPGClientCase("OperationComplete", List.of(0, 1, "01:05:00"),
                                     new GPGMessage.OperationComplete(false, true, LocalTime.of(1, 5))));
         cases.add(new GPGClientCase("BEAT", List.of(6000, 0), new GPGMessage.Beat(6000, 0)));
-        // commands without args
         cases.add(new GPGClientCase("GameFull", List.of(), new GPGMessage.GameFull()));
         cases.add(new GPGClientCase("EnforceRating", List.of(), new GPGMessage.EnforceRating()));
         cases.add(new GPGClientCase("GameEnded", List.of(), new GPGMessage.GameEnded()));
@@ -474,10 +461,8 @@ class MessageSerializationTest {
     /// Valid messages whose args carry text the server keeps verbatim; only their command is matched
     /// case-insensitively.
     private static final List<GPGClientCase> GPG_TEXT_MESSAGES = List.of(
-            // a map path
             new GPGClientCase("GameOption", List.of("ScenarioFile", "/maps/scmp_009/scmp_009_scenario.lua"),
                               new GameOption.ScenarioFile("/maps/scmp_009/scmp_009_scenario.lua")),
-            // an AI name
             new GPGClientCase("AIOption", List.of("AI: Adaptive", "Team", 3),
                               new GPGMessage.AIOption("AI: Adaptive", new SlotOption.Team(3))),
             // mod uids; multiple uids are space separated
@@ -485,7 +470,6 @@ class MessageSerializationTest {
                               new GPGMessage.GameMods.Uids(Set.of("e7846e9b-23a4-4b95-ae3a-fb69b289a585"))),
             new GPGClientCase("GameMods", List.of("uids", "uid-a uid-b uid-c"),
                               new GPGMessage.GameMods.Uids(Set.of("uid-a", "uid-b", "uid-c"))),
-            // a chat message
             new GPGClientCase("Chat", List.of("gl hf"), new GPGMessage.Chat("gl hf")),
             // IceMsg: the client forwards the adapter's onIceMsg as IceMsg [receiver id, msg text]
             new GPGClientCase("IceMsg", List.of(102, CANDIDATES_MESSAGE),
@@ -501,7 +485,6 @@ class MessageSerializationTest {
                               new GPGMessage.TeamkillHappened(412, 0, "-", 654321, "Killer")),
             new GPGClientCase("TeamkillReport", List.of(412, "123456", "Victim", "654321", "Killer"),
                               new GPGMessage.TeamkillReport(412, "123456", "Victim", "654321", "Killer")),
-            // Desync hashes
             new GPGClientCase("Desync",
                               List.of(1234, 1, "9e107d9d372bb6826bd81d3542a419d6", "e4d909c290d0fb1ca068ffaddf22cbd0"),
                               new GPGMessage.Desync(1234, 1, "9e107d9d372bb6826bd81d3542a419d6",
@@ -510,10 +493,8 @@ class MessageSerializationTest {
             new GPGClientCase("GameResult", List.of(2, "Recall defeat -5"),
                               new GPGMessage.GameResult(2, new ResultDetails(ResultDetails.Outcome.Known.DEFEAT, -5,
                                                                              List.of("Recall")))),
-            // Stats XML
             new GPGClientCase("Stats", List.of("<?xml version=\"1.0\"?><GameStats></GameStats>"),
                               new GPGMessage.XMLStats("<?xml version=\"1.0\"?><GameStats></GameStats>")),
-            // Nat Packet
             new GPGClientCase("ProcessNatPacket", List.of("192.168.0.1:6112", "AQID"),
                               new GPGMessage.ProcessNatPacket("192.168.0.1:6112", "AQID"))
                                                                         );
@@ -824,7 +805,6 @@ class MessageSerializationTest {
                 Map.of("command", "AIOption", "target", "game", "args", List.of("AI: Adaptive", key, value))));
     }
 
-    /// A slot key with the value as the lobby sends it, and the option it should map to.
     private record SlotOptionCase(
             String key,
             Object value,
@@ -900,8 +880,6 @@ class MessageSerializationTest {
         SlotOption<?> option = slotOption.expected();
         assertThat(jsonMapper.readValue(jsonMapper.writeValueAsString(option), SlotOption.class), is(option));
     }
-
-    // ---- GPG client messages checked field by field ----
 
     /// Wraps a JsonStats payload document in the GPG envelope, where it travels as a single string arg.
     private GPGMessage.Client deserializeGPGJsonStats(String payloadJson) {
@@ -1283,9 +1261,7 @@ class MessageSerializationTest {
         assertThat(deserializeGPGCommand(command.command(), command.args()),
                    is(new GPGMessage.Invalid(command.command(), command.args())));
     }
-    // ---- GPG Server messages ----
 
-    /// A server message with the command and args it should be sent as.
     private record GPGServerCase(
             GPGMessage.Server message,
             String command,
@@ -1427,8 +1403,6 @@ class MessageSerializationTest {
         assertThat(jsonMapper.writeValueAsString(gameType), is("\"tmm2v2\""));
         assertThat(jsonMapper.readValue("\"tmm2v2\"", GameType.class), is(gameType));
     }
-
-    // ---- Faction wire formats ----
 
     @ParameterizedTest
     @EnumSource(Faction.class)

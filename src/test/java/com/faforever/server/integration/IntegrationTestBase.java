@@ -192,7 +192,6 @@ abstract class IntegrationTestBase {
         return json(rabbit.lobbyMessages().next(routingKey, received -> filter.test(json(received))));
     }
 
-    /// Matches the messages for other services about the game.
     static Predicate<JsonNode> forGame(int gameId) {
         return message -> message.path("game_id").asInt() == gameId;
     }

@@ -27,8 +27,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/// Publishes the achievement and event updates each player earned in a finished game, computed from the
-/// [JsonStatsPayload] the game reported. Ported from the Python server's `GameStatsService`.
 @ApplicationScoped
 @Slf4j
 class GameAchievementPublisher {

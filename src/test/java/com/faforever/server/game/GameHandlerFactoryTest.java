@@ -93,7 +93,6 @@ class GameHandlerFactoryTest {
                                       List.of(launchParameters(HOST.id(), 1)));
     }
 
-    /// The game options the only created game was set up with.
     private List<GameOption<?>> createdGameOptions() {
         assertEquals(1, gameSetups.size());
         GameSetup.AdditionalDetails additionalDetails = gameSetups.getFirst().additionalDetails();

@@ -312,7 +312,6 @@ class GameSettingsTest {
         assertThat(computeValidity(), is(optionCase.expected()));
     }
 
-    /// Creates the settings of a new game for the same setup and restores them from a snapshot of [#gameSettings].
     private GameSettings restoredFromSnapshot() {
         GameSettings restored = gameSettingsInstance.get();
         restored.restore(gameSettings.snapshot());
@@ -755,7 +754,6 @@ class GameSettingsTest {
         return settings;
     }
 
-    /// Creates the settings of a service game with [#serviceLaunchSettings()] and then the given settings applied.
     private GameSettings serviceGameSettings(GPGMessage.Client.GameSetting... settings) {
         GameSettings serviceSettings = new GameSettings(gameSettingsRepository, SERVICE_GAME_SETUP);
         applyTo(serviceSettings, serviceLaunchSettings());

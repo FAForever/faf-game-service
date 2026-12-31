@@ -26,7 +26,6 @@ import java.util.stream.Stream;
 /// Jackson's own enum deserializer is not used, as it reads a number it doesn't know as the constant's ordinal.
 public class EnumeratedValueDeserializer extends ValueDeserializer<GameOption.Enumerated.Value> {
 
-    /// The known values of each value type, by their names
     private static final ClassValue<Map<String, GameOption.Enumerated.Value>> KNOWN_VALUES = new ClassValue<>() {
         @Override
         protected Map<String, GameOption.Enumerated.Value> computeValue(Class<?> valueType) {

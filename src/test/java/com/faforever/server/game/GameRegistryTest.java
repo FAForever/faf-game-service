@@ -118,7 +118,6 @@ class GameRegistryTest {
                             Instant.EPOCH, null, null, null, false, Map.of(), Set.of());
     }
 
-    /// Creates a game that reports `gameInfo` and is visible to a player only when `visible`.
     private GameHandler createListed(GameInfo gameInfo, boolean visible) {
         GameHandler gameHandler = create();
         when(gameHandler.getGameInfoVisibleTo(anyInt(), any())).thenReturn(visible ? gameInfo : null);

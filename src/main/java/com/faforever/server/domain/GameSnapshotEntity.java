@@ -13,7 +13,6 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
-/// The latest snapshot of an open game, in the service's own database rather than the FAF database.
 @Getter
 @PersistenceUnit(DataStores.GAME_SNAPSHOTS)
 @Entity

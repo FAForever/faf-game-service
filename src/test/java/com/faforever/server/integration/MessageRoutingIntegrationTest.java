@@ -11,7 +11,6 @@ import java.util.Set;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
 
-/// Checks the exchanges, routing keys and message properties the application publishes with.
 @QuarkusTest
 @WithTestResource(FafDbMigrationResource.class)
 class MessageRoutingIntegrationTest extends IntegrationTestBase {

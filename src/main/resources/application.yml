@@ -61,6 +61,10 @@ faf:
     # A co-op game whose players have all ended waits this long for an OperationComplete (which the game sends a few
     # seconds after GameEnded, and only for a successful operation) before it finishes without an operation result
     operation-complete-timeout: ${COOP_OPERATION_COMPLETE_TIMEOUT:30s}
+  lobby:
+    # A player other than the host whose session disconnects from a custom or coop game that hasn't launched is removed
+    # from it unless they reconnect to it within this
+    reconnect-timeout: ${LOBBY_RECONNECT_TIMEOUT:2m}
   game-snapshot:
     # A game whose last change is older than this when the service starts is closed rather than resumed
     max-age: ${GAME_SNAPSHOT_MAX_AGE:1d}

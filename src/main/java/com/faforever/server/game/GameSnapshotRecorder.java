@@ -27,8 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
-/// Records each open game's latest [GameSnapshot], deletes it when the game closes, and reads the snapshots back on
-/// startup. Each game has at most one write task, which keeps its writes in order.
+/// Each game has at most one write task, which keeps its writes in order.
 @Slf4j
 @ApplicationScoped
 class GameSnapshotRecorder {

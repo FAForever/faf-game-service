@@ -21,6 +21,7 @@ import java.time.InstantSource;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -56,8 +57,9 @@ public class PlayerGameStateRegistry {
         return gameHandler;
     }
 
-    /// Locks the player for `gameType`. A lock the player already holds for the same game type is extended.
+    /// A lock the player already holds for the same game type is extended.
     boolean tryLock(int playerId, GameType.ServiceControlled gameType, Duration expiry) {
+        releaseDisconnectedGame(playerId);
         return transition(playerId, new Locked(gameType, instantSource.instant().plus(expiry)),
                           free().or(lockedFor(gameType)));
     }
@@ -66,9 +68,9 @@ public class PlayerGameStateRegistry {
         removeIf(playerId, state -> state instanceof Locked locked && Objects.equals(locked.gameType(), gameType));
     }
 
-    /// Prepares a free player, or one locked for `gameType`, to be launched by moving them to [Starting] for
-    /// `launchId`. A lock held for `gameType` is consumed.
+    /// Accepts a free player or one locked for `gameType`, consuming the lock.
     boolean tryPrepareStart(int playerId, GameType gameType, StartId startId) {
+        releaseDisconnectedGame(playerId);
         return transition(playerId, new Starting(startId), free().or(lockedFor(gameType)));
     }
 
@@ -88,6 +90,7 @@ public class PlayerGameStateRegistry {
                   PlayerGameState.@Nullable StartId startId) {
         int playerId = playerLaunchDetails.player().id();
         int gameId = gameHandler.getGameId();
+        releaseDisconnectedGame(playerId);
         if (!transition(playerId, new Playing(gameId), startingFor(startId))) {
             LOG.warn("Player {} not able to launch for request {} from state {}, not launching into game {}", playerId,
                      startId, Objects.toString(states.get(playerId), "idle"), gameId);
@@ -124,8 +127,20 @@ public class PlayerGameStateRegistry {
         states.remove(playerId, new Playing(gameId));
     }
 
-    /// Lets the game the player is playing know their session is still open, which reconnects them to a game restored
-    /// after this service restarted.
+    /// A disconnected player who starts something else has left their game: one still in it restores their session.
+    private void releaseDisconnectedGame(int playerId) {
+        if (!(states.get(playerId) instanceof Playing(int gameId))) {
+            return;
+        }
+
+        GameHandler gameHandler = gameRegistry.get(gameId);
+        if (gameHandler != null && gameHandler.releaseDisconnectedPlayer(playerId)) {
+            removePlaying(playerId, gameId);
+        }
+    }
+
+    /// Lets the game the player is playing know their session is still open, which reconnects them after the session
+    /// expired here or the service restarted.
     void onSessionExisting(@Observes PlayerSessionLifecycleEvent.Existing event) {
         GameHandler gameHandler = getGame(event.playerId());
         if (gameHandler != null) {
@@ -133,25 +148,23 @@ public class PlayerGameStateRegistry {
         }
     }
 
-    /// Marks the player disconnected from the game they are playing. Their playing state is only cleared when the game
-    /// accepts the disconnect, so a session already replaced by a restore keeps it; locks and starts are kept.
+    /// Marks the player disconnected from the game they are playing. Their playing state is kept until they leave the
+    /// game, so a returning session can reconnect them.
     void onSessionGone(@Observes PlayerSessionLifecycleEvent.Gone event) {
         gameObjectRepository.evictPlayerFromCache(event.playerId());
 
-        if (!(states.get(event.playerId()) instanceof Playing playingState)) {
+        if (!(states.get(event.playerId()) instanceof Playing(int gameId))) {
             LOG.debug("Disconnected player not in game");
             return;
         }
 
-        GameHandler gameHandler = gameRegistry.get(playingState.gameId());
+        GameHandler gameHandler = gameRegistry.get(gameId);
         if (gameHandler == null) {
-            LOG.warn("Game {} of disconnected player {} no longer exists", playingState.gameId(), event.playerId());
+            LOG.warn("Game {} of disconnected player {} no longer exists", gameId, event.playerId());
             return;
         }
 
-        if (gameHandler.removePlayerSession(event.sessionId(), event.playerId())) {
-            states.remove(event.playerId(), playingState);
-        }
+        gameHandler.removePlayerSession(event.sessionId(), event.playerId());
     }
 
     @Scheduled(every = "1m", skipExecutionIf = Scheduled.ApplicationNotRunning.class,
@@ -214,7 +227,7 @@ public class PlayerGameStateRegistry {
 
     private void removeAllMatching(Predicate<PlayerGameState> predicate, String description) {
         int removed = 0;
-        for (Map.Entry<Integer, PlayerGameState> entry : states.entrySet()) {
+        for (Map.Entry<Integer, PlayerGameState> entry : Set.copyOf(states.entrySet())) {
             // conditional remove so a state changed since it was tested is kept
             if (predicate.test(entry.getValue()) && states.remove(entry.getKey(), entry.getValue())) {
                 removed++;

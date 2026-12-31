@@ -11,7 +11,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 
-/// Delivers GPG messages from players to the game they are playing.
 @Slf4j
 @ApplicationScoped
 @RequiredArgsConstructor
